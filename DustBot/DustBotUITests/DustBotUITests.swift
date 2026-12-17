@@ -5,26 +5,22 @@
 //  Created by Robert Sterenchak on 12/17/26.
 //
 
-import Testing
-import XCUIAutomation
+import XCTest
 
-@MainActor
-struct DustBotUITests {
-    let app = XCUIApplication()
+final class DustBotUITests: XCTestCase {
 
-    init() {
+    override func setUpWithError() throws {
+        // A UI test's later steps depend on its earlier ones, so stop at the first failure.
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testAppLaunches() throws {
         // UI tests must launch the application that they test.
+        let app = XCUIApplication()
         app.launch()
+
+        // The app is on screen and running once launch returns.
+        XCTAssertEqual(app.state, .runningForeground)
     }
-
-    @Test func example() {
-        // Use APIs like `#expect(...)` to check expected conditions.
-
-        // XCUIAutomation Documentation
-        // https://developer.apple.com/documentation/xcuiautomation
-
-        // Swift Testing Documentation
-        // https://developer.apple.com/documentation/testing
-    }
-
 }
