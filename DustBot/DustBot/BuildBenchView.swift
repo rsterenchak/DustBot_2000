@@ -3,7 +3,6 @@
 //  DustBot
 //
 
-import AudioToolbox
 import AVFoundation
 import SwiftUI
 
@@ -247,8 +246,7 @@ final class BenchAudio {
 
     /// A part has clicked into its outline.
     func partSnapped(_ kind: PartKind) {
-        // The system "tock".
-        AudioServicesPlaySystemSound(1105)
+        GameAudio.shared.playClick()
         let utterance = AVSpeechUtterance(string: kind.spokenName)
         utterance.preUtteranceDelay = 0.15
         speech.stopSpeaking(at: .immediate)

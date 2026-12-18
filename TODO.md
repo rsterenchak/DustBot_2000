@@ -31,7 +31,7 @@
   - Implementation notes: write the regression tests first in DustBot/DustBotTests/CollectionTests.swift — a save missing the `stickers` key keeps its models, colours and rooms; a save with one unknown colour keeps the known ones; a save whose selected model is not owned loads with model 1 selected; a non-JSON file starts fresh and its bytes are found in `collection.unreadable.json`. Update `unreadableFileStartsFresh` to assert the moved-aside file. The JSON written by `save()` must keep its current key names and stay loadable by this build.
   <!-- id: b3f45114-be93-4a59-ba9a-0b8ae495ce17 -->
 
-- [ ] **[MEDIUM]** Play game sound when the phone's silent switch is on
+- [x] **[MEDIUM]** Play game sound when the phone's silent switch is on — Completed: 2026-12-18
   - Type: feature
   - Description: Nothing sets the app's audio session, so it runs in the default category and every sound is muted by the ring/silent switch; the Build bench is silent on a phone left on silent. Game sound must play regardless of the switch, at the phone's media volume. Set the shared `AVAudioSession` to the `.playback` category and activate it once when the app starts, from DustBot/DustBot/DustBotApp.swift. The snap in `BenchAudio` (DustBot/DustBot/BuildBenchView.swift) uses `AudioServicesPlaySystemSound(1105)`, which always follows the silent switch whatever the session category, so replace it with a short click generated in code and played through `AVAudioEngine` (no audio file added); the spoken part name stays on `AVSpeechSynthesizer`, which follows the app's session.
   - File: `DustBot/DustBot/GameAudio.swift`, `DustBot/DustBot/DustBotApp.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBotTests/GameAudioTests.swift`
