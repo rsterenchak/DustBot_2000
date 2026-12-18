@@ -16,7 +16,7 @@
   - Implementation notes: no network, no accounts; test save/load round-trip and that `awardNext()` never repeats an owned item in DustBot/DustBotTests/CollectionTests.swift.
   <!-- id: 649e9db7-d3fa-40d3-ac0d-9d676b62d9ab -->
 
-- [ ] **[MEDIUM]** Build the Build bench with drag-to-outline, snap sound and hint glow
+- [x] **[MEDIUM]** Build the Build bench with drag-to-outline, snap sound and hint glow — Completed: 2026-12-18
   - Type: feature
   - Description: Build the Build bench surface as in docs/mockups/build-bench.html: the selected robot turned over on a round mat on the left with a dashed outline per missing part, and a frosted-glass tray of loose parts on the right. He drags any part onto its matching outline (matched by `RobotPart.kind` from RobotCatalog.swift, so either wheel fits either wheel outline); a correct drop snaps in with a sound and the part's name spoken, a wrong or short drop floats the part back to the tray with no penalty. After a few seconds without a drag, the outline for one part still in the tray glows teal; once every part is placed, GameFlow advances to the Dock. Logic (placement state, matching, hint choice) lives in BuildBench.swift and is unit-tested; the view draws body shape and outlines from the catalog so models 2 and 3 work without new views.
   - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/BuildBench.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
