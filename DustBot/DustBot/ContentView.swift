@@ -9,7 +9,7 @@ import SwiftUI
 
 /// Shows whichever screen the game flow is on.
 ///
-/// Screens other than the Build bench are stand-ins until their own build
+/// Screens other than the Build bench and the Dock are stand-ins until their own build
 /// lands. None shows text: each carries a picture control that leads onward,
 /// so no screen is a dead end.
 struct ContentView: View {
@@ -25,9 +25,11 @@ struct ContentView: View {
                     onComplete: flow.finishBuild
                 )
             case .dock:
-                PlaceholderScreen(symbol: "dock.rectangle") {
-                    PictureButton(symbol: "power", label: "Start", action: flow.start)
-                }
+                DockView(
+                    model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                    colour: collection.state.selectedColour,
+                    onStart: flow.start
+                )
             case .camera:
                 PlaceholderScreen(symbol: "video") {
                     PictureButton(symbol: "map", label: "Map", action: flow.showMap)

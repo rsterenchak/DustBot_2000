@@ -35,3 +35,31 @@ struct GameAudioTests {
         #expect(peak <= 1)
     }
 }
+
+@MainActor
+struct RevUpSoundTests {
+
+    @Test
+    func theRevUpLastsAboutASecond() throws {
+        let revUp = try #require(GameAudio.makeRevUp())
+        let seconds = Double(revUp.frameLength) / revUp.format.sampleRate
+        #expect(seconds > 0.5)
+        #expect(seconds < 2)
+    }
+
+    @Test
+    func theRevUpIsAudibleAndNeverClips() throws {
+        let revUp = try #require(GameAudio.makeRevUp())
+        let samples = try #require(revUp.floatChannelData?[0])
+        let peak = (0..<Int(revUp.frameLength)).map { abs(samples[$0]) }.max() ?? 0
+        #expect(peak > 0.1)
+        #expect(peak <= 1)
+    }
+
+    @Test
+    func theRevUpPlaysThroughTheSameFormatAsTheClick() throws {
+        let revUp = try #require(GameAudio.makeRevUp())
+        let click = try #require(GameAudio.makeClick())
+        #expect(revUp.format == click.format)
+    }
+}
