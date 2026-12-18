@@ -45,7 +45,7 @@
   - File: `DustBot/DustBot/DockView.swift`
   <!-- id: 3467f9da-f52a-4a55-9aef-56e608cc40f5 -->
 
-- [ ] **[MEDIUM]** Add home world model with fixed-speed driving, bump-turn and cleaning
+- [x] **[MEDIUM]** Add home world model with fixed-speed driving, bump-turn and cleaning — Completed: 2026-12-18
   - Type: feature
   - Description: Add a renderer-independent model of the home that both the Camera view and the Map view read. HomeWorld.swift holds the floor plan from docs/mockups/map-view.html (living room, kitchen, bedroom, doorways, dock on the living room's left wall), furniture as footprint rectangles (sofa, table, etc.), mess positions, the robot's position and heading, and a grid of cleaned cells. A `tick(dt:)` advances the robot at one fixed gentle speed along the thumb-stick direction or a target route, cleans mess and cells under it, and on bumping a wall or furniture turns the robot away and keeps going — it never stops. Include `route(to:)` grid pathfinding around furniture for tap-to-go and the home button.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
