@@ -151,9 +151,129 @@ struct CollectionTests {
 
     @Test func unreadableFileStartsFresh() throws {
         let url = temporaryFile()
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: url)
+        let bytes = Data("not json".utf8)
+        try write(bytes, to: url)
         #expect(PlayerCollection(fileURL: url).state == .starting)
+        let movedAside = url.deletingLastPathComponent().appending(path: "collection.unreadable.json")
+        #expect(try Data(contentsOf: movedAside) == bytes)
+    }
+
+    @Test func unreadableFileReplacesAnEarlierMovedAsideFile() throws {
+        let url = temporaryFile()
+        let movedAside = url.deletingLastPathComponent().appending(path: "collection.unreadable.json")
+        try write(Data("older".utf8), to: movedAside)
+        try write(Data("newer".utf8), to: url)
+        #expect(PlayerCollection(fileURL: url).state == .starting)
+        #expect(try Data(contentsOf: movedAside) == Data("newer".utf8))
+    }
+
+    @Test func missingFileMovesNothingAside() {
+        let url = temporaryFile()
+        #expect(PlayerCollection(fileURL: url).state == .starting)
+        let movedAside = url.deletingLastPathComponent().appending(path: "collection.unreadable.json")
+        #expect(!FileManager.default.fileExists(atPath: movedAside.path))
+    }
+
+    // MARK: Lenient loading
+
+    @Test func saveMissingStickersKeepsEverythingElse() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,2],"colours":["charcoal","teal"],"rooms":["livingRoom","kitchen"],
+             "selectedModel":2,"selectedColour":"teal","selectedRoom":"kitchen"}
+            """, to: url)
+        let state = PlayerCollection(fileURL: url).state
+        #expect(state.models == [1, 2])
+        #expect(state.colours == [.charcoal, .teal])
+        #expect(state.rooms == [.livingRoom, .kitchen])
+        #expect(state.stickers.isEmpty)
+        #expect(state.selectedModel == 2)
+        #expect(state.selectedColour == .teal)
+        #expect(state.selectedRoom == .kitchen)
+    }
+
+    @Test func unknownColourIsSkippedAndTheKnownOnesKept() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1],"colours":["charcoal","mauve","red"],"rooms":["livingRoom"],"stickers":["star"],
+             "selectedModel":1,"selectedColour":"red","selectedRoom":"livingRoom"}
+            """, to: url)
+        let state = PlayerCollection(fileURL: url).state
+        #expect(state.colours == [.charcoal, .red])
+        #expect(state.stickers == [.star])
+        #expect(state.selectedColour == .red)
+    }
+
+    @Test func unknownIdsOfEveryKindAreSkipped() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,99,3],"colours":["charcoal"],"rooms":["livingRoom","garage","bedroom"],
+             "stickers":["star","moon"],"selectedModel":1,"selectedColour":"charcoal","selectedRoom":"livingRoom"}
+            """, to: url)
+        let state = PlayerCollection(fileURL: url).state
+        #expect(state.models == [1, 3])
+        #expect(state.rooms == [.livingRoom, .bedroom])
+        #expect(state.stickers == [.star])
+    }
+
+    @Test func selectedModelThatIsNotOwnedFallsBackToModelOne() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,2],"colours":["charcoal"],"rooms":["livingRoom"],"stickers":[],
+             "selectedModel":3,"selectedColour":"charcoal","selectedRoom":"livingRoom"}
+            """, to: url)
+        let state = PlayerCollection(fileURL: url).state
+        #expect(state.models == [1, 2])
+        #expect(state.selectedModel == 1)
+    }
+
+    @Test func unknownOrUnownedSelectionsFallBackToTheStartingOnes() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1],"colours":["charcoal"],"rooms":["livingRoom"],"stickers":[],
+             "selectedColour":"mauve","selectedRoom":"bathroom"}
+            """, to: url)
+        let state = PlayerCollection(fileURL: url).state
+        #expect(state.selectedModel == 1)
+        #expect(state.selectedColour == .charcoal)
+        #expect(state.selectedRoom == .livingRoom)
+    }
+
+    @Test func startingItemsAreAlwaysOwnedAfterALoad() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[2],"colours":["teal"],"rooms":["kitchen"],"stickers":[],
+             "selectedModel":2,"selectedColour":"teal","selectedRoom":"kitchen"}
+            """, to: url)
+        let collection = PlayerCollection(fileURL: url)
+        #expect(collection.owns(.model(1)) && collection.owns(.model(2)))
+        #expect(collection.owns(.colour(.charcoal)) && collection.owns(.colour(.teal)))
+        #expect(collection.owns(.room(.livingRoom)) && collection.owns(.room(.kitchen)))
+        #expect(collection.state.selectedModel == 2)
+    }
+
+    @Test func emptyObjectLoadsAsTheStartingCollection() throws {
+        let url = temporaryFile()
+        try write("{}", to: url)
+        #expect(PlayerCollection(fileURL: url).state == .starting)
+    }
+
+    @Test func savedKeyNamesAreUnchanged() throws {
+        let url = temporaryFile()
+        PlayerCollection(fileURL: url).awardNext()
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        #expect(Set(object.map { Array($0.keys) } ?? []) == [
+            "models", "colours", "rooms", "stickers", "selectedModel", "selectedColour", "selectedRoom",
+        ])
+    }
+
+    private func write(_ json: String, to url: URL) throws {
+        try write(Data(json.utf8), to: url)
+    }
+
+    private func write(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
     }
 
     private func kind(_ reward: Reward) -> String {
