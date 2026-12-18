@@ -1,0 +1,120 @@
+//
+//  RobotCatalog.swift
+//  DustBot
+//
+
+import CoreGraphics
+
+/// The outline of a robot's body as seen turned over on the Build bench.
+enum BodyShape: String, Codable, CaseIterable {
+    /// Round all the way around.
+    case round
+    /// Flat at the front, round at the back.
+    case squareFront
+    /// A small rounded square.
+    case compact
+}
+
+/// The kinds of loose part the player fits onto a robot.
+///
+/// Parts are told apart by shape, so each kind has one outline on the bench.
+enum PartKind: String, Codable, CaseIterable {
+    case sideBrush
+    case rollerBrush
+    case mopPad
+    case mopPlate
+    case wheel
+    case dustbin
+
+    /// What the game says aloud when a part of this kind snaps into place.
+    var spokenName: String {
+        switch self {
+        case .sideBrush: "Side brush"
+        case .rollerBrush: "Roller brush"
+        case .mopPad: "Mop pad"
+        case .mopPlate: "Mop plate"
+        case .wheel: "Wheel"
+        case .dustbin: "Dustbin"
+        }
+    }
+}
+
+/// One part of one robot model, and where its dashed outline sits.
+struct RobotPart: Equatable, Hashable {
+    let kind: PartKind
+
+    /// The centre of the part's outline on the turned-over robot, in the
+    /// 300 × 300 bench picture of `docs/mockups/build-bench*.html`, with the
+    /// origin at the top left and the robot's front at the top.
+    let outlinePosition: CGPoint
+
+    var spokenName: String { kind.spokenName }
+
+    init(_ kind: PartKind, x: CGFloat, y: CGFloat) {
+        self.kind = kind
+        self.outlinePosition = CGPoint(x: x, y: y)
+    }
+}
+
+/// A robot the player can build, with every part it needs.
+struct RobotModel: Identifiable, Equatable {
+    /// The model's number: 1, 2 or 3.
+    let id: Int
+    let bodyShape: BodyShape
+    let parts: [RobotPart]
+}
+
+/// Every robot model in the game, in the order the player can earn them.
+enum RobotCatalog {
+    /// Round, with one side brush, one roller brush, two mop pads and two wheels.
+    static let round = RobotModel(
+        id: 1,
+        bodyShape: .round,
+        parts: [
+            RobotPart(.sideBrush, x: 70, y: 92),
+            RobotPart(.rollerBrush, x: 150, y: 150),
+            RobotPart(.mopPad, x: 104, y: 222),
+            RobotPart(.mopPad, x: 196, y: 222),
+            RobotPart(.wheel, x: 40, y: 150),
+            RobotPart(.wheel, x: 260, y: 150),
+        ]
+    )
+
+    /// Square front, with two side brushes, twin roller brushes, one mop plate
+    /// and two wheels.
+    static let squareFront = RobotModel(
+        id: 2,
+        bodyShape: .squareFront,
+        parts: [
+            RobotPart(.sideBrush, x: 62, y: 60),
+            RobotPart(.sideBrush, x: 238, y: 60),
+            RobotPart(.rollerBrush, x: 150, y: 112),
+            RobotPart(.rollerBrush, x: 150, y: 160),
+            RobotPart(.mopPlate, x: 150, y: 232),
+            RobotPart(.wheel, x: 44, y: 152),
+            RobotPart(.wheel, x: 256, y: 152),
+        ]
+    )
+
+    /// Compact, with two side brushes, one roller brush, a dustbin and two
+    /// wheels. It has no mop.
+    static let compact = RobotModel(
+        id: 3,
+        bodyShape: .compact,
+        parts: [
+            RobotPart(.sideBrush, x: 72, y: 76),
+            RobotPart(.sideBrush, x: 228, y: 76),
+            RobotPart(.rollerBrush, x: 150, y: 140),
+            RobotPart(.dustbin, x: 150, y: 224),
+            RobotPart(.wheel, x: 46, y: 158),
+            RobotPart(.wheel, x: 254, y: 158),
+        ]
+    )
+
+    static let models: [RobotModel] = [round, squareFront, compact]
+
+    /// The model with this number, or nil if there is none.
+    static func model(id: Int) -> RobotModel? {
+        models.first { $0.id == id }
+    }
+}
