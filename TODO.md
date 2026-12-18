@@ -44,3 +44,10 @@
   - Description: Build the Dock surface: the finished robot (selected model and colour from Collection.swift) sitting on its dock, with one large frosted-glass start button with a dark power icon and no text. Pressing it plays the rev-up sound with a short shake/glow of the robot, ignores further presses while revving, then GameFlow moves to the Camera view as the robot drives off. No mockup exists yet, so keep layout simple and follow the brief's look and feel (real product look: white top, graphite base, teal as the only accent).
   - File: `DustBot/DustBot/DockView.swift`
   <!-- id: 3467f9da-f52a-4a55-9aef-56e608cc40f5 -->
+
+- [ ] **[MEDIUM]** Add home world model with fixed-speed driving, bump-turn and cleaning
+  - Type: feature
+  - Description: Add a renderer-independent model of the home that both the Camera view and the Map view read. HomeWorld.swift holds the floor plan from docs/mockups/map-view.html (living room, kitchen, bedroom, doorways, dock on the living room's left wall), furniture as footprint rectangles (sofa, table, etc.), mess positions, the robot's position and heading, and a grid of cleaned cells. A `tick(dt:)` advances the robot at one fixed gentle speed along the thumb-stick direction or a target route, cleans mess and cells under it, and on bumping a wall or furniture turns the robot away and keeps going — it never stops. Include `route(to:)` grid pathfinding around furniture for tap-to-go and the home button.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Implementation notes: pure Swift with no UI imports; unit-test fixed speed regardless of stick magnitude, bump-turn never leaving speed at zero, mess removal and a route that avoids furniture in DustBot/DustBotTests/HomeWorldTests.swift.
+  <!-- id: 7bbd3418-fd1f-4bb4-80ee-2ebc46e1cd24 -->
