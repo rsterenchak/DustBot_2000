@@ -1,0 +1,637 @@
+//
+//  HomeWorld.swift
+//  DustBot
+//
+
+import Foundation
+import Observation
+
+/// A point or a direction in the home, in home points.
+///
+/// The home is measured from its top-left corner, x to the right and y down,
+/// on the same scale as the floor plan in docs/mockups/map-view.html.
+struct HomePoint: Equatable, Hashable {
+    var x: Double
+    var y: Double
+
+    static let zero = HomePoint(x: 0, y: 0)
+
+    var length: Double { (x * x + y * y).squareRoot() }
+
+    func distance(to other: HomePoint) -> Double { (other - self).length }
+
+    static func + (a: HomePoint, b: HomePoint) -> HomePoint { HomePoint(x: a.x + b.x, y: a.y + b.y) }
+    static func - (a: HomePoint, b: HomePoint) -> HomePoint { HomePoint(x: a.x - b.x, y: a.y - b.y) }
+    static func * (a: HomePoint, k: Double) -> HomePoint { HomePoint(x: a.x * k, y: a.y * k) }
+
+    /// The unit vector pointing along `angle`, in radians from the +x axis.
+    init(angle: Double) {
+        self.init(x: cos(angle), y: sin(angle))
+    }
+
+    init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    /// The angle of this vector, in radians from the +x axis.
+    var angle: Double { atan2(y, x) }
+
+    func dot(_ other: HomePoint) -> Double { x * other.x + y * other.y }
+}
+
+/// An upright rectangle in the home.
+struct HomeRect: Equatable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    var minX: Double { x }
+    var minY: Double { y }
+    var maxX: Double { x + width }
+    var maxY: Double { y + height }
+    var center: HomePoint { HomePoint(x: x + width / 2, y: y + height / 2) }
+
+    func contains(_ point: HomePoint) -> Bool {
+        point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY
+    }
+
+    /// The point of this rectangle, edge or inside, closest to `point`.
+    func closestPoint(to point: HomePoint) -> HomePoint {
+        HomePoint(x: min(max(point.x, minX), maxX), y: min(max(point.y, minY), maxY))
+    }
+}
+
+/// A straight stretch of wall, drawn as a line with no thickness.
+struct HomeWall: Equatable {
+    var start: HomePoint
+    var end: HomePoint
+
+    /// The point on this wall closest to `point`.
+    func closestPoint(to point: HomePoint) -> HomePoint {
+        let along = end - start
+        let lengthSquared = along.dot(along)
+        guard lengthSquared > 0 else { return start }
+        let t = min(max((point - start).dot(along) / lengthSquared, 0), 1)
+        return start + along * t
+    }
+}
+
+enum RoomKind: CaseIterable {
+    case livingRoom
+    case kitchen
+    case bedroom
+}
+
+struct HomeRoom: Equatable {
+    let kind: RoomKind
+    let frame: HomeRect
+}
+
+enum FurnitureKind: CaseIterable {
+    case sofa
+    case coffeeTable
+    case plant
+    case kitchenCounter
+    case kitchenTable
+    case bed
+}
+
+/// A piece of furniture, as the floor space the robot cannot drive into.
+struct Furniture: Equatable {
+    let kind: FurnitureKind
+    let footprint: HomeRect
+}
+
+/// One crumb of mess on the floor.
+struct Mess: Identifiable, Equatable {
+    let id: Int
+    let position: HomePoint
+}
+
+/// One square of the floor grid, by column and row.
+struct FloorCell: Hashable {
+    let column: Int
+    let row: Int
+}
+
+/// The fixed layout of the home: rooms, walls, furniture, the dock and where
+/// mess starts. Nothing here changes while the robot cleans.
+struct FloorPlan {
+    let size: HomePoint
+    let rooms: [HomeRoom]
+    let walls: [HomeWall]
+    let furniture: [Furniture]
+    /// Where the robot sits when it is on its dock.
+    let dockPosition: HomePoint
+    /// The way the robot faces when it sits on its dock.
+    let dockHeading: Double
+    let messPositions: [HomePoint]
+
+    /// The home in docs/mockups/map-view.html, moved so its top-left corner is
+    /// the origin: the living room on the left with the dock on its left wall,
+    /// the kitchen top right, the bedroom bottom right. Two doorways lead from
+    /// the living room, one into each of the other rooms.
+    static let standard: FloorPlan = {
+        let width = 564.0
+        let height = 346.0
+        let split = 300.0       // the wall between the living room and the rest
+        let kitchenFloor = 158.0 // the wall between the kitchen and the bedroom
+
+        func wall(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> HomeWall {
+            HomeWall(start: HomePoint(x: x1, y: y1), end: HomePoint(x: x2, y: y2))
+        }
+
+        return FloorPlan(
+            size: HomePoint(x: width, y: height),
+            rooms: [
+                HomeRoom(kind: .livingRoom, frame: HomeRect(x: 0, y: 0, width: split, height: height)),
+                HomeRoom(kind: .kitchen, frame: HomeRect(x: split, y: 0, width: width - split, height: kitchenFloor)),
+                HomeRoom(kind: .bedroom, frame: HomeRect(x: split, y: kitchenFloor, width: width - split, height: height - kitchenFloor)),
+            ],
+            walls: [
+                // The outside of the home.
+                wall(0, 0, width, 0),
+                wall(width, 0, width, height),
+                wall(width, height, 0, height),
+                wall(0, height, 0, 0),
+                // Living room to the rest, with a doorway to the kitchen
+                // (y 58–108) and one to the bedroom (y 228–278).
+                wall(split, 0, split, 58),
+                wall(split, 108, split, 228),
+                wall(split, 278, split, height),
+                // Kitchen to bedroom, with no doorway.
+                wall(split, kitchenFloor, width, kitchenFloor),
+            ],
+            furniture: [
+                Furniture(kind: .sofa, footprint: HomeRect(x: 36, y: 14, width: 170, height: 56)),
+                Furniture(kind: .coffeeTable, footprint: HomeRect(x: 66, y: 108, width: 110, height: 60)),
+                Furniture(kind: .plant, footprint: HomeRect(x: 240, y: 22, width: 36, height: 36)),
+                Furniture(kind: .kitchenCounter, footprint: HomeRect(x: 326, y: 8, width: 228, height: 40)),
+                Furniture(kind: .kitchenTable, footprint: HomeRect(x: 476, y: 82, width: 52, height: 52)),
+                Furniture(kind: .bed, footprint: HomeRect(x: 436, y: 198, width: 118, height: 130)),
+            ],
+            dockPosition: HomePoint(x: 24, y: 301),
+            dockHeading: 0,
+            messPositions: [
+                // Living room, by the coffee table and the bedroom doorway.
+                HomePoint(x: 196, y: 90), HomePoint(x: 208, y: 100), HomePoint(x: 188, y: 102),
+                HomePoint(x: 236, y: 174), HomePoint(x: 246, y: 184),
+                // Kitchen floor.
+                HomePoint(x: 412, y: 94), HomePoint(x: 426, y: 102), HomePoint(x: 416, y: 110), HomePoint(x: 434, y: 90),
+                // Bedroom.
+                HomePoint(x: 366, y: 278), HomePoint(x: 378, y: 288), HomePoint(x: 358, y: 292),
+                HomePoint(x: 526, y: 174), HomePoint(x: 516, y: 182),
+            ]
+        )
+    }()
+}
+
+/// The home the robot cleans, independent of how it is drawn: the Camera view
+/// and the Map view both read the same robot, mess and cleaned floor from here.
+///
+/// The robot always drives at one gentle speed. The player chooses only its
+/// direction — by thumb-stick, by tapping a spot, or by sending it home — and
+/// when it bumps a wall or furniture it turns away and carries on rather than
+/// stopping. It comes to rest only on its dock.
+@Observable
+final class HomeWorld {
+    /// How the robot is choosing where to go.
+    enum Driving: Equatable {
+        /// Straight ahead along its heading, as the stick last pointed.
+        case free
+        /// Along a route to a spot the player tapped.
+        case route([HomePoint])
+        /// Along a route back to its dock, where it stops.
+        case home([HomePoint])
+        /// Sitting on its dock.
+        case docked
+    }
+
+    /// The robot's one driving speed, in home points per second.
+    static let driveSpeed = 60.0
+
+    /// The robot's radius. It cleans everything under it.
+    static let robotRadius = 16.0
+
+    /// The side of one square of the floor grid used for cleaning and routes.
+    static let cellSize = 8.0
+
+    /// The extra gap a route keeps from walls and furniture. Without it a
+    /// straight run between two open squares could graze a corner between
+    /// them; a diagonal step dips at most this much closer.
+    private static let routeClearance = 1.0
+
+    /// A stick pushed less than this far is treated as let go.
+    static let stickDeadZone = 0.1
+
+    /// The longest step `tick(dt:)` moves in one go, so a slow frame cannot
+    /// carry the robot through a wall.
+    private static let maxStep = 2.0
+
+    /// How far past a straight bounce the robot turns, so it does not shuttle
+    /// back and forth on one line between two facing walls.
+    private static let bumpTurnBias = Double.pi / 7
+
+    let plan: FloorPlan
+    let columns: Int
+    let rows: Int
+
+    private(set) var robotPosition: HomePoint
+    /// The way the robot faces, in radians from the +x axis (y points down).
+    private(set) var heading: Double
+    private(set) var driving: Driving = .docked
+    private(set) var messes: [Mess]
+    private(set) var cleanedCells: Set<FloorCell> = []
+    /// How many times the robot has bumped into something and turned away.
+    private(set) var bumpCount = 0
+
+    init(plan: FloorPlan = .standard) {
+        self.plan = plan
+        self.columns = Int((plan.size.x / Self.cellSize).rounded(.up))
+        self.rows = Int((plan.size.y / Self.cellSize).rounded(.up))
+        self.robotPosition = plan.dockPosition
+        self.heading = plan.dockHeading
+        self.messes = plan.messPositions.enumerated().map { Mess(id: $0.offset, position: $0.element) }
+    }
+
+    /// The robot's speed right now: the drive speed whenever it is off its dock.
+    var speed: Double { driving == .docked ? 0 : Self.driveSpeed }
+
+    var isDocked: Bool { driving == .docked }
+
+    /// The points the robot is still to pass on its way, empty when driving freely.
+    var plannedRoute: [HomePoint] {
+        switch driving {
+        case .route(let points), .home(let points): points
+        case .free, .docked: []
+        }
+    }
+
+    // MARK: - Steering
+
+    /// Puts the robot at `position` facing `heading`, driving freely. Used to
+    /// start a scene somewhere other than the dock.
+    func place(at position: HomePoint, heading: Double) {
+        robotPosition = position
+        self.heading = heading
+        driving = .free
+    }
+
+    /// The robot leaves its dock and starts driving straight ahead.
+    func driveOff() {
+        if driving == .docked { driving = .free }
+    }
+
+    /// The player pushed the thumb-stick. The robot turns to the stick's
+    /// direction and drives freely; how far the stick is pushed makes no
+    /// difference to its speed. A stick inside the dead zone changes nothing,
+    /// so letting go leaves the robot driving the way it was going.
+    func steer(_ stick: HomePoint) {
+        guard stick.length > Self.stickDeadZone else { return }
+        heading = stick.angle
+        driving = .free
+    }
+
+    /// The player tapped a spot. The robot drives a route around the furniture
+    /// to it, then carries on freely. Returns false, changing nothing, when no
+    /// route exists.
+    @discardableResult
+    func go(to target: HomePoint) -> Bool {
+        guard let points = route(to: target) else { return false }
+        driving = .route(points)
+        return true
+    }
+
+    /// The home button: the robot drives back to its dock and stops there.
+    @discardableResult
+    func sendHome() -> Bool {
+        guard driving != .docked else { return true }
+        guard let points = route(to: plan.dockPosition) else { return false }
+        driving = .home(points)
+        return true
+    }
+
+    // MARK: - Moving
+
+    /// Moves the robot on by `dt` seconds at the drive speed, cleaning the
+    /// floor and mess under it. A bump turns it away from what it hit and it
+    /// keeps going.
+    func tick(dt: TimeInterval) {
+        guard dt > 0, driving != .docked else { return }
+        var remaining = dt * Self.driveSpeed
+        cleanUnderRobot()
+        while remaining > 0, driving != .docked {
+            let step = min(remaining, Self.maxStep)
+            remaining -= step
+            advance(by: step)
+            cleanUnderRobot()
+        }
+    }
+
+    private func advance(by step: Double) {
+        switch driving {
+        case .docked:
+            return
+        case .free:
+            move(by: step)
+        case .route(let points), .home(let points):
+            followRoute(points, by: step)
+        }
+    }
+
+    private func followRoute(_ points: [HomePoint], by step: Double) {
+        var points = points
+        var step = step
+        while step > 0, let next = points.first {
+            let toNext = next - robotPosition
+            let distance = toNext.length
+            if distance > 0 { heading = toNext.angle }
+            if distance > step {
+                if !move(by: step) {
+                    // Something was in the way and the robot has turned away
+                    // from it. Plan again from here to the same end, or drive
+                    // on freely if there is no way there.
+                    replan(towards: points.last ?? next)
+                    return
+                }
+                step = 0
+            } else {
+                if !isBlocked(at: next) { robotPosition = next }
+                step -= distance
+                points.removeFirst()
+            }
+        }
+        switch driving {
+        case .home where points.isEmpty:
+            robotPosition = plan.dockPosition
+            heading = plan.dockHeading
+            driving = .docked
+        case .home:
+            driving = .home(points)
+        case .route where points.isEmpty:
+            driving = .free
+            if step > 0 { move(by: step) }
+        case .route:
+            driving = .route(points)
+        case .free, .docked:
+            break
+        }
+    }
+
+    private func replan(towards end: HomePoint) {
+        let homing: Bool
+        switch driving {
+        case .home: homing = true
+        case .route: homing = false
+        case .free, .docked: return
+        }
+        guard let points = route(to: homing ? plan.dockPosition : end) else {
+            driving = .free
+            return
+        }
+        driving = homing ? .home(points) : .route(points)
+    }
+
+    /// Moves `step` along the heading. If that would hit something, turns
+    /// away from it and moves along the new heading instead. Returns false
+    /// when a bump turned the robot.
+    @discardableResult
+    private func move(by step: Double) -> Bool {
+        let target = robotPosition + HomePoint(angle: heading) * step
+        guard let normal = collisionNormal(at: target) else {
+            robotPosition = target
+            return true
+        }
+        bumpCount += 1
+        turnAway(from: normal, step: step)
+        return false
+    }
+
+    /// Bounces the heading off the surface with `normal`, turned a little
+    /// further so the robot wanders, and takes the step along it. If that way
+    /// is blocked too, keeps turning until it finds a way that is not.
+    private func turnAway(from normal: HomePoint, step: Double) {
+        let direction = HomePoint(angle: heading)
+        let bounced = direction - normal * (2 * direction.dot(normal))
+        let first = bounced.angle + Self.bumpTurnBias
+        let turns = 24
+        for turn in 0..<turns {
+            let candidate = first + Double(turn) * (2 * Double.pi / Double(turns))
+            let target = robotPosition + HomePoint(angle: candidate) * step
+            if !isBlocked(at: target) {
+                heading = candidate
+                robotPosition = target
+                return
+            }
+        }
+        // Boxed in on every side (never in the standard home): face the
+        // bounce and try again next step.
+        heading = first
+    }
+
+    // MARK: - Cleaning
+
+    private func cleanUnderRobot() {
+        let reach = Self.robotRadius
+        messes.removeAll { $0.position.distance(to: robotPosition) <= reach }
+        let size = Self.cellSize
+        let minColumn = max(0, Int((robotPosition.x - reach) / size))
+        let maxColumn = min(columns - 1, Int((robotPosition.x + reach) / size))
+        let minRow = max(0, Int((robotPosition.y - reach) / size))
+        let maxRow = min(rows - 1, Int((robotPosition.y + reach) / size))
+        guard minColumn <= maxColumn, minRow <= maxRow else { return }
+        for row in minRow...maxRow {
+            for column in minColumn...maxColumn {
+                let cell = FloorCell(column: column, row: row)
+                if center(of: cell).distance(to: robotPosition) <= reach {
+                    cleanedCells.insert(cell)
+                }
+            }
+        }
+    }
+
+    func isCleaned(_ cell: FloorCell) -> Bool { cleanedCells.contains(cell) }
+
+    // MARK: - Collisions
+
+    /// Whether the robot, centred on `point`, would overlap a wall or furniture
+    /// or stick out of the home.
+    func isBlocked(at point: HomePoint) -> Bool {
+        collisionNormal(at: point) != nil
+    }
+
+    /// The direction pointing away from whatever the robot would overlap at
+    /// `point`, or nil when it overlaps nothing.
+    private func collisionNormal(at point: HomePoint, clearance: Double = 0) -> HomePoint? {
+        let r = Self.robotRadius + clearance
+        if point.x < r { return HomePoint(x: 1, y: 0) }
+        if point.x > plan.size.x - r { return HomePoint(x: -1, y: 0) }
+        if point.y < r { return HomePoint(x: 0, y: 1) }
+        if point.y > plan.size.y - r { return HomePoint(x: 0, y: -1) }
+
+        var closest: HomePoint?
+        var closestDistance = r
+        for wall in plan.walls {
+            let p = wall.closestPoint(to: point)
+            let d = p.distance(to: point)
+            if d < closestDistance { closest = p; closestDistance = d }
+        }
+        for piece in plan.furniture {
+            if piece.footprint.contains(point) {
+                return outwardNormal(from: piece.footprint, at: point)
+            }
+            let p = piece.footprint.closestPoint(to: point)
+            let d = p.distance(to: point)
+            if d < closestDistance { closest = p; closestDistance = d }
+        }
+        guard let closest else { return nil }
+        let away = point - closest
+        return away.length > 0 ? away * (1 / away.length) : HomePoint(angle: heading + .pi)
+    }
+
+    /// For a point inside `rect`, the direction to its nearest edge.
+    private func outwardNormal(from rect: HomeRect, at point: HomePoint) -> HomePoint {
+        let edges: [(Double, HomePoint)] = [
+            (point.x - rect.minX, HomePoint(x: -1, y: 0)),
+            (rect.maxX - point.x, HomePoint(x: 1, y: 0)),
+            (point.y - rect.minY, HomePoint(x: 0, y: -1)),
+            (rect.maxY - point.y, HomePoint(x: 0, y: 1)),
+        ]
+        return edges.min { $0.0 < $1.0 }!.1
+    }
+
+    // MARK: - Routes
+
+    func center(of cell: FloorCell) -> HomePoint {
+        HomePoint(x: (Double(cell.column) + 0.5) * Self.cellSize, y: (Double(cell.row) + 0.5) * Self.cellSize)
+    }
+
+    func cell(containing point: HomePoint) -> FloorCell {
+        FloorCell(
+            column: min(max(Int(point.x / Self.cellSize), 0), columns - 1),
+            row: min(max(Int(point.y / Self.cellSize), 0), rows - 1)
+        )
+    }
+
+    /// The points the robot would drive through to reach `target` from where
+    /// it is now, going around walls and furniture on the floor grid. A target
+    /// the robot cannot sit on (on the sofa, against a wall) is moved to the
+    /// nearest spot it can. Returns nil when nothing reachable is near.
+    func route(to target: HomePoint) -> [HomePoint]? {
+        let passable = passableCells()
+        guard let start = nearestPassable(to: robotPosition, in: passable),
+              let goal = nearestPassable(to: target, in: passable) else { return nil }
+        guard let cells = shortestPath(from: start, to: goal, passable: passable) else { return nil }
+
+        var points = simplified(cells.map(center(of:)))
+        // The first cell's centre is where the robot already is, give or take
+        // half a cell; drop it so the robot does not double back.
+        if points.count > 1 { points.removeFirst() }
+        if !isBlocked(at: target) {
+            if points.last.map({ $0.distance(to: target) < Self.cellSize }) ?? false {
+                points.removeLast()
+            }
+            points.append(target)
+        }
+        return points
+    }
+
+    private func passableCells() -> [Bool] {
+        var passable = [Bool](repeating: false, count: columns * rows)
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let spot = center(of: FloorCell(column: column, row: row))
+                passable[row * columns + column] = collisionNormal(at: spot, clearance: Self.routeClearance) == nil
+            }
+        }
+        return passable
+    }
+
+    private func nearestPassable(to point: HomePoint, in passable: [Bool]) -> FloorCell? {
+        var best: FloorCell?
+        var bestDistance = Double.infinity
+        for row in 0..<rows {
+            for column in 0..<columns where passable[row * columns + column] {
+                let cell = FloorCell(column: column, row: row)
+                let d = center(of: cell).distance(to: point)
+                if d < bestDistance { best = cell; bestDistance = d }
+            }
+        }
+        return best
+    }
+
+    /// A* over the grid, moving in eight directions. A diagonal step is only
+    /// taken when both squares beside it are open, so routes never cut a
+    /// furniture corner.
+    private func shortestPath(from start: FloorCell, to goal: FloorCell, passable: [Bool]) -> [FloorCell]? {
+        func index(_ c: FloorCell) -> Int { c.row * columns + c.column }
+        func open(_ column: Int, _ row: Int) -> Bool {
+            column >= 0 && column < columns && row >= 0 && row < rows && passable[row * columns + column]
+        }
+        func estimate(_ c: FloorCell) -> Double {
+            let dx = Double(abs(c.column - goal.column))
+            let dy = Double(abs(c.row - goal.row))
+            return max(dx, dy) + (2.0.squareRoot() - 1) * min(dx, dy)
+        }
+
+        var cost = [Double](repeating: .infinity, count: columns * rows)
+        var cameFrom = [Int](repeating: -1, count: columns * rows)
+        var closed = [Bool](repeating: false, count: columns * rows)
+        var frontier: [(cell: FloorCell, priority: Double)] = [(start, estimate(start))]
+        cost[index(start)] = 0
+
+        while !frontier.isEmpty {
+            let bestIndex = frontier.indices.min { frontier[$0].priority < frontier[$1].priority }!
+            let current = frontier.remove(at: bestIndex).cell
+            let currentIndex = index(current)
+            if closed[currentIndex] { continue }
+            closed[currentIndex] = true
+
+            if current == goal {
+                var path = [goal]
+                var i = currentIndex
+                while cameFrom[i] >= 0 {
+                    i = cameFrom[i]
+                    path.append(FloorCell(column: i % columns, row: i / columns))
+                }
+                return path.reversed()
+            }
+
+            for dy in -1...1 {
+                for dx in -1...1 where dx != 0 || dy != 0 {
+                    let column = current.column + dx
+                    let row = current.row + dy
+                    guard open(column, row) else { continue }
+                    if dx != 0 && dy != 0 && !(open(current.column + dx, current.row) && open(current.column, current.row + dy)) {
+                        continue
+                    }
+                    let next = FloorCell(column: column, row: row)
+                    let nextIndex = index(next)
+                    let newCost = cost[currentIndex] + (dx != 0 && dy != 0 ? 2.0.squareRoot() : 1)
+                    if newCost < cost[nextIndex] {
+                        cost[nextIndex] = newCost
+                        cameFrom[nextIndex] = currentIndex
+                        frontier.append((next, newCost + estimate(next)))
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Drops the points in the middle of straight runs, keeping the corners.
+    private func simplified(_ points: [HomePoint]) -> [HomePoint] {
+        guard points.count > 2 else { return points }
+        var kept = [points[0]]
+        for i in 1..<(points.count - 1) {
+            let before = points[i] - kept[kept.count - 1]
+            let after = points[i + 1] - points[i]
+            let cross = before.x * after.y - before.y * after.x
+            if abs(cross) > 1e-9 { kept.append(points[i]) }
+        }
+        kept.append(points[points.count - 1])
+        return kept
+    }
+}
