@@ -9,6 +9,10 @@ import SwiftUI
 
 @main
 struct DustBotApp: App {
+    init() {
+        GameAudio.configureSession()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
