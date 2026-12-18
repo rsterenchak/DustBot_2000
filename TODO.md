@@ -23,7 +23,7 @@
   - Out of scope: no text, counters, timers or 'wrong' sounds; audio goes through one small player type so the voice source can be swapped per the open audio question.
   <!-- id: 30790781-e06a-438c-8bfe-4ef7e2ff6832 -->
 
-- [ ] **[HIGH]** Fix saved collection resetting when the save file cannot be fully decoded
+- [x] **[HIGH]** Fix saved collection resetting when the save file cannot be fully decoded — Completed: 2026-12-18
   - Type: bug
   - Description: `PlayerCollection.init` in DustBot/DustBot/Collection.swift decodes the save all-or-nothing: `try? JSONDecoder().decode(CollectionState.self, ...)` falls back to `.starting` on any failure, and the next `save()` overwrites the old file. So a save written before a field is added to `CollectionState`, or one holding a colour, room, sticker or model id the app no longer knows, silently resets everything the player has collected. Expected: a save loads everything it still can, and a file that cannot be read at all is kept on disk rather than overwritten. Give `CollectionState` a hand-written `init(from:)` that reads each key with `decodeIfPresent` and falls back to the `.starting` value for a missing key, and decode the owned lists leniently so an unknown raw value is skipped instead of failing the whole file.
   - File: `DustBot/DustBot/Collection.swift`, `DustBot/DustBotTests/CollectionTests.swift`

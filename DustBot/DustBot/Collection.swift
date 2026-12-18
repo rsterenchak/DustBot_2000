@@ -66,6 +66,74 @@ struct CollectionState: Codable, Equatable {
     )
 }
 
+extension CollectionState {
+    private enum CodingKeys: String, CodingKey {
+        case models, colours, rooms, stickers
+        case selectedModel, selectedColour, selectedRoom
+    }
+
+    /// Reads a save as leniently as possible, so a save from an older or
+    /// newer build keeps everything this build still understands.
+    ///
+    /// A missing key takes its starting value, an id this build no longer
+    /// knows is skipped, the starting items are always owned, and a selection
+    /// that is missing, unknown or not owned falls back to the starting one.
+    /// Only a file that is not a JSON object at all fails to decode.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let start = CollectionState.starting
+        let knownModels = Set(RobotCatalog.models.map(\.id))
+
+        func list<Element: Decodable>(_ key: CodingKeys, of _: Element.Type) -> [Element]? {
+            (try? container.decodeIfPresent([Lenient<Element>].self, forKey: key))?
+                .compactMap(\.value)
+        }
+        func value<Value: Decodable>(_ key: CodingKeys, of _: Value.Type) -> Value? {
+            try? container.decodeIfPresent(Value.self, forKey: key)
+        }
+
+        let models = Self.owning(
+            start.models,
+            plus: list(.models, of: Int.self)?.filter(knownModels.contains) ?? []
+        )
+        let colours = Self.owning(start.colours, plus: list(.colours, of: RobotColour.self) ?? [])
+        let rooms = Self.owning(start.rooms, plus: list(.rooms, of: Room.self) ?? [])
+
+        self.models = models
+        self.colours = colours
+        self.rooms = rooms
+        stickers = list(.stickers, of: Sticker.self) ?? start.stickers
+
+        selectedModel = value(.selectedModel, of: Int.self)
+            .filter(models.contains) ?? start.selectedModel
+        selectedColour = value(.selectedColour, of: RobotColour.self)
+            .filter(colours.contains) ?? start.selectedColour
+        selectedRoom = value(.selectedRoom, of: Room.self)
+            .filter(rooms.contains) ?? start.selectedRoom
+    }
+
+    /// The saved items, with any starting item the save lacks put in front.
+    private static func owning<Item: Equatable>(_ starting: [Item], plus saved: [Item]) -> [Item] {
+        starting.filter { !saved.contains($0) } + saved
+    }
+}
+
+/// One element of a saved list, or nothing when this build cannot read it,
+/// so a single unknown id is skipped instead of failing the whole list.
+private struct Lenient<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? decoder.singleValueContainer().decode(Value.self)
+    }
+}
+
+private extension Optional {
+    func filter(_ isIncluded: (Wrapped) -> Bool) -> Wrapped? {
+        flatMap { isIncluded($0) ? $0 : nil }
+    }
+}
+
 /// What the player has collected, kept on the phone between plays.
 ///
 /// Things are only ever added, never taken away. Every change is written
@@ -81,8 +149,11 @@ final class PlayerCollection {
         URL.applicationSupportDirectory.appending(path: "collection.json")
     }
 
-    /// Loads the saved collection, or starts a fresh one if none is saved or
-    /// the saved file cannot be read.
+    /// Loads the saved collection, or starts a fresh one if none is saved.
+    ///
+    /// A saved file that cannot be read at all is moved aside to
+    /// `collection.unreadable.json` before starting fresh, so the next save
+    /// never overwrites it.
     init(fileURL: URL = PlayerCollection.defaultFileURL) {
         self.fileURL = fileURL
         if let data = try? Data(contentsOf: fileURL),
@@ -90,6 +161,22 @@ final class PlayerCollection {
             state = saved
         } else {
             state = .starting
+            Self.moveAside(fileURL)
+        }
+    }
+
+    /// Moves an unreadable save beside itself as `collection.unreadable.json`,
+    /// replacing any earlier one. Does nothing when there is no save.
+    private static func moveAside(_ fileURL: URL) {
+        let files = FileManager.default
+        guard files.fileExists(atPath: fileURL.path) else { return }
+        let destination = fileURL.deletingLastPathComponent()
+            .appending(path: "collection.unreadable.json")
+        try? files.removeItem(at: destination)
+        do {
+            try files.moveItem(at: fileURL, to: destination)
+        } catch {
+            assertionFailure("Could not move the unreadable collection aside: \(error)")
         }
     }
 
