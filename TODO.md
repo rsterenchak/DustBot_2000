@@ -38,3 +38,9 @@
   - Behavior: sound plays with the silent switch on or off; the volume buttons still control it; a failure to set up or start audio never stops play, the game carries on without sound; the snap still comes before the spoken name.
   - Implementation notes: put session setup and the click in one small type in DustBot/DustBot/GameAudio.swift that `BenchAudio` uses, so later screens (the Dock rev-up) play through the same path. Unit-test that setup leaves the session category as `.playback` and that the generated click buffer is non-empty and under half a second long. Do not remove `BenchAudio` or change the Build bench's rules.
   <!-- id: a21ff821-d7a3-4fa6-ab1b-4f4966ad6664 -->
+
+- [ ] **[MEDIUM]** Build the Dock screen with one start button and rev-up
+  - Type: feature
+  - Description: Build the Dock surface: the finished robot (selected model and colour from Collection.swift) sitting on its dock, with one large frosted-glass start button with a dark power icon and no text. Pressing it plays the rev-up sound with a short shake/glow of the robot, ignores further presses while revving, then GameFlow moves to the Camera view as the robot drives off. No mockup exists yet, so keep layout simple and follow the brief's look and feel (real product look: white top, graphite base, teal as the only accent).
+  - File: `DustBot/DustBot/DockView.swift`
+  <!-- id: 3467f9da-f52a-4a55-9aef-56e608cc40f5 -->
