@@ -9,18 +9,21 @@ import SwiftUI
 
 /// Shows whichever screen the game flow is on.
 ///
-/// Every screen is a stand-in until its own build lands. None shows text: each
-/// carries a picture control that leads onward, so no screen is a dead end.
+/// Screens other than the Build bench are stand-ins until their own build
+/// lands. None shows text: each carries a picture control that leads onward,
+/// so no screen is a dead end.
 struct ContentView: View {
     @State private var flow = GameFlow()
+    @State private var collection = PlayerCollection()
 
     var body: some View {
         ZStack {
             switch flow.screen {
             case .buildBench:
-                PlaceholderScreen(symbol: "wrench.and.screwdriver") {
-                    PictureButton(symbol: "checkmark", label: "Done building", action: flow.finishBuild)
-                }
+                BuildBenchView(
+                    model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                    onComplete: flow.finishBuild
+                )
             case .dock:
                 PlaceholderScreen(symbol: "dock.rectangle") {
                     PictureButton(symbol: "power", label: "Start", action: flow.start)
