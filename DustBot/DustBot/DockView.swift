@@ -92,7 +92,7 @@ struct DockView: View {
         // The front faces away from the dock, toward the open floor.
         .rotationEffect(.degrees(90))
         .shadow(color: .black.opacity(0.22), radius: 10, y: 8)
-        .shadow(color: teal.opacity(launch.isRevving ? 0.75 : 0), radius: launch.isRevving ? 28 : 0)
+        .shadow(color: Color.accentTeal.opacity(launch.isRevving ? 0.75 : 0), radius: launch.isRevving ? 28 : 0)
         .animation(.easeOut(duration: 0.3), value: launch.isRevving)
         .offset(x: isDrivingOff ? screenWidth : 0)
     }
@@ -134,8 +134,6 @@ struct DockView: View {
     }
 }
 
-private let teal = Color(hex: 0x19B5A5)
-
 // MARK: - Drawing
 
 /// The charging dock seen from above: a graphite block with a white top face
@@ -153,7 +151,7 @@ private struct DockArt: View {
                                          startPoint: .top, endPoint: .bottom))
                     .padding(width * 0.14)
                 Circle()
-                    .fill(teal)
+                    .fill(Color.accentTeal)
                     .frame(width: width * 0.16, height: width * 0.16)
             }
             .shadow(color: .black.opacity(0.22), radius: 8, y: 6)
@@ -198,7 +196,7 @@ private enum RobotTopArt {
         context.fill(circle(x: 150, y: 112, r: 12), with: .color(Color(hex: 0x1E2227)))
         context.fill(
             Path(roundedRect: CGRect(x: 132, y: 214, width: 36, height: 10), cornerRadius: 5),
-            with: .color(glowing ? teal : Color(hex: 0x8B929B))
+            with: .color(glowing ? .accentTeal : Color(hex: 0x8B929B))
         )
     }
 
@@ -240,17 +238,6 @@ private enum RobotTopArt {
 
     private static func circle(x: CGFloat, y: CGFloat, r: CGFloat) -> Path {
         Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
-    }
-}
-
-private extension Color {
-    /// A colour written as 0xRRGGBB.
-    init(hex: UInt32) {
-        self.init(
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
     }
 }
 
