@@ -51,3 +51,9 @@
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Implementation notes: pure Swift with no UI imports; unit-test fixed speed regardless of stick magnitude, bump-turn never leaving speed at zero, mess removal and a route that avoids furniture in DustBot/DustBotTests/HomeWorldTests.swift.
   <!-- id: 7bbd3418-fd1f-4bb4-80ee-2ebc46e1cd24 -->
+
+- [ ] **[MEDIUM]** Build the Map view with cleaned trail and touch-to-send routing
+  - Type: feature
+  - Description: Build the Map view as in docs/mockups/map-view.html, drawn from HomeWorld.swift with SwiftUI Canvas: rooms, doorways and the dock from above, furniture as the same pieces seen in the Camera view, brown dots for remaining mess, a pale band for cleaned cells, and the robot marker. Touching a floor spot sets a teal ring there and a dotted teal route from `route(to:)`, and the robot drives it; a touch on furniture snaps to the nearest reachable floor. Top left, the home button sends the robot back to the dock; top right, a small picture of the camera view returns to the Camera view and steering. Large frosted-glass controls, no text.
+  - File: `DustBot/DustBot/MapView.swift`
+  <!-- id: f645be70-05d4-422c-a6a4-3dc44e65e8eb -->
