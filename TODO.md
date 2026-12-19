@@ -57,3 +57,10 @@
   - Description: Build the Map view as in docs/mockups/map-view.html, drawn from HomeWorld.swift with SwiftUI Canvas: rooms, doorways and the dock from above, furniture as the same pieces seen in the Camera view, brown dots for remaining mess, a pale band for cleaned cells, and the robot marker. Touching a floor spot sets a teal ring there and a dotted teal route from `route(to:)`, and the robot drives it; a touch on furniture snaps to the nearest reachable floor. Top left, the home button sends the robot back to the dock; top right, a small picture of the camera view returns to the Camera view and steering. Large frosted-glass controls, no text.
   - File: `DustBot/DustBot/MapView.swift`
   <!-- id: f645be70-05d4-422c-a6a4-3dc44e65e8eb -->
+
+- [ ] **[LOW]** Move the shared colours into one palette file
+  - Type: feature
+  - Description: `BuildBenchView.swift`, `DockView.swift` and `MapView.swift` each declare their own private `Color(hex:)` initialiser and their own teal constant, three copies of the same code. Move both into one new file, DustBot/DustBot/Palette.swift, as an internal `Color(hex:)` extension and one shared teal accent, and delete the private copies so every screen reads the same values. Pure refactor: no colour value and nothing on screen changes.
+  - File: `DustBot/DustBot/Palette.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/MapView.swift`
+  - Implementation notes: leave colours that are used in only one file where they are. All existing tests must pass unchanged.
+  <!-- id: 7514689d-9d44-4f37-801e-f10b8d7b5bb8 -->
