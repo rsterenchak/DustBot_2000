@@ -1,0 +1,217 @@
+//
+//  CameraSceneTests.swift
+//  DustBotTests
+//
+
+import Foundation
+import Testing
+@testable import DustBot
+
+@MainActor
+struct CameraSceneTests {
+
+    private let plan = FloorPlan.standard
+    private let tolerance = 1e-9
+
+    private func isClose(_ a: ScenePoint, _ b: ScenePoint) -> Bool {
+        abs(a.x - b.x) < 1e-9 && abs(a.y - b.y) < 1e-9 && abs(a.z - b.z) < 1e-9
+    }
+
+    // MARK: - Furniture
+
+    @Test func everyFurnitureSolidLiesInsideItsFootprint() {
+        let solids = CameraScene.solids(for: plan)
+        for piece in plan.furniture {
+            let parts = solids.filter { $0.kind == .furniture(piece.kind) }
+            #expect(parts.count >= 1, "\(piece.kind) has no solids")
+            for part in parts {
+                for corner in part.floorCorners {
+                    #expect(corner.x >= piece.footprint.minX - tolerance && corner.x <= piece.footprint.maxX + tolerance,
+                            "\(piece.kind) pokes out of its footprint at x \(corner.x)")
+                    #expect(corner.y >= piece.footprint.minY - tolerance && corner.y <= piece.footprint.maxY + tolerance,
+                            "\(piece.kind) pokes out of its footprint at y \(corner.y)")
+                }
+                #expect(part.bottom >= -tolerance, "\(piece.kind) sinks into the floor")
+            }
+        }
+    }
+
+    @Test func tablesAreOpenUnderneath() {
+        let solids = CameraScene.solids(for: plan)
+        for kind in [FurnitureKind.coffeeTable, .kitchenTable] {
+            let parts = solids.filter { $0.kind == .furniture(kind) }
+            let top = parts.max { $0.top < $1.top }!
+            let legs = parts.filter { $0 != top }
+            #expect(legs.count == 4)
+            // Nothing but the legs reaches down below the top.
+            #expect(parts.filter { $0.bottom < top.bottom - tolerance }.count == 4)
+        }
+    }
+
+    // MARK: - Walls and doorways
+
+    @Test func theTwoDoorwaysAreFoundWhereThePlanLeavesGaps() {
+        let doorways = CameraScene.doorways(in: plan)
+        let spans = doorways.map { wall -> (Double, Double, Double) in
+            (wall.start.x, min(wall.start.y, wall.end.y), max(wall.start.y, wall.end.y))
+        }.sorted { $0.1 < $1.1 }
+
+        #expect(spans.count == 2)
+        #expect(spans.allSatisfy { abs($0.0 - 300) < tolerance })
+        #expect(abs(spans[0].1 - 58) < tolerance && abs(spans[0].2 - 108) < tolerance)
+        #expect(abs(spans[1].1 - 228) < tolerance && abs(spans[1].2 - 278) < tolerance)
+    }
+
+    @Test func noWallCoversADoorwayBelowTwoMetres() {
+        let blocking = CameraScene.solids(for: plan).filter {
+            ($0.kind == .wall || $0.kind == .skirting) && $0.bottom < CameraScene.doorwayHeight - tolerance
+        }
+        for doorway in CameraScene.doorways(in: plan) {
+            for step in 1..<50 {
+                let spot = doorway.start + (doorway.end - doorway.start) * (Double(step) / 50)
+                #expect(!blocking.contains { $0.floorDistance(to: spot) == 0 },
+                        "a wall blocks the doorway at \(spot.x), \(spot.y)")
+            }
+        }
+    }
+
+    @Test func theWallContinuesAboveEachDoorway() {
+        let walls = CameraScene.solids(for: plan).filter { $0.kind == .wall }
+        for doorway in CameraScene.doorways(in: plan) {
+            let middle = (doorway.start + doorway.end) * 0.5
+            let above = walls.filter { $0.floorDistance(to: middle) == 0 }
+            #expect(above.count == 1)
+            #expect(abs((above.first?.bottom ?? 0) - CameraScene.doorwayHeight) < tolerance)
+            #expect(abs((above.first?.top ?? 0) - CameraScene.wallHeight) < tolerance)
+        }
+    }
+
+    @Test func everyWallIsFullHeightAndHasSkirting() {
+        let solids = CameraScene.solids(for: plan)
+        let fullWalls = solids.filter { $0.kind == .wall && $0.bottom == 0 }
+        let skirting = solids.filter { $0.kind == .skirting }
+        #expect(fullWalls.count == plan.walls.count)
+        #expect(skirting.count == plan.walls.count)
+        #expect(fullWalls.allSatisfy { abs($0.top - 250) < tolerance })
+    }
+
+    // MARK: - The camera
+
+    @Test func headingZeroLooksAlongMapX() {
+        let pose = CameraScene.cameraPose(robot: HomePoint(x: 100, y: 200), heading: 0)
+        #expect(isClose(pose.forward, ScenePoint(x: 1, y: 0, z: 0)))
+    }
+
+    @Test func headingQuarterTurnLooksAlongMapY() {
+        let pose = CameraScene.cameraPose(robot: HomePoint(x: 100, y: 200), heading: .pi / 2)
+        #expect(isClose(pose.forward, ScenePoint(x: 0, y: 0, z: 1)))
+    }
+
+    @Test(arguments: [0.0, 0.4, .pi / 2, 2.2, .pi, -1.1, 5.0])
+    func theRightVectorIsForwardTurnedClockwiseOnTheMap(heading: Double) {
+        let pose = CameraScene.cameraPose(robot: HomePoint(x: 50, y: 60), heading: heading)
+        // On a map with y pointing down, turning clockwise takes (x, y) to (-y, x).
+        let forward = pose.forward.onMap
+        let expected = HomePoint(x: -forward.y, y: forward.x)
+        #expect(abs(pose.right.onMap.x - expected.x) < tolerance)
+        #expect(abs(pose.right.onMap.y - expected.y) < tolerance)
+        #expect(abs(pose.right.y) < tolerance)
+        // And it is the camera's own right in the 3D scene, so the picture is
+        // never mirrored: forward × up = right.
+        #expect(isClose(pose.forward.cross(.up), pose.right))
+    }
+
+    @Test func facingEastTheRobotsRightIsDownTheMap() {
+        let pose = CameraScene.cameraPose(robot: HomePoint(x: 50, y: 60), heading: 0)
+        #expect(isClose(pose.right, ScenePoint(x: 0, y: 0, z: 1)))
+    }
+
+    @Test func theCameraSitsAtTheRobotAtTheSetHeight() {
+        let robot = HomePoint(x: 123, y: 87)
+        let pose = CameraScene.cameraPose(robot: robot, heading: 1.3)
+        #expect(isClose(pose.position, ScenePoint(x: 123, y: CameraScene.cameraHeight, z: 87)))
+        #expect(CameraScene.cameraHeight >= 10 && CameraScene.cameraHeight <= 20)
+    }
+
+    @Test func theViewIsWideAndClipsCloseEnough() {
+        #expect(CameraScene.horizontalFieldOfView >= 75 && CameraScene.horizontalFieldOfView <= 80)
+        #expect(CameraScene.nearDistance <= 5)
+        // A landscape phone screen keeps the full width of view.
+        let aspect = 844.0 / 390
+        let vertical = CameraScene.verticalFieldOfView(aspect: aspect) * .pi / 180
+        let horizontal = 2 * atan(tan(vertical / 2) * aspect) * 180 / .pi
+        #expect(abs(horizontal - CameraScene.horizontalFieldOfView) < 1e-6)
+    }
+
+    /// Wherever the robot can be, nothing standing at the camera's height is
+    /// close enough for the nearest drawn slice to cut into it.
+    @Test func theCameraNeverReachesIntoAWallOrFurniture() {
+        let world = HomeWorld()
+        let reach = CameraScene.nearReach
+        let height = CameraScene.cameraHeight
+        let nearby = CameraScene.solids(for: plan).filter { $0.bottom < height + reach && $0.top > height - reach }
+        #expect(nearby.contains { $0.kind == .wall })
+        #expect(nearby.contains { $0.kind == .furniture(.sofa) })
+
+        var checked = 0
+        var y = 0.0
+        while y <= plan.size.y {
+            var x = 0.0
+            while x <= plan.size.x {
+                let spot = HomePoint(x: x, y: y)
+                if !world.isBlocked(at: spot) {
+                    checked += 1
+                    for solid in nearby {
+                        #expect(solid.floorDistance(to: spot) > reach, "the camera at \(x), \(y) reaches into \(solid.kind)")
+                    }
+                }
+                x += 4
+            }
+            y += 4
+        }
+        #expect(checked > 1000)
+    }
+
+    // MARK: - Floors, dock and mess
+
+    @Test func eachRoomHasAFloorAndTheLivingRoomHasTheRug() {
+        let solids = CameraScene.solids(for: plan)
+        for room in plan.rooms {
+            let floors = solids.filter { $0.kind == .floor(room.kind) }
+            #expect(floors.count == 1)
+            #expect(abs((floors.first?.top ?? 1) - 0) < tolerance)
+        }
+        let rug = solids.filter { $0.kind == .rug }
+        #expect(rug.count == 1)
+        #expect(rug.allSatisfy { $0.bottom >= 0 && $0.top < 2 })
+    }
+
+    @Test func theDockSitsAtTheDockPosition() {
+        let dock = CameraScene.solids(for: plan).filter { $0.kind == .dock }
+        #expect(!dock.isEmpty)
+        #expect(dock.allSatisfy { $0.floorDistance(to: plan.dockPosition) == 0 })
+        #expect(dock.allSatisfy { $0.top < CameraScene.cameraHeight - CameraScene.nearReach })
+    }
+
+    @Test func thereIsOneCrumbClusterPerMess() {
+        let world = HomeWorld()
+        let clusters = CameraScene.crumbClusters(for: world.messes)
+        #expect(clusters.count == world.messes.count)
+        #expect(clusters.map(\.messID) == world.messes.map(\.id))
+        for (cluster, mess) in zip(clusters, world.messes) {
+            #expect(!cluster.crumbs.isEmpty)
+            for crumb in cluster.crumbs {
+                #expect(crumb.kind == .crumb)
+                #expect(crumb.centre.onMap.distance(to: mess.position) < HomeWorld.robotRadius)
+                #expect(crumb.bottom >= -tolerance && crumb.top < 5)
+            }
+        }
+    }
+
+    @Test func aCleanedMessHasNoCluster() {
+        let world = HomeWorld()
+        let remaining = Array(world.messes.dropFirst(3))
+        let clusters = CameraScene.crumbClusters(for: remaining)
+        #expect(clusters.map(\.messID) == remaining.map(\.id))
+    }
+}

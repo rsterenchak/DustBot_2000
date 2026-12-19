@@ -9,9 +9,8 @@ import SwiftUI
 
 /// Shows whichever screen the game flow is on.
 ///
-/// The Camera view and Home again are stand-ins until their own build lands.
-/// None shows text: each carries a picture control that leads onward, so no
-/// screen is a dead end.
+/// Home again is a stand-in until its own build lands. No screen shows text:
+/// each carries a picture control that leads onward, so none is a dead end.
 ///
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
@@ -36,10 +35,15 @@ struct ContentView: View {
                     onStart: startClean
                 )
             case .camera:
-                PlaceholderScreen(symbol: "video") {
-                    PictureButton(symbol: "map", label: "Map", action: flow.showMap)
-                    PictureButton(symbol: "house", label: "Go home", action: flow.returnHome)
-                }
+                CameraView(world: world)
+                    .overlay(alignment: .top) {
+                        HStack {
+                            PictureButton(symbol: "house", label: "Go home", action: flow.returnHome)
+                            Spacer()
+                            PictureButton(symbol: "map", label: "Map", action: flow.showMap)
+                        }
+                        .padding(20)
+                    }
             case .map:
                 MapView(world: world, onShowCamera: flow.showCamera)
             case .homeAgain:

@@ -1,0 +1,171 @@
+//
+//  CameraView.swift
+//  DustBot
+//
+
+import RealityKit
+import SwiftUI
+import UIKit
+
+/// The Camera view: the home in 3D from the robot, low on the floor, drawn
+/// from the same `HomeWorld` the Map view reads. The camera moves and turns
+/// with the robot every frame, and crumbs vanish as the robot cleans them.
+///
+/// Everything here is made on the device, with no camera feed and no camera
+/// permission. What to draw comes from `CameraScene`; this view only turns
+/// that description into entities.
+struct CameraView: View {
+    let world: HomeWorld
+
+    @State private var stage = CameraStage()
+
+    var body: some View {
+        // Read here, in the body, so the view updates whenever the robot
+        // moves or a crumb is cleaned.
+        let pose = CameraScene.cameraPose(robot: world.robotPosition, heading: world.heading)
+        let remaining = Set(world.messes.map(\.id))
+
+        GeometryReader { geometry in
+            let aspect = geometry.size.height > 0 ? geometry.size.width / geometry.size.height : 1
+            RealityView { content in
+                content.camera = .virtual
+                content.add(stage.build(plan: world.plan, messes: world.messes))
+                stage.update(pose: pose, aspect: aspect, remaining: remaining)
+            } update: { _ in
+                stage.update(pose: pose, aspect: aspect, remaining: remaining)
+            }
+        }
+        .background(Color(hex: 0xE6E3DE))
+        .ignoresSafeArea()
+        .accessibilityElement()
+        .accessibilityLabel("The home seen from the robot")
+        .accessibilityAddTraits(.isImage)
+    }
+}
+
+/// The entities behind the Camera view, kept between frames so each frame
+/// only moves the camera and drops cleaned crumbs.
+@MainActor
+private final class CameraStage {
+    private let root = Entity()
+    private let camera = Entity()
+    private var crumbs: [Int: Entity] = [:]
+    private var materials: [SceneColour: SimpleMaterial] = [:]
+    private var isBuilt = false
+
+    /// Shared unit shapes, stretched to each solid's size.
+    private let box = MeshResource.generateBox(size: 1)
+    private let sphere = MeshResource.generateSphere(radius: 0.5)
+    private let cylinder = MeshResource.generateCylinder(height: 1, radius: 0.5)
+
+    /// Scene points are centimetres; the scene itself is in metres.
+    private static let metres = 0.01
+
+    /// Builds the home, its lights and the camera once, and returns the root
+    /// that holds them.
+    func build(plan: FloorPlan, messes: [Mess]) -> Entity {
+        guard !isBuilt else { return root }
+        isBuilt = true
+        for solid in CameraScene.solids(for: plan) {
+            root.addChild(entity(for: solid))
+        }
+        for cluster in CameraScene.crumbClusters(for: messes) {
+            let group = Entity()
+            for crumb in cluster.crumbs {
+                group.addChild(entity(for: crumb))
+            }
+            crumbs[cluster.messID] = group
+            root.addChild(group)
+        }
+        addLights(centre: ScenePoint(plan.size * 0.5, height: 0))
+        camera.components.set(PerspectiveCameraComponent(
+            near: Float(CameraScene.nearDistance * Self.metres),
+            far: Float(CameraScene.farDistance * Self.metres),
+            fieldOfViewInDegrees: Float(CameraScene.verticalFieldOfView(aspect: 2))
+        ))
+        root.addChild(camera)
+        return root
+    }
+
+    /// Puts the camera where the robot is now, sets the width of view for
+    /// the screen's shape, and removes the crumbs that have been cleaned.
+    func update(pose: CameraPose, aspect: Double, remaining: Set<Int>) {
+        camera.position = Self.vector(pose.position)
+        // The camera looks along its own -z with +x to its right.
+        let right = Self.direction(pose.right)
+        let up = Self.direction(.up)
+        let back = -Self.direction(pose.forward)
+        camera.orientation = simd_quatf(simd_float3x3(columns: (right, up, back)))
+        camera.components[PerspectiveCameraComponent.self]?.fieldOfViewInDegrees =
+            Float(CameraScene.verticalFieldOfView(aspect: aspect))
+
+        for (id, group) in crumbs where !remaining.contains(id) {
+            group.removeFromParent()
+            crumbs[id] = nil
+        }
+    }
+
+    // MARK: - Building
+
+    private func entity(for solid: SceneSolid) -> ModelEntity {
+        let mesh: MeshResource
+        switch solid.shape {
+        case .box: mesh = box
+        case .sphere: mesh = sphere
+        case .cylinder: mesh = cylinder
+        }
+        let model = ModelEntity(mesh: mesh, materials: [material(for: solid.colour)])
+        model.position = Self.vector(solid.centre)
+        model.scale = Self.vector(solid.size)
+        // A turn about the up axis by θ takes +x to (cos θ, 0, -sin θ), but a
+        // map angle takes it to (cos, 0, +sin), so the turn is the negative.
+        model.orientation = simd_quatf(angle: Float(-solid.yaw), axis: SIMD3<Float>(0, 1, 0))
+        return model
+    }
+
+    private func material(for colour: SceneColour) -> SimpleMaterial {
+        if let made = materials[colour] { return made }
+        let made = SimpleMaterial(
+            color: UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1),
+            roughness: 0.85,
+            isMetallic: false
+        )
+        materials[colour] = made
+        return made
+    }
+
+    /// One soft key light from high up that casts shadows, and gentler fill
+    /// from the other sides and from below so no face is left black.
+    private func addLights(centre: ScenePoint) {
+        let target = Self.vector(centre)
+
+        let key = DirectionalLight()
+        key.light = DirectionalLightComponent(color: .white, intensity: 2600)
+        key.shadow = DirectionalLightComponent.Shadow(maximumDistance: 6, depthBias: 2)
+        key.look(at: target, from: target + SIMD3<Float>(-1.6, 4, -1.2), relativeTo: nil)
+        root.addChild(key)
+
+        let fills: [(from: SIMD3<Float>, intensity: Float)] = [
+            (SIMD3(2.0, 2.4, 1.6), 1400),
+            (SIMD3(-1.8, 1.2, 2.2), 1000),
+            (SIMD3(1.8, 1.0, -2.4), 900),
+            (SIMD3(0.4, -3.0, 0.3), 700),
+        ]
+        for fill in fills {
+            let light = DirectionalLight()
+            light.light = DirectionalLightComponent(color: .white, intensity: fill.intensity)
+            light.look(at: target, from: target + fill.from, relativeTo: nil)
+            root.addChild(light)
+        }
+    }
+
+    // MARK: - Units
+
+    private static func vector(_ point: ScenePoint) -> SIMD3<Float> {
+        SIMD3(Float(point.x * metres), Float(point.y * metres), Float(point.z * metres))
+    }
+
+    private static func direction(_ point: ScenePoint) -> SIMD3<Float> {
+        simd_normalize(SIMD3(Float(point.x), Float(point.y), Float(point.z)))
+    }
+}
