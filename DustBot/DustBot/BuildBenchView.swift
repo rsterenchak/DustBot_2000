@@ -346,8 +346,8 @@ private enum PartArt {
     static func drawOutline(_ kind: PartKind, glowing: Bool, in context: GraphicsContext) {
         let path = outline(of: kind)
         if glowing {
-            context.fill(path, with: .color(teal.opacity(0.25)))
-            context.stroke(path, with: .color(teal), style: StrokeStyle(lineWidth: 4, dash: [9, 7]))
+            context.fill(path, with: .color(Color.accentTeal.opacity(0.25)))
+            context.stroke(path, with: .color(.accentTeal), style: StrokeStyle(lineWidth: 4, dash: [9, 7]))
         } else {
             context.fill(path, with: .color(Color(hex: 0x14171A)))
             context.stroke(path, with: .color(Color(hex: 0x8B929B)), style: StrokeStyle(lineWidth: 2.5, dash: [7, 6]))
@@ -406,11 +406,9 @@ private enum PartArt {
             for dust in [(-30.0, -2.0, 4.0), (-14, -8, 3), (6, 0, 4), (24, -6, 3)] {
                 context.fill(circle(x: dust.0, y: dust.1, r: dust.2), with: .color(Color(hex: 0x5B4634)))
             }
-            context.fill(roundedRect(-18, 13, 36, 8, 4), with: .color(teal))
+            context.fill(roundedRect(-18, 13, 36, 8, 4), with: .color(.accentTeal))
         }
     }
-
-    private static let teal = Color(hex: 0x19B5A5)
 
     /// The soft white shading of a mop pad or plate filling `bounds`.
     private static func mop(in bounds: CGRect) -> GraphicsContext.Shading {
@@ -436,17 +434,6 @@ private func line(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) ->
     path.move(to: CGPoint(x: x1, y: y1))
     path.addLine(to: CGPoint(x: x2, y: y2))
     return path
-}
-
-private extension Color {
-    /// A colour written as 0xRRGGBB.
-    init(hex: UInt32) {
-        self.init(
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
-    }
 }
 
 #Preview(traits: .landscapeLeft) {

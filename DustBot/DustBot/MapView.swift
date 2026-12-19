@@ -185,8 +185,6 @@ struct MapView: View {
 
 // MARK: - Drawing
 
-private let teal = Color(hex: 0x19B5A5)
-
 /// One frame's worth of the world, as the map draws it.
 private struct MapScene {
     let plan: FloorPlan
@@ -401,16 +399,16 @@ private enum MapArt {
         for stop in route {
             path.addLine(to: point(stop))
         }
-        context.stroke(path, with: .color(teal),
+        context.stroke(path, with: .color(.accentTeal),
                        style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round, dash: [2, 14]))
     }
 
     private static func drawRing(at spot: HomePoint, in context: GraphicsContext) {
         let centre = point(spot)
-        context.stroke(circle(centre, 34), with: .color(teal.opacity(0.6)), lineWidth: 3)
+        context.stroke(circle(centre, 34), with: .color(Color.accentTeal.opacity(0.6)), lineWidth: 3)
         let inner = circle(centre, 22)
-        context.fill(inner, with: .color(teal.opacity(0.3)))
-        context.stroke(inner, with: .color(teal), lineWidth: 5)
+        context.fill(inner, with: .color(Color.accentTeal.opacity(0.3)))
+        context.stroke(inner, with: .color(.accentTeal), lineWidth: 5)
     }
 
     /// The round white robot from above, its bumper on the side it is driving
@@ -477,17 +475,6 @@ private enum CameraThumbnailArt {
         nose.closeSubpath()
         context.fill(nose, with: .color(.white))
         context.stroke(frame, with: .color(Color(hex: 0x1E2227)), lineWidth: 3)
-    }
-}
-
-private extension Color {
-    /// A colour written as 0xRRGGBB.
-    init(hex: UInt32) {
-        self.init(
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
     }
 }
 

@@ -58,7 +58,7 @@
   - File: `DustBot/DustBot/MapView.swift`
   <!-- id: f645be70-05d4-422c-a6a4-3dc44e65e8eb -->
 
-- [ ] **[LOW]** Move the shared colours into one palette file
+- [x] **[LOW]** Move the shared colours into one palette file — Completed: 2026-12-19
   - Type: feature
   - Description: `BuildBenchView.swift`, `DockView.swift` and `MapView.swift` each declare their own private `Color(hex:)` initialiser and their own teal constant, three copies of the same code. Move both into one new file, DustBot/DustBot/Palette.swift, as an internal `Color(hex:)` extension and one shared teal accent, and delete the private copies so every screen reads the same values. Pure refactor: no colour value and nothing on screen changes.
   - File: `DustBot/DustBot/Palette.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/MapView.swift`
