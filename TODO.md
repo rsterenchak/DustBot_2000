@@ -65,7 +65,7 @@
   - Implementation notes: leave colours that are used in only one file where they are. All existing tests must pass unchanged.
   <!-- id: 7514689d-9d44-4f37-801e-f10b8d7b5bb8 -->
 
-- [ ] **[MEDIUM]** Build the Camera view as a 3D room drawn from the home world
+- [x] **[MEDIUM]** Build the Camera view as a 3D room drawn from the home world — Completed: 2026-12-19
   - Type: feature
   - Description: Replace the Camera view stand-in in DustBot/DustBot/ContentView.swift with a real 3D view of the home from the robot, built with RealityKit (`RealityView` with `content.camera = .virtual`, no AR and no camera permission). The scene is generated in code from `HomeWorld.plan`: floors, walls with their doorways, the furniture, the dock and the mess, with a perspective camera that sits on the robot and follows `world.robotPosition` and `world.heading` every frame. `RealityView` needs iOS 18, so raise `IPHONEOS_DEPLOYMENT_TARGET` from 17.6 to 18.0 in both places in DustBot/DustBot.xcodeproj/project.xcproj. This entry is the scene only: keep the stand-in's two picture buttons (map, go home) on top of it so no screen is a dead end; the thumb stick, mini map and bumper come in a later entry.
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBot.xcodeproj/project.xcproj`, `DustBot/DustBotTests/CameraSceneTests.swift`
