@@ -1,0 +1,499 @@
+//
+//  MapView.swift
+//  DustBot
+//
+
+import SwiftUI
+
+/// Where the home sits on the screen: the floor plan scaled to fit an area
+/// and centred in it, with the conversions between screen and home points.
+struct MapLayout: Equatable {
+    /// Screen points per home point.
+    let scale: Double
+    /// Where the home's top-left corner lands on the screen.
+    let origin: CGPoint
+    let planSize: HomePoint
+
+    /// Fits a plan of `planSize` home points inside `area`, as large as it
+    /// goes without stretching, centred in whichever direction has room over.
+    init(planSize: HomePoint, fitting area: CGRect) {
+        let scale = max(0, min(area.width / planSize.x, area.height / planSize.y))
+        self.scale = scale
+        self.planSize = planSize
+        self.origin = CGPoint(
+            x: area.midX - planSize.x * scale / 2,
+            y: area.midY - planSize.y * scale / 2
+        )
+    }
+
+    /// The home's outline on the screen.
+    var homeFrame: CGRect {
+        CGRect(x: origin.x, y: origin.y, width: planSize.x * scale, height: planSize.y * scale)
+    }
+
+    func screenPoint(for point: HomePoint) -> CGPoint {
+        CGPoint(x: origin.x + point.x * scale, y: origin.y + point.y * scale)
+    }
+
+    func homePoint(for point: CGPoint) -> HomePoint {
+        guard scale > 0 else { return .zero }
+        return HomePoint(x: (point.x - origin.x) / scale, y: (point.y - origin.y) / scale)
+    }
+
+    /// Whether a touch at `point` landed inside the home.
+    func isInsideHome(_ point: CGPoint) -> Bool {
+        homeFrame.contains(point)
+    }
+}
+
+/// What a touch on the map does to the robot, kept apart from the drawing so
+/// it can be checked without a screen.
+enum MapTouch {
+    /// Sends the robot along a route to the touched spot. A spot the robot
+    /// cannot stand on, such as the middle of the sofa, becomes the nearest
+    /// floor it can reach. Returns where the robot is now heading, or nil
+    /// when there is no way there and nothing changed.
+    @discardableResult
+    static func send(_ world: HomeWorld, to spot: HomePoint) -> HomePoint? {
+        guard world.go(to: spot) else { return nil }
+        return destination(in: world)
+    }
+
+    /// The spot the teal ring marks: the end of the route the player sent the
+    /// robot on. Nil once the robot gets there, while it drives freely, and
+    /// while it heads home, since the dock itself marks that end.
+    static func destination(in world: HomeWorld) -> HomePoint? {
+        guard case .route(let points) = world.driving else { return nil }
+        return points.last
+    }
+}
+
+/// The Map view: the whole home from above, drawn from the same `HomeWorld`
+/// the Camera view reads. Mess still on the floor shows as brown crumbs and
+/// cleaned floor as a pale band, with the robot at the end of it.
+///
+/// Touching a floor spot rings it in teal and the robot drives a dotted route
+/// there. Top left, the home button sends the robot back to its dock; top
+/// right, a small picture of the camera view goes back to steering. No text.
+struct MapView: View {
+    let world: HomeWorld
+    let onShowCamera: () -> Void
+
+    /// Room the controls need beside the home so they never cover it.
+    private static let leftClearance: CGFloat = 104
+    private static let rightClearance: CGFloat = 176
+    private static let verticalClearance: CGFloat = 16
+
+    var body: some View {
+        GeometryReader { geometry in
+            let area = CGRect(
+                x: Self.leftClearance,
+                y: Self.verticalClearance,
+                width: max(0, geometry.size.width - Self.leftClearance - Self.rightClearance),
+                height: max(0, geometry.size.height - 2 * Self.verticalClearance)
+            )
+            let layout = MapLayout(planSize: world.plan.size, fitting: area)
+
+            ZStack(alignment: .top) {
+                homeCanvas(layout: layout)
+                    .contentShape(Rectangle())
+                    .gesture(SpatialTapGesture().onEnded { tap in
+                        guard layout.isInsideHome(tap.location) else { return }
+                        MapTouch.send(world, to: layout.homePoint(for: tap.location))
+                    })
+                    .accessibilityElement()
+                    .accessibilityLabel("Map of the home")
+                    .accessibilityAddTraits(.isImage)
+
+                HStack(alignment: .top) {
+                    homeButton
+                    Spacer()
+                    cameraButton
+                }
+                .padding(20)
+            }
+        }
+        .background {
+            LinearGradient(colors: [Color(hex: 0xF2F3F5), Color(hex: 0xD2D5DA)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
+    }
+
+    // MARK: - The home from above
+
+    private func homeCanvas(layout: MapLayout) -> some View {
+        // Everything the drawing needs is read here, in the body, so the map
+        // redraws whenever the world changes.
+        let scene = MapScene(
+            plan: world.plan,
+            robot: world.robotPosition,
+            heading: world.heading,
+            messes: world.messes,
+            cleaned: world.cleanedCells,
+            route: world.plannedRoute,
+            destination: MapTouch.destination(in: world)
+        )
+        return Canvas { context, _ in
+            context.translateBy(x: layout.origin.x, y: layout.origin.y)
+            context.scaleBy(x: layout.scale, y: layout.scale)
+            MapArt.draw(scene, in: context)
+        }
+    }
+
+    // MARK: - Controls
+
+    private var homeButton: some View {
+        Button {
+            world.sendHome()
+        } label: {
+            Image(systemName: "house")
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(Color(hex: 0x1E2227))
+                .frame(width: 64, height: 64)
+                .background {
+                    Circle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Circle().fill(.white.opacity(0.78)))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.28), radius: 14, y: 4)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Send the robot home to its dock")
+    }
+
+    private var cameraButton: some View {
+        Button(action: onShowCamera) {
+            Canvas { context, size in
+                context.scaleBy(x: size.width / 124, y: size.height / 80)
+                CameraThumbnailArt.draw(in: context)
+            }
+            .frame(width: 124, height: 80)
+            .padding(8)
+            .background {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(.ultraThinMaterial)
+                    .overlay(RoundedRectangle(cornerRadius: 18).fill(.white.opacity(0.78)))
+                    .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.9), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.28), radius: 14, y: 4)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back to the camera view")
+    }
+}
+
+// MARK: - Drawing
+
+private let teal = Color(hex: 0x19B5A5)
+
+/// One frame's worth of the world, as the map draws it.
+private struct MapScene {
+    let plan: FloorPlan
+    let robot: HomePoint
+    let heading: Double
+    let messes: [Mess]
+    let cleaned: Set<FloorCell>
+    let route: [HomePoint]
+    let destination: HomePoint?
+}
+
+/// Draws the home from above in home points, as in docs/mockups/map-view.html:
+/// floors, the rug, mess, the cleaned band, furniture, walls, the dock, the
+/// route and its ring, and the robot on top.
+private enum MapArt {
+    static func draw(_ scene: MapScene, in context: GraphicsContext) {
+        drawFloors(scene.plan, in: context)
+        drawMess(scene.messes, in: context)
+        drawCleaned(scene.cleaned, in: context)
+        for piece in scene.plan.furniture {
+            drawFurniture(piece, in: context)
+        }
+        drawWalls(scene.plan, in: context)
+        drawDock(at: scene.plan.dockPosition, in: context)
+        drawRoute(from: scene.robot, through: scene.route, in: context)
+        if let destination = scene.destination {
+            drawRing(at: destination, in: context)
+        }
+        drawRobot(at: scene.robot, heading: scene.heading, in: context)
+    }
+
+    // MARK: Floors
+
+    private static func drawFloors(_ plan: FloorPlan, in context: GraphicsContext) {
+        for room in plan.rooms {
+            let frame = rect(room.frame)
+            switch room.kind {
+            case .livingRoom:
+                context.fill(Path(frame), with: .linearGradient(
+                    Gradient(colors: [Color(hex: 0xD9B98C), Color(hex: 0xBF9A69)]),
+                    startPoint: CGPoint(x: frame.midX, y: frame.minY),
+                    endPoint: CGPoint(x: frame.midX, y: frame.maxY)
+                ))
+                // Floorboards running across the room.
+                var boards = Path()
+                var y = frame.minY + 28
+                while y < frame.maxY {
+                    boards.move(to: CGPoint(x: frame.minX, y: y))
+                    boards.addLine(to: CGPoint(x: frame.maxX, y: y))
+                    y += 28
+                }
+                context.stroke(boards, with: .color(Color(hex: 0xA3835A).opacity(0.7)), lineWidth: 1.5)
+                // The rug in front of the sofa.
+                let rug = CGRect(x: frame.minX + 36, y: frame.minY + 90, width: 180, height: 104)
+                context.fill(Path(roundedRect: rug, cornerRadius: 16), with: .color(Color(hex: 0xBFB5A7)))
+                context.stroke(Path(roundedRect: rug.insetBy(dx: 10, dy: 10), cornerRadius: 10),
+                               with: .color(Color(hex: 0xD8D0C4)), lineWidth: 4)
+            case .kitchen:
+                context.fill(Path(frame), with: .color(Color(hex: 0xECEBE8)))
+                var tiles = Path()
+                var x = frame.minX + 26
+                while x < frame.maxX {
+                    tiles.move(to: CGPoint(x: x, y: frame.minY))
+                    tiles.addLine(to: CGPoint(x: x, y: frame.maxY))
+                    x += 26
+                }
+                var y = frame.minY + 26
+                while y < frame.maxY {
+                    tiles.move(to: CGPoint(x: frame.minX, y: y))
+                    tiles.addLine(to: CGPoint(x: frame.maxX, y: y))
+                    y += 26
+                }
+                context.stroke(tiles, with: .color(Color(hex: 0xD6D3CD)), lineWidth: 1.5)
+            case .bedroom:
+                context.fill(Path(frame), with: .color(Color(hex: 0xD8D4CC)))
+            }
+        }
+    }
+
+    // MARK: Mess and the cleaned floor
+
+    private static func drawMess(_ messes: [Mess], in context: GraphicsContext) {
+        for mess in messes {
+            let radius = 4 + Double(mess.id % 3)
+            context.fill(circle(mess.position, radius), with: .color(Color(hex: 0x7A5A3A)))
+        }
+    }
+
+    /// The pale band of floor the robot has been over, with a sparkle here
+    /// and there. The squares never overlap, so one fill keeps the band even.
+    private static func drawCleaned(_ cells: Set<FloorCell>, in context: GraphicsContext) {
+        let size = HomeWorld.cellSize
+        var band = Path()
+        var sparkles = Path()
+        for cell in cells {
+            let origin = CGPoint(x: Double(cell.column) * size, y: Double(cell.row) * size)
+            band.addRect(CGRect(origin: origin, size: CGSize(width: size, height: size)))
+            if (cell.column * 31 + cell.row * 17) % 41 == 0 {
+                sparkles.addPath(sparkle(at: CGPoint(x: origin.x + size / 2, y: origin.y + size / 2)))
+            }
+        }
+        context.fill(band, with: .color(.white.opacity(0.5)))
+        context.fill(sparkles, with: .color(.white))
+    }
+
+    private static func sparkle(at centre: CGPoint) -> Path {
+        var path = Path()
+        let long = 7.0, short = 2.0
+        path.move(to: CGPoint(x: centre.x, y: centre.y - long))
+        path.addLine(to: CGPoint(x: centre.x + short, y: centre.y - short))
+        path.addLine(to: CGPoint(x: centre.x + long, y: centre.y))
+        path.addLine(to: CGPoint(x: centre.x + short, y: centre.y + short))
+        path.addLine(to: CGPoint(x: centre.x, y: centre.y + long))
+        path.addLine(to: CGPoint(x: centre.x - short, y: centre.y + short))
+        path.addLine(to: CGPoint(x: centre.x - long, y: centre.y))
+        path.addLine(to: CGPoint(x: centre.x - short, y: centre.y - short))
+        path.closeSubpath()
+        return path
+    }
+
+    // MARK: Furniture
+
+    private static let shadow = Color(red: 32 / 255, green: 38 / 255, blue: 46 / 255).opacity(0.16)
+    private static let wood = Gradient(colors: [Color(hex: 0xDDBF95), Color(hex: 0xB8946A)])
+    private static let fabric = Gradient(colors: [Color(hex: 0xABB2BA), Color(hex: 0x868D95)])
+
+    /// Each piece as it looks in the Camera view, seen from above, with a
+    /// soft shadow beneath it.
+    private static func drawFurniture(_ piece: Furniture, in context: GraphicsContext) {
+        let frame = rect(piece.footprint)
+        switch piece.kind {
+        case .sofa:
+            context.fill(Path(roundedRect: frame.offsetBy(dx: 4, dy: 6), cornerRadius: 14), with: .color(shadow))
+            context.fill(Path(roundedRect: frame, cornerRadius: 14),
+                         with: vertical(Gradient(colors: [Color(hex: 0x8F969E), Color(hex: 0x6C737B)]), frame))
+            let cushionWidth = (frame.width - 26) / 2
+            for index in 0..<2 {
+                let cushion = CGRect(x: frame.minX + 10 + Double(index) * (cushionWidth + 6), y: frame.minY + 18,
+                                     width: cushionWidth, height: frame.height - 24)
+                context.fill(Path(roundedRect: cushion, cornerRadius: 8), with: vertical(fabric, cushion))
+            }
+        case .coffeeTable:
+            context.fill(Path(roundedRect: frame.offsetBy(dx: 4, dy: 6), cornerRadius: 10), with: .color(shadow))
+            context.fill(Path(roundedRect: frame, cornerRadius: 10), with: vertical(wood, frame))
+            context.fill(Path(roundedRect: CGRect(x: frame.minX + 8, y: frame.minY + 6, width: frame.width - 16, height: 5),
+                              cornerRadius: 2.5), with: .color(.white.opacity(0.3)))
+        case .plant:
+            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            let radius = min(frame.width, frame.height) / 2
+            context.fill(circle(CGPoint(x: centre.x + 3, y: centre.y + 5), radius), with: .color(shadow))
+            context.fill(circle(centre, radius), with: .linearGradient(
+                Gradient(colors: [Color(hex: 0xE4E0D9), Color(hex: 0xB9B4AB)]),
+                startPoint: CGPoint(x: frame.minX, y: centre.y), endPoint: CGPoint(x: frame.maxX, y: centre.y)
+            ))
+            context.fill(circle(centre, radius - 4), with: .color(Color(hex: 0x3F7D52)))
+            context.fill(circle(CGPoint(x: centre.x - 4, y: centre.y - 4), radius * 0.4), with: .color(Color(hex: 0x52976A)))
+        case .kitchenCounter:
+            let top = Path(roundedRect: frame, cornerRadius: 6)
+            context.fill(top, with: vertical(Gradient(colors: [Color(hex: 0xFCFCFD), Color(hex: 0xD6DAE0)]), frame))
+            context.stroke(top, with: .color(Color(hex: 0xC3C9D2)), lineWidth: 2)
+            // Two hob rings and the sink.
+            for offset in [38.0, 70.0] {
+                context.fill(circle(CGPoint(x: frame.minX + offset, y: frame.midY), 11), with: .color(Color(hex: 0x2B333E)))
+            }
+            context.fill(Path(roundedRect: CGRect(x: frame.minX + 154, y: frame.minY + 8, width: 52, height: frame.height - 16),
+                              cornerRadius: 6), with: .color(Color(hex: 0xB4C2CC)))
+        case .kitchenTable:
+            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            let radius = min(frame.width, frame.height) / 2
+            context.fill(circle(CGPoint(x: centre.x + 3, y: centre.y + 5), radius), with: .color(shadow))
+            context.fill(circle(centre, radius), with: vertical(wood, frame))
+        case .bed:
+            context.fill(Path(roundedRect: frame.offsetBy(dx: 4, dy: 6), cornerRadius: 12), with: .color(shadow))
+            let mattress = Path(roundedRect: frame, cornerRadius: 12)
+            context.fill(mattress, with: .color(.white))
+            context.stroke(mattress, with: .color(Color(hex: 0xC9D3DB)), lineWidth: 2)
+            let blanket = CGRect(x: frame.minX, y: frame.minY + 44, width: frame.width, height: frame.height - 44)
+            context.fill(Path(roundedRect: blanket, cornerRadius: 12), with: vertical(fabric, blanket))
+            let pillow = Path(roundedRect: CGRect(x: frame.minX + 20, y: frame.minY + 9, width: frame.width - 40, height: 26),
+                              cornerRadius: 10)
+            context.fill(pillow, with: .color(Color(hex: 0xF1F5F8)))
+            context.stroke(pillow, with: .color(Color(hex: 0xD5DCE3)), lineWidth: 2)
+        }
+    }
+
+    // MARK: Walls and the dock
+
+    private static func drawWalls(_ plan: FloorPlan, in context: GraphicsContext) {
+        var walls = Path()
+        for wall in plan.walls {
+            walls.move(to: CGPoint(x: wall.start.x, y: wall.start.y))
+            walls.addLine(to: CGPoint(x: wall.end.x, y: wall.end.y))
+        }
+        context.stroke(walls, with: .color(Color(hex: 0x2A2F36)),
+                       style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+    }
+
+    /// The graphite dock against the wall behind where the robot parks, with
+    /// its teal power light.
+    private static func drawDock(at position: HomePoint, in context: GraphicsContext) {
+        let dock = CGRect(x: position.x - 16, y: position.y - 23, width: 22, height: 46)
+        context.fill(Path(roundedRect: dock, cornerRadius: 6), with: .color(Color(hex: 0x1E2227)))
+        context.fill(circle(CGPoint(x: dock.midX, y: dock.midY), 4), with: .color(Color(hex: 0x7FD1C4)))
+    }
+
+    // MARK: The route and the robot
+
+    private static func drawRoute(from robot: HomePoint, through route: [HomePoint], in context: GraphicsContext) {
+        guard !route.isEmpty else { return }
+        var path = Path()
+        path.move(to: point(robot))
+        for stop in route {
+            path.addLine(to: point(stop))
+        }
+        context.stroke(path, with: .color(teal),
+                       style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round, dash: [2, 14]))
+    }
+
+    private static func drawRing(at spot: HomePoint, in context: GraphicsContext) {
+        let centre = point(spot)
+        context.stroke(circle(centre, 34), with: .color(teal.opacity(0.6)), lineWidth: 3)
+        let inner = circle(centre, 22)
+        context.fill(inner, with: .color(teal.opacity(0.3)))
+        context.stroke(inner, with: .color(teal), lineWidth: 5)
+    }
+
+    /// The round white robot from above, its bumper on the side it is driving
+    /// toward.
+    private static func drawRobot(at position: HomePoint, heading: Double, in context: GraphicsContext) {
+        let centre = point(position)
+        context.fill(circle(CGPoint(x: centre.x, y: centre.y + 4), 20),
+                     with: .color(Color(red: 32 / 255, green: 38 / 255, blue: 46 / 255).opacity(0.25)))
+        let body = circle(centre, 19)
+        context.fill(body, with: .linearGradient(
+            Gradient(colors: [Color(hex: 0xFCFCFD), Color(hex: 0xD6DAE0)]),
+            startPoint: CGPoint(x: centre.x, y: centre.y - 19), endPoint: CGPoint(x: centre.x, y: centre.y + 19)
+        ))
+        context.stroke(body, with: .color(Color(hex: 0x9AA5B1)), lineWidth: 2.5)
+        var bumper = Path()
+        bumper.addArc(center: centre, radius: 13,
+                      startAngle: .radians(heading - 0.95), endAngle: .radians(heading + 0.95), clockwise: false)
+        context.stroke(bumper, with: .color(Color(hex: 0x7C8A9C)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        context.fill(circle(centre, 7), with: .color(Color(hex: 0x2B333E)))
+    }
+
+    // MARK: Helpers
+
+    private static func point(_ p: HomePoint) -> CGPoint { CGPoint(x: p.x, y: p.y) }
+
+    private static func rect(_ r: HomeRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
+
+    private static func circle(_ centre: HomePoint, _ radius: Double) -> Path {
+        circle(point(centre), radius)
+    }
+
+    private static func circle(_ centre: CGPoint, _ radius: Double) -> Path {
+        Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius))
+    }
+
+    private static func vertical(_ gradient: Gradient, _ frame: CGRect) -> GraphicsContext.Shading {
+        .linearGradient(gradient, startPoint: CGPoint(x: frame.midX, y: frame.minY),
+                        endPoint: CGPoint(x: frame.midX, y: frame.maxY))
+    }
+}
+
+/// A small picture of the Camera view in a 124 × 80 frame: the wall and the
+/// wooden floor ahead, the sofa and a table, and the robot's white nose at
+/// the bottom.
+private enum CameraThumbnailArt {
+    static func draw(in context: GraphicsContext) {
+        let screen = CGRect(x: 4, y: 4, width: 116, height: 72)
+        let frame = Path(roundedRect: screen, cornerRadius: 6)
+        context.fill(frame, with: .color(Color(hex: 0xE6E3DE)))
+        context.fill(Path(roundedRect: CGRect(x: 4, y: 42, width: 116, height: 34),
+                          cornerSize: CGSize(width: 6, height: 6)), with: .color(Color(hex: 0xCDAA7D)))
+        context.fill(Path(CGRect(x: 4, y: 42, width: 116, height: 8)), with: .color(Color(hex: 0xCDAA7D)))
+        context.fill(Path(roundedRect: CGRect(x: 16, y: 20, width: 46, height: 22), cornerRadius: 6),
+                     with: .color(Color(hex: 0x7B828A)))
+        context.fill(Path(roundedRect: CGRect(x: 12, y: 32, width: 54, height: 13), cornerRadius: 5),
+                     with: .color(Color(hex: 0x9AA1A9)))
+        context.fill(Path(roundedRect: CGRect(x: 84, y: 30, width: 26, height: 4), cornerRadius: 2),
+                     with: .color(Color(hex: 0xC8A67A)))
+        context.fill(Path(CGRect(x: 86, y: 34, width: 3, height: 14)), with: .color(Color(hex: 0xB8946A)))
+        context.fill(Path(CGRect(x: 105, y: 34, width: 3, height: 14)), with: .color(Color(hex: 0xB8946A)))
+        var nose = Path()
+        nose.move(to: CGPoint(x: 26, y: 76))
+        nose.addQuadCurve(to: CGPoint(x: 98, y: 76), control: CGPoint(x: 62, y: 56))
+        nose.closeSubpath()
+        context.fill(nose, with: .color(.white))
+        context.stroke(frame, with: .color(Color(hex: 0x1E2227)), lineWidth: 3)
+    }
+}
+
+private extension Color {
+    /// A colour written as 0xRRGGBB.
+    init(hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
+    }
+}
+
+#Preview(traits: .landscapeLeft) {
+    let world = HomeWorld()
+    world.place(at: HomePoint(x: 266, y: 220), heading: -.pi / 2)
+    world.go(to: HomePoint(x: 420, y: 100))
+    return MapView(world: world) {}
+}

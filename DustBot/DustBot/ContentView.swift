@@ -9,12 +9,17 @@ import SwiftUI
 
 /// Shows whichever screen the game flow is on.
 ///
-/// Screens other than the Build bench and the Dock are stand-ins until their own build
-/// lands. None shows text: each carries a picture control that leads onward,
-/// so no screen is a dead end.
+/// The Camera view and Home again are stand-ins until their own build lands.
+/// None shows text: each carries a picture control that leads onward, so no
+/// screen is a dead end.
+///
+/// One home is shared by the Camera view and the Map view. It runs while
+/// either is showing, and a robot that drives back onto its dock ends the
+/// clean.
 struct ContentView: View {
     @State private var flow = GameFlow()
     @State private var collection = PlayerCollection()
+    @State private var world = HomeWorld()
 
     var body: some View {
         ZStack {
@@ -28,7 +33,7 @@ struct ContentView: View {
                 DockView(
                     model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
                     colour: collection.state.selectedColour,
-                    onStart: flow.start
+                    onStart: startClean
                 )
             case .camera:
                 PlaceholderScreen(symbol: "video") {
@@ -36,15 +41,44 @@ struct ContentView: View {
                     PictureButton(symbol: "house", label: "Go home", action: flow.returnHome)
                 }
             case .map:
-                PlaceholderScreen(symbol: "map") {
-                    PictureButton(symbol: "video", label: "Camera", action: flow.showCamera)
-                    PictureButton(symbol: "house", label: "Go home", action: flow.returnHome)
-                }
+                MapView(world: world, onShowCamera: flow.showCamera)
             case .homeAgain:
                 PlaceholderScreen(symbol: "gift") {
                     PictureButton(symbol: "arrow.forward", label: "Build again", action: flow.finishClean)
                 }
             }
+        }
+        .task(id: isCleaning) {
+            guard isCleaning else { return }
+            await runWorld()
+        }
+        .onChange(of: world.isDocked) { _, docked in
+            if docked && isCleaning { flow.returnHome() }
+        }
+    }
+
+    private var isCleaning: Bool {
+        flow.screen == .camera || flow.screen == .map
+    }
+
+    /// A fresh home for every clean, with the robot leaving its dock.
+    private func startClean() {
+        world = HomeWorld()
+        world.driveOff()
+        flow.start()
+    }
+
+    /// Moves the robot on about once a frame, by however long really passed,
+    /// until the clean ends and this task is cancelled.
+    private func runWorld() async {
+        let clock = ContinuousClock()
+        var last = clock.now
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(16))
+            let now = clock.now
+            let elapsed = now - last
+            last = now
+            world.tick(dt: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
         }
     }
 }
