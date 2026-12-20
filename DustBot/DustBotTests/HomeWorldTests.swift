@@ -97,6 +97,143 @@ struct HomeWorldTests {
         #expect(abs(world.robotPosition.x - (start.x + HomeWorld.driveSpeed * 0.5)) < 0.01)
     }
 
+    // MARK: - Turning with the Camera view's stick
+
+    @Test func aPositiveTurnRaisesTheHeadingAtTheTurnRate() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        world.turn(1)
+        run(world, for: 0.5)
+
+        #expect(world.bumpCount == 0)
+        #expect(abs(world.heading - HomeWorld.turnRate * 0.5) < 1e-6)
+        // About 110° a second.
+        #expect(abs(HomeWorld.turnRate * 180 / .pi - 110) < 1e-9)
+    }
+
+    @Test func aPositiveTurnIsTheRobotsRightAsTheCameraSeesIt() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        let right = CameraScene.cameraPose(robot: world.robotPosition, heading: world.heading).right
+        world.turn(1)
+        run(world, for: 0.2)
+
+        let ahead = HomePoint(angle: world.heading)
+        #expect(ahead.x * right.x + ahead.y * right.z > 0)
+    }
+
+    @Test func aNegativeTurnLowersTheHeading() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        world.turn(-1)
+        run(world, for: 0.5)
+
+        #expect(world.bumpCount == 0)
+        #expect(abs(world.heading + HomeWorld.turnRate * 0.5) < 1e-6)
+    }
+
+    @Test func aGentlerTurnTurnsMoreSlowly() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        world.turn(0.5)
+        run(world, for: 0.5)
+
+        #expect(abs(world.heading - HomeWorld.turnRate * 0.25) < 1e-6)
+    }
+
+    @Test func aTurnIsHeldUntilChangedAndZeroDrivesStraightOn() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        world.turn(1)
+        run(world, for: 0.25)
+        world.turn(0)
+        let heading = world.heading
+        let start = world.robotPosition
+        run(world, for: 0.5)
+
+        #expect(world.heading == heading)
+        let travelled = world.robotPosition - start
+        #expect(abs(travelled.angle - heading) < 1e-6)
+    }
+
+    @Test func turningNeverChangesTheSpeed() {
+        let world = HomeWorld()
+        let start = HomePoint(x: 100, y: 250)
+        world.place(at: start, heading: 0)
+        world.turn(1)
+        world.tick(dt: frame)
+
+        #expect(world.speed == HomeWorld.driveSpeed)
+        #expect(abs(world.robotPosition.distance(to: start) - HomeWorld.driveSpeed * frame) < 0.01)
+    }
+
+    @Test func aTurnIsHeldToAFullTurn() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        world.turn(3)
+        #expect(world.turnAmount == 1)
+        world.turn(-3)
+        #expect(world.turnAmount == -1)
+    }
+
+    @Test func turningDoesNothingWhileDocked() {
+        let world = HomeWorld()
+        world.turn(1)
+        run(world, for: 0.5)
+
+        #expect(world.isDocked)
+        #expect(world.turnAmount == 0)
+        #expect(world.heading == world.plan.dockHeading)
+        #expect(world.robotPosition == world.plan.dockPosition)
+    }
+
+    @Test func takingTheStickDuringARouteDrivesFreely() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        #expect(world.go(to: HomePoint(x: 420, y: 100)))
+        world.turn(0)
+        #expect(world.driving == .free)
+        #expect(world.plannedRoute.isEmpty)
+    }
+
+    @Test func takingTheStickDuringATripHomeDrivesFreely() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 200, y: 250), heading: 0)
+        #expect(world.sendHome())
+        world.turn(-0.4)
+        #expect(world.driving == .free)
+        run(world, for: 1)
+        #expect(!world.isDocked)
+    }
+
+    @Test func sendingHomeAfterTurningDocksAndForgetsTheTurn() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 200, y: 250), heading: 0)
+        world.turn(1)
+        run(world, for: 0.3)
+        #expect(world.sendHome())
+        #expect(world.turnAmount == 0)
+        run(world, for: 20)
+
+        #expect(world.isDocked)
+        #expect(world.robotPosition == world.plan.dockPosition)
+    }
+
+    @Test func aRouteToATappedSpotForgetsTheTurn() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        world.turn(1)
+        #expect(world.go(to: HomePoint(x: 200, y: 250)))
+        #expect(world.turnAmount == 0)
+        run(world, for: 4)
+        // Arrived and driving freely again, straight rather than in circles.
+        #expect(world.driving == .free)
+        let heading = world.heading
+        let bumps = world.bumpCount
+        run(world, for: 0.1)
+        if world.bumpCount == bumps { #expect(world.heading == heading) }
+    }
+
     // MARK: - Bump and turn
 
     @Test func bumpingAWallTurnsTheRobotAwayAndItKeepsGoing() {

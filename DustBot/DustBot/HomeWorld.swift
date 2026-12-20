@@ -226,6 +226,10 @@ final class HomeWorld {
     /// A stick pushed less than this far is treated as let go.
     static let stickDeadZone = 0.1
 
+    /// How fast the robot turns with the stick held all the way to one side,
+    /// in radians per second: about 110° a second.
+    static let turnRate = 110 * Double.pi / 180
+
     /// The longest step `tick(dt:)` moves in one go, so a slow frame cannot
     /// carry the robot through a wall.
     private static let maxStep = 2.0
@@ -246,6 +250,9 @@ final class HomeWorld {
     private(set) var cleanedCells: Set<FloorCell> = []
     /// How many times the robot has bumped into something and turned away.
     private(set) var bumpCount = 0
+    /// The turn the Camera view's stick is holding, from −1 (full left) to
+    /// +1 (full right). Applied only while the robot drives freely.
+    private(set) var turnAmount = 0.0
 
     init(plan: FloorPlan = .standard) {
         self.plan = plan
@@ -291,6 +298,19 @@ final class HomeWorld {
     func steer(_ stick: HomePoint) {
         guard stick.length > Self.stickDeadZone else { return }
         heading = stick.angle
+        turnAmount = 0
+        driving = .free
+    }
+
+    /// The player is holding the Camera view's stick, which steers like a
+    /// steering wheel: `amount` runs from −1 (full left) to +1 (full right)
+    /// and is held until changed, so 0 drives straight on. A positive turn
+    /// raises the heading, which is the robot's right because the map's y
+    /// points down. Taking the stick ends any route or trip home and drives
+    /// freely. Does nothing while the robot sits on its dock.
+    func turn(_ amount: Double) {
+        guard driving != .docked else { return }
+        turnAmount = min(max(amount, -1), 1)
         driving = .free
     }
 
@@ -301,6 +321,7 @@ final class HomeWorld {
     func go(to target: HomePoint) -> Bool {
         guard let points = route(to: target) else { return false }
         driving = .route(points)
+        turnAmount = 0
         return true
     }
 
@@ -310,6 +331,7 @@ final class HomeWorld {
         guard driving != .docked else { return true }
         guard let points = route(to: plan.dockPosition) else { return false }
         driving = .home(points)
+        turnAmount = 0
         return true
     }
 
@@ -335,6 +357,8 @@ final class HomeWorld {
         case .docked:
             return
         case .free:
+            // Turn for as long as this step takes at the drive speed.
+            heading += turnAmount * Self.turnRate * step / Self.driveSpeed
             move(by: step)
         case .route(let points), .home(let points):
             followRoute(points, by: step)
