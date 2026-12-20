@@ -14,9 +14,9 @@ import AVFoundation
 ///
 /// Two players feed the engine. The motor player carries the rev-up, the
 /// running hum that follows it and the wind-down at the dock, so the motor is
-/// one unbroken sound. The effects player carries the snap click, the pick-up
-/// and the chime for a finished clean, so a short effect never cuts the hum
-/// off.
+/// one unbroken sound. The effects player carries the snap click, the pick-up,
+/// the chime for a finished clean and the pop of a parcel opening, so a short
+/// effect never cuts the hum off.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
 /// set up, the game carries on in silence.
@@ -37,6 +37,7 @@ final class GameAudio {
     private let click = GameAudio.makeClick()
     private let pickUp = GameAudio.makePickUp()
     private let chime = GameAudio.makeChime()
+    private let pop = GameAudio.makePop()
     private let revUp = GameAudio.makeRevUp()
     private let running = GameAudio.makeRunning()
     private let windDown = GameAudio.makeWindDown()
@@ -228,6 +229,38 @@ final class GameAudio {
         return buffer
     }
 
+    /// A short bright pop for a parcel opening: a burst of air with a tone
+    /// that leaps up and dies away within a quarter of a second. Mono, at
+    /// the given sample rate.
+    static func makePop(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        let duration = 0.22
+        let startFrequency = 300.0
+        let endFrequency = 1_200.0
+        let decay = 22.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        let noise = airflow(frames: count)
+        var phase = 0.0
+        for frame in 0..<count {
+            let time = Double(frame) / sampleRate
+            let progress = Double(frame) / Double(count)
+            // The pitch leaps up in the first few hundredths of a second.
+            let sweep = 1 - exp(-40 * time)
+            phase += 2 * .pi * (startFrequency + (endFrequency - startFrequency) * sweep) / sampleRate
+            let attack = min(1, time / 0.003)
+            let tail = min(1, (1 - progress) / 0.1)
+            let tone = 0.45 * sin(phase)
+            let puff = 0.25 * noise[frame] * exp(-60 * time)
+            samples[frame] = Float(attack * tail * exp(-decay * time) * (tone + puff))
+        }
+        return buffer
+    }
+
     /// How long one pass of the running loop lasts, in seconds. It is also the
     /// longest the wind-down can wait for the loop to come round.
     private static let runningLoopDuration = 1.0
@@ -287,6 +320,12 @@ final class GameAudio {
         guard let chime, startEngine(format: chime.format) else { return }
         effects.scheduleBuffer(chime, at: nil)
         if !effects.isPlaying { effects.play() }
+    }
+
+    /// Plays the pop of a parcel opening at once. Does nothing if audio is
+    /// unavailable.
+    func playPop() {
+        playEffect(pop)
     }
 
     /// Starts the motor: the rev-up, then the running hum on loop straight

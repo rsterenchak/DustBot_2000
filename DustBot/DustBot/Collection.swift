@@ -40,7 +40,7 @@ enum Sticker: String, Codable, CaseIterable {
     case star
     case heart
     case sparkle
-    case rocket
+    case house
 }
 
 /// One thing a finished clean hands the player.
@@ -244,6 +244,16 @@ final class PlayerCollection {
         guard state.colours.contains(colour) else { return }
         state.selectedColour = colour
         save()
+    }
+
+    /// Picks a model or colour just earned for the next play, so the next
+    /// build and clean use it. A room or sticker changes no selection.
+    func selectEarned(_ reward: Reward) {
+        switch reward {
+        case .model(let id): selectModel(id)
+        case .colour(let colour): selectColour(colour)
+        case .room, .sticker: break
+        }
     }
 
     /// Picks the room for the next play. Ignored unless it is owned.
