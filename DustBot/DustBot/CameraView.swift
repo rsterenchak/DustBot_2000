@@ -8,8 +8,9 @@ import SwiftUI
 import UIKit
 
 /// The Camera view: the home in 3D from the robot, low on the floor, drawn
-/// from the same `HomeWorld` the Map view reads. The camera moves and turns
-/// with the robot every frame, and crumbs vanish as the robot cleans them.
+/// from the same `HomeWorld` the Map view reads. The camera moves with the
+/// robot every frame and swings after its heading rather than cutting, and
+/// crumbs vanish as the robot cleans them.
 ///
 /// Everything here is made on the device, with no camera feed and no camera
 /// permission. What to draw comes from `CameraScene`; this view only turns
@@ -22,17 +23,22 @@ struct CameraView: View {
     var body: some View {
         // Read here, in the body, so the view updates whenever the robot
         // moves or a crumb is cleaned.
-        let pose = CameraScene.cameraPose(robot: world.robotPosition, heading: world.heading)
+        let robot = world.robotPosition
+        let heading = world.heading
         let remaining = Set(world.messes.map(\.id))
 
-        GeometryReader { geometry in
-            let aspect = geometry.size.height > 0 ? geometry.size.width / geometry.size.height : 1
-            RealityView { content in
-                content.camera = .virtual
-                content.add(stage.build(plan: world.plan, messes: world.messes))
-                stage.update(pose: pose, aspect: aspect, remaining: remaining)
-            } update: { _ in
-                stage.update(pose: pose, aspect: aspect, remaining: remaining)
+        // Every frame, so a swing carries on even while the heading holds still.
+        TimelineView(.animation) { timeline in
+            let time = timeline.date
+            GeometryReader { geometry in
+                let aspect = geometry.size.height > 0 ? geometry.size.width / geometry.size.height : 1
+                RealityView { content in
+                    content.camera = .virtual
+                    content.add(stage.build(plan: world.plan, messes: world.messes))
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining)
+                } update: { _ in
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining)
+                }
             }
         }
         .background(Color(hex: 0xE6E3DE))
@@ -52,6 +58,10 @@ private final class CameraStage {
     private var crumbs: [Int: Entity] = [:]
     private var materials: [SceneColour: SimpleMaterial] = [:]
     private var isBuilt = false
+    /// The way the camera looks now, swinging after the robot's heading.
+    /// Unset until the first frame, which starts at the heading with no swing.
+    private var shownHeading: Double?
+    private var lastFrame: Date?
 
     /// Shared unit shapes, stretched to each solid's size.
     private let box = MeshResource.generateBox(size: 1)
@@ -87,9 +97,20 @@ private final class CameraStage {
         return root
     }
 
-    /// Puts the camera where the robot is now, sets the width of view for
+    /// Puts the camera where the robot is now, swings it toward the robot's
+    /// heading for the time since the last frame, sets the width of view for
     /// the screen's shape, and removes the crumbs that have been cleaned.
-    func update(pose: CameraPose, aspect: Double, remaining: Set<Int>) {
+    func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, remaining: Set<Int>) {
+        let shown: Double
+        if let previous = shownHeading, let last = lastFrame {
+            shown = CameraScene.swung(from: previous, toward: heading, elapsed: time.timeIntervalSince(last))
+        } else {
+            shown = heading
+        }
+        shownHeading = shown
+        lastFrame = time
+        let pose = CameraScene.cameraPose(robot: robot, heading: shown)
+
         camera.position = Self.vector(pose.position)
         // The camera looks along its own -z with +x to its right.
         let right = Self.direction(pose.right)

@@ -127,7 +127,7 @@ private struct ThumbStickControl: View {
                 }
                 .onEnded { _ in
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { knob = .zero }
-                    world.turn(0)
+                    world.letGo()
                 }
         )
         .accessibilityElement()

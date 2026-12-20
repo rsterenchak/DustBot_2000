@@ -286,6 +286,202 @@ struct HomeWorldTests {
         #expect(world.bumpCount > 0)
     }
 
+    // MARK: - Running along walls while steered
+
+    /// The heading's direction as a unit vector, whatever its winding.
+    private func direction(_ world: HomeWorld) -> HomePoint { HomePoint(angle: world.heading) }
+
+    @Test func holdingTheStickMarksThePlayerAsSteeringEvenStraightUp() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        #expect(!world.isSteering)
+        world.turn(0)
+        #expect(world.isSteering)
+        world.letGo()
+        #expect(!world.isSteering)
+        #expect(world.turnAmount == 0)
+    }
+
+    @Test func lettingGoClearsTheTurn() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        world.turn(0.7)
+        world.letGo()
+        let heading = world.heading
+        run(world, for: 0.5)
+        #expect(world.heading == heading)
+    }
+
+    @Test func theMapStickATappedSpotAndTheHomeButtonEndSteering() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+
+        world.turn(0.3)
+        world.steer(HomePoint(x: 0, y: 1))
+        #expect(!world.isSteering)
+
+        world.turn(0.3)
+        #expect(world.go(to: HomePoint(x: 200, y: 250)))
+        #expect(!world.isSteering)
+
+        world.turn(0.3)
+        #expect(world.sendHome())
+        #expect(!world.isSteering)
+    }
+
+    @Test func steeredDiagonallyIntoAWallItRunsAlongItTheWayItWasGoing() {
+        let world = HomeWorld()
+        // Up and to the left, toward the living room's left wall.
+        world.place(at: HomePoint(x: 80, y: 280), heading: -3 * .pi / 4)
+        world.turn(0)
+        run(world, for: 2.5)
+
+        #expect(world.bumpCount > 0)
+        // Parallel to the wall, still going up rather than back down.
+        #expect(abs(direction(world).x) < 1e-9)
+        #expect(direction(world).y < -0.999)
+        // Against the wall, never in it.
+        #expect(world.robotPosition.x >= HomeWorld.robotRadius)
+        #expect(world.robotPosition.x < HomeWorld.robotRadius + 2)
+        #expect(!world.isBlocked(at: world.robotPosition))
+
+        // And it keeps advancing along it, the same distance from it.
+        let start = world.robotPosition
+        run(world, for: 1)
+        #expect(abs(world.robotPosition.x - start.x) < 1e-9)
+        #expect(start.y - world.robotPosition.y > HomeWorld.driveSpeed - 0.01)
+    }
+
+    @Test func runningAlongAWallMovesTheSameDistanceEveryTick() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 80, y: 280), heading: -3 * .pi / 4)
+        world.turn(0)
+        var last = world.robotPosition
+        for _ in 0..<Int(3.5 / frame) {
+            world.tick(dt: frame)
+            #expect(abs(world.robotPosition.distance(to: last) - HomeWorld.driveSpeed * frame) < 1e-6)
+            #expect(world.speed == HomeWorld.driveSpeed)
+            last = world.robotPosition
+        }
+        #expect(world.bumpCount > 0)
+    }
+
+    @Test func headOnWithTheStickStraightItTurnsRight() {
+        let world = HomeWorld()
+        // One step from the living room's left wall, facing straight at it.
+        world.place(at: HomePoint(x: HomeWorld.robotRadius + 0.5, y: 220), heading: .pi)
+        world.turn(0)
+        world.tick(dt: frame)
+
+        #expect(world.bumpCount == 1)
+        // Facing the left wall, the robot's right is up the map.
+        #expect(direction(world).y < -0.999)
+        #expect(world.robotPosition.y < 220)
+    }
+
+    @Test(arguments: [0.3, 1.0])
+    func headOnWithTheStickLeaningRightItTurnsRight(lean: Double) {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: HomeWorld.robotRadius + 0.5, y: 220), heading: .pi)
+        world.turn(lean)
+        world.tick(dt: frame)
+
+        #expect(world.bumpCount == 1)
+        #expect(direction(world).y < -0.999)
+        #expect(world.robotPosition.y < 220)
+    }
+
+    @Test(arguments: [0.3, 1.0])
+    func headOnWithTheStickLeaningLeftItTurnsLeft(lean: Double) {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: HomeWorld.robotRadius + 0.5, y: 220), heading: .pi)
+        world.turn(-lean)
+        world.tick(dt: frame)
+
+        #expect(world.bumpCount == 1)
+        #expect(direction(world).y > 0.999)
+        #expect(world.robotPosition.y > 220)
+    }
+
+    @Test func steeringIntoTheWallKeepsItRunningAlongTheWall() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 80, y: 280), heading: -3 * .pi / 4)
+        world.turn(0)
+        run(world, for: 2)
+        // Going up the left wall, the wall is on the robot's left.
+        world.turn(-0.5)
+        let start = world.robotPosition
+        run(world, for: 1)
+
+        #expect(world.robotPosition.x < HomeWorld.robotRadius + 2)
+        #expect(start.y - world.robotPosition.y > HomeWorld.driveSpeed * 0.9)
+        #expect(!world.isBlocked(at: world.robotPosition))
+    }
+
+    @Test func steeringAwayLeavesTheWallAtOnce() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 80, y: 280), heading: -3 * .pi / 4)
+        world.turn(0)
+        run(world, for: 2)
+        let x = world.robotPosition.x
+        let bumps = world.bumpCount
+        world.turn(1)
+        world.tick(dt: frame)
+
+        #expect(world.robotPosition.x > x)
+        #expect(world.bumpCount == bumps)
+    }
+
+    @Test(arguments: [-0.5, 0.0, 0.5])
+    func aCornerDoesNotTrapTheRobotWhileSteered(lean: Double) {
+        let world = HomeWorld()
+        // Straight at the living room's bottom-left corner.
+        world.place(at: HomePoint(x: 60, y: 286), heading: 3 * .pi / 4)
+        world.turn(lean)
+        var last = world.robotPosition
+        for _ in 0..<Int(5 / frame) {
+            world.tick(dt: frame)
+            #expect(!world.isBlocked(at: world.robotPosition))
+            #expect(world.robotPosition.distance(to: last) > 0.5)
+            last = world.robotPosition
+        }
+        #expect(world.bumpCount > 0)
+    }
+
+    @Test func intoACornerItTurnsAlongTheSecondWall() {
+        let world = HomeWorld()
+        // Down and to the left, meeting the left wall just above the corner.
+        world.place(at: HomePoint(x: 60, y: 286), heading: 3 * .pi / 4 + 0.1)
+        world.turn(0)
+        run(world, for: 1.5)
+        let start = world.robotPosition
+        run(world, for: 0.5)
+
+        // Along the bottom wall, away from the left one.
+        #expect(direction(world).x > 0.999)
+        #expect(world.robotPosition.x - start.x > HomeWorld.driveSpeed * 0.5 - 0.01)
+        #expect(world.robotPosition.y > world.plan.size.y - HomeWorld.robotRadius - 2)
+    }
+
+    @Test func afterLettingGoTheNextBumpBouncesAsBefore() {
+        let held = HomeWorld()
+        held.place(at: HomePoint(x: 60, y: 220), heading: .pi)
+        held.turn(0)
+        held.letGo()
+
+        let untouched = HomeWorld()
+        untouched.place(at: HomePoint(x: 60, y: 220), heading: .pi)
+
+        for _ in 0..<Int(3 / frame) {
+            held.tick(dt: frame)
+            untouched.tick(dt: frame)
+        }
+        #expect(held.bumpCount > 0)
+        #expect(held.bumpCount == untouched.bumpCount)
+        #expect(held.robotPosition == untouched.robotPosition)
+        #expect(held.heading == untouched.heading)
+    }
+
     // MARK: - Cleaning
 
     @Test func drivingOverMessRemovesItAndCleansTheFloor() {

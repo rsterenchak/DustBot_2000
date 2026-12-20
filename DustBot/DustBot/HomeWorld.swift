@@ -194,7 +194,9 @@ struct FloorPlan {
 /// The robot always drives at one gentle speed. The player chooses only its
 /// direction — by thumb-stick, by tapping a spot, or by sending it home — and
 /// when it bumps a wall or furniture it turns away and carries on rather than
-/// stopping. It comes to rest only on its dock.
+/// stopping. While the player holds the Camera view's stick it runs along
+/// what it touched instead, so the player keeps their line. It comes to rest
+/// only on its dock.
 @Observable
 final class HomeWorld {
     /// How the robot is choosing where to go.
@@ -248,11 +250,16 @@ final class HomeWorld {
     private(set) var driving: Driving = .docked
     private(set) var messes: [Mess]
     private(set) var cleanedCells: Set<FloorCell> = []
-    /// How many times the robot has bumped into something and turned away.
+    /// How many times the robot has bumped into something, whether it turned
+    /// away or ran along it.
     private(set) var bumpCount = 0
     /// The turn the Camera view's stick is holding, from −1 (full left) to
     /// +1 (full right). Applied only while the robot drives freely.
     private(set) var turnAmount = 0.0
+    /// Whether the player's thumb is on the Camera view's stick, even held
+    /// straight up where the turn is 0. While it is, a bump runs the robot
+    /// along what it touched rather than bouncing it off.
+    private(set) var isSteering = false
 
     init(plan: FloorPlan = .standard) {
         self.plan = plan
@@ -299,6 +306,7 @@ final class HomeWorld {
         guard stick.length > Self.stickDeadZone else { return }
         heading = stick.angle
         turnAmount = 0
+        isSteering = false
         driving = .free
     }
 
@@ -311,7 +319,15 @@ final class HomeWorld {
     func turn(_ amount: Double) {
         guard driving != .docked else { return }
         turnAmount = min(max(amount, -1), 1)
+        isSteering = true
         driving = .free
+    }
+
+    /// The player let go of the Camera view's stick. The robot drives straight
+    /// on, and bounces off what it bumps again.
+    func letGo() {
+        turnAmount = 0
+        isSteering = false
     }
 
     /// The player tapped a spot. The robot drives a route around the furniture
@@ -322,6 +338,7 @@ final class HomeWorld {
         guard let points = route(to: target) else { return false }
         driving = .route(points)
         turnAmount = 0
+        isSteering = false
         return true
     }
 
@@ -332,6 +349,7 @@ final class HomeWorld {
         guard let points = route(to: plan.dockPosition) else { return false }
         driving = .home(points)
         turnAmount = 0
+        isSteering = false
         return true
     }
 
@@ -418,9 +436,10 @@ final class HomeWorld {
         driving = homing ? .home(points) : .route(points)
     }
 
-    /// Moves `step` along the heading. If that would hit something, turns
-    /// away from it and moves along the new heading instead. Returns false
-    /// when a bump turned the robot.
+    /// Moves `step` along the heading. If that would hit something, runs
+    /// along it while the player is steering freely, and otherwise turns away
+    /// from it, then moves along the new heading instead. Returns false when a
+    /// bump turned the robot.
     @discardableResult
     private func move(by step: Double) -> Bool {
         let target = robotPosition + HomePoint(angle: heading) * step
@@ -429,7 +448,59 @@ final class HomeWorld {
             return true
         }
         bumpCount += 1
+        if isSteering, driving == .free, runAlong(normal, step: step) {
+            return false
+        }
         turnAway(from: normal, step: step)
+        return false
+    }
+
+    /// Below this, the heading counts as meeting a surface head-on: the share
+    /// of it that runs along the surface rather than into it.
+    private static let headOnLimit = 1e-3
+
+    /// Turns the robot to run along the surface with `normal`, which its step
+    /// would have hit, and takes the full step that way. It takes the
+    /// way along the surface nearer its heading, or the side the stick leans
+    /// toward (the right when straight) when it meets the surface head-on.
+    /// In a corner, where that way is blocked too, it takes whichever is nearer
+    /// its heading of the other way along the first surface and the way along
+    /// the second surface that leaves the first, so it never doubles back when
+    /// it need not. Returns false, changing nothing, when every way is blocked.
+    private func runAlong(_ normal: HomePoint, step: Double) -> Bool {
+        let ahead = HomePoint(angle: heading)
+        let along = HomePoint(x: -normal.y, y: normal.x)
+        let lean = ahead.dot(along)
+        let first: HomePoint
+        if abs(lean) > Self.headOnLimit {
+            first = lean > 0 ? along : along * -1
+        } else {
+            // The robot's right, as the Camera view sees it.
+            let right = HomePoint(x: -ahead.y, y: ahead.x)
+            let toRight = along.dot(right) > 0 ? along : along * -1
+            first = turnAmount < 0 ? toRight * -1 : toRight
+        }
+
+        var others = [first * -1]
+        if let corner = collisionNormal(at: robotPosition + first * step) {
+            // Along the second surface, the way that leaves the first.
+            let second = HomePoint(x: -corner.y, y: corner.x)
+            let leaving = second.dot(normal)
+            if abs(leaving) > Self.headOnLimit {
+                others.append(leaving > 0 ? second : second * -1)
+            }
+        }
+        others.sort { $0.dot(ahead) > $1.dot(ahead) }
+
+        for direction in [first] + others {
+            let next = robotPosition + direction * step
+            if !isBlocked(at: next) {
+                // Keep the heading's winding so it changes by the turn alone.
+                heading += remainder(direction.angle - heading, 2 * Double.pi)
+                robotPosition = next
+                return true
+            }
+        }
         return false
     }
 

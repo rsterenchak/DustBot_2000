@@ -159,6 +159,20 @@ enum CameraScene {
         )
     }
 
+    /// The fastest the camera swings to follow the robot's heading, in
+    /// radians per second: about 300° a second.
+    static let swingRate = 300 * Double.pi / 180
+
+    /// The way the camera looks after `elapsed` seconds of swinging from
+    /// `shown` toward `target`, both in radians: by the shortest way round,
+    /// never faster than `swingRate`, and exactly `target` once it is reached.
+    static func swung(from shown: Double, toward target: Double, elapsed: Double) -> Double {
+        let gap = remainder(target - shown, 2 * Double.pi)
+        let reach = swingRate * max(elapsed, 0)
+        guard abs(gap) > reach else { return target }
+        return shown + (gap > 0 ? reach : -reach)
+    }
+
     /// The top-to-bottom field of view, in degrees, that gives the set width
     /// of view on a screen `aspect` times as wide as it is tall.
     static func verticalFieldOfView(aspect: Double) -> Double {
