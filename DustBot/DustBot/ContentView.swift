@@ -14,7 +14,8 @@ import SwiftUI
 ///
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
-/// clean.
+/// clean: the home buttons on both screens only send the robot driving back,
+/// and Home again follows once it docks.
 struct ContentView: View {
     @State private var flow = GameFlow()
     @State private var collection = PlayerCollection()
@@ -35,15 +36,10 @@ struct ContentView: View {
                     onStart: startClean
                 )
             case .camera:
-                CameraView(world: world)
-                    .overlay(alignment: .top) {
-                        HStack {
-                            PictureButton(symbol: "house", label: "Go home", action: flow.returnHome)
-                            Spacer()
-                            PictureButton(symbol: "map", label: "Map", action: flow.showMap)
-                        }
-                        .padding(20)
-                    }
+                ZStack {
+                    CameraView(world: world)
+                    CameraControls(world: world, colour: collection.state.selectedColour, onShowMap: flow.showMap)
+                }
             case .map:
                 MapView(world: world, onShowCamera: flow.showCamera)
             case .homeAgain:

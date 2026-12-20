@@ -171,7 +171,7 @@ private enum RobotTopArt {
         ))
 
         let shell = outline(shape, inset: 14)
-        let tint = shellColour(colour)
+        let tint = colour.shell
         context.fill(shell, with: .radialGradient(
             Gradient(colors: [tint.light, tint.dark]),
             center: CGPoint(x: 114, y: 96),
@@ -224,9 +224,16 @@ private enum RobotTopArt {
         }
     }
 
-    /// The lit and shaded sides of the top shell for each colour.
-    private static func shellColour(_ colour: RobotColour) -> (light: Color, dark: Color) {
-        switch colour {
+    private static func circle(x: CGFloat, y: CGFloat, r: CGFloat) -> Path {
+        Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+    }
+}
+
+extension RobotColour {
+    /// The lit and shaded sides of the robot's shell in this colour, shared
+    /// by every picture of the robot.
+    var shell: (light: Color, dark: Color) {
+        switch self {
         case .charcoal: (Color(hex: 0x5A6068), Color(hex: 0x2A2F36))
         case .white: (Color(hex: 0xFCFCFD), Color(hex: 0xC9CED5))
         case .teal: (Color(hex: 0x4FD1C3), Color(hex: 0x12867A))
@@ -234,10 +241,6 @@ private enum RobotTopArt {
         case .red: (Color(hex: 0xE0675D), Color(hex: 0x9E2F27))
         case .blue: (Color(hex: 0x6C95E0), Color(hex: 0x2C4F99))
         }
-    }
-
-    private static func circle(x: CGFloat, y: CGFloat, r: CGFloat) -> Path {
-        Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
     }
 }
 
