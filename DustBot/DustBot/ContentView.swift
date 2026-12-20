@@ -17,7 +17,8 @@ import SwiftUI
 /// clean: the home buttons on both screens only send the robot driving back,
 /// and Home again follows once it docks. Cleaning the last mess sends the
 /// robot back by itself. Every docking earns exactly one reward, which Home
-/// again shows as a picture of its kind.
+/// again shows as a picture of its kind. A room earned is open from the next
+/// clean on.
 ///
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one a chime as well,
@@ -91,9 +92,11 @@ struct ContentView: View {
         flow.screen == .camera || flow.screen == .map
     }
 
-    /// A fresh home for every clean, with the robot leaving its dock.
+    /// A fresh home for every clean, with the robot leaving its dock. Only the
+    /// rooms in the collection are open; the rest stay behind closed doors.
     private func startClean() {
-        world = HomeWorld()
+        let owned = Set(collection.state.rooms.map(\.kind))
+        world = HomeWorld(plan: FloorPlan.standard.opening(only: owned))
         world.driveOff()
         flow.start()
     }

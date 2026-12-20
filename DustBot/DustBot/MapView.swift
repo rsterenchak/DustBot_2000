@@ -205,7 +205,8 @@ private struct MapScene {
 
 /// Draws the home from above in home points, as in docs/mockups/map-view.html:
 /// floors, the rug, mess, the cleaned band, furniture, walls, the dock, the
-/// route and its ring, and the robot on top.
+/// route and its ring, and the robot on top. Closed rooms are drawn as
+/// `ClosedRoomArt` describes.
 private enum MapArt {
     /// Draws one frame. `pulse` is how far through its pulse the hint ring
     /// around leftover mess is, or nil when the hint is not showing.
@@ -216,10 +217,13 @@ private enum MapArt {
             drawPulse(around: scene.messes, progress: pulse, in: context)
         }
         drawCleaned(scene.cleaned, in: context)
-        for piece in scene.plan.furniture {
+        for piece in scene.plan.furniture where !ClosedRoomArt.isHidden(piece, in: scene.plan) {
             drawFurniture(piece, in: context)
         }
         drawWalls(scene.plan, in: context)
+        for doorway in scene.plan.closedDoorways {
+            ClosedRoomArt.drawDoor(from: point(doorway.span.start), to: point(doorway.span.end), width: 6, in: context)
+        }
         drawDock(at: scene.plan.dockPosition, in: context)
         drawRoute(from: scene.robot, through: scene.route, in: context)
         if let destination = scene.destination {
@@ -233,6 +237,10 @@ private enum MapArt {
     private static func drawFloors(_ plan: FloorPlan, in context: GraphicsContext) {
         for room in plan.rooms {
             let frame = rect(room.frame)
+            guard plan.openRooms.contains(room.kind) else {
+                context.fill(Path(frame), with: .color(ClosedRoomArt.floor))
+                continue
+            }
             switch room.kind {
             case .livingRoom:
                 context.fill(Path(frame), with: .linearGradient(
@@ -469,6 +477,27 @@ private enum MapArt {
     private static func vertical(_ gradient: Gradient, _ frame: CGRect) -> GraphicsContext.Shading {
         .linearGradient(gradient, startPoint: CGPoint(x: frame.midX, y: frame.minY),
                         endPoint: CGPoint(x: frame.midX, y: frame.maxY))
+    }
+}
+
+/// How the Map view and the mini map draw a room that is not open yet: a flat
+/// pale grey floor with no furniture and no mess, and a short oak bar across
+/// each of its doorways for the closed door.
+enum ClosedRoomArt {
+    static let floor = Color(hex: 0xDDE0E4)
+    static let door = Color(hex: 0xB98E5E)
+
+    /// Whether `piece` stands in a room the plan has closed, so it is not drawn.
+    static func isHidden(_ piece: Furniture, in plan: FloorPlan) -> Bool {
+        plan.room(containing: piece.footprint.center).map { !plan.openRooms.contains($0.kind) } ?? false
+    }
+
+    /// One closed door, as a bar `width` thick from `start` to `end`.
+    static func drawDoor(from start: CGPoint, to end: CGPoint, width: Double, in context: GraphicsContext) {
+        var bar = Path()
+        bar.move(to: start)
+        bar.addLine(to: end)
+        context.stroke(bar, with: .color(door), style: StrokeStyle(lineWidth: width, lineCap: .butt))
     }
 }
 

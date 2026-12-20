@@ -16,13 +16,21 @@ enum RobotColour: String, Codable, CaseIterable {
     case blue
 }
 
-/// A room of the home the robot can clean.
+/// A room of the home the robot can clean. Each is one of the home's rooms,
+/// so earning one opens its door.
 enum Room: String, Codable, CaseIterable {
     case livingRoom
     case kitchen
     case bedroom
-    case hallway
-    case bathroom
+
+    /// The room of the floor plan this is.
+    var kind: RoomKind {
+        switch self {
+        case .livingRoom: .livingRoom
+        case .kitchen: .kitchen
+        case .bedroom: .bedroom
+        }
+    }
 }
 
 /// A purely decorative keepsake, handed out once everything else is owned.

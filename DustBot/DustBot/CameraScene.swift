@@ -59,6 +59,10 @@ struct SceneSolid: Equatable {
         /// A stretch of wall, or the wall above a doorway.
         case wall
         case skirting
+        /// The panel of a closed door, filling a doorway.
+        case door
+        /// The frame around a closed door.
+        case doorFrame
         case furniture(FurnitureKind)
         case dock
         case crumb
@@ -188,6 +192,10 @@ enum CameraScene {
     /// Where the wall continues above a doorway.
     static let doorwayHeight = 200.0
     static let skirtingHeight = 8.0
+    /// How wide the frame around a closed door is, at the sides and the top.
+    static let doorFrameWidth = 6.0
+    /// How thick a closed door's panel is.
+    static let doorThickness = 4.0
     /// How far the skirting board stands out from the wall.
     static let skirtingDepth = 1.0
 
@@ -211,6 +219,8 @@ enum CameraScene {
         static let bedBase = SceneColour(hex: 0x868D95)
         static let mattress = SceneColour(hex: 0xFAFBFC)
         static let pillow = SceneColour(hex: 0xF1F5F8)
+        static let door = SceneColour(hex: 0xD9BC8C)
+        static let doorFrame = SceneColour(hex: 0x9A7651)
         static let dock = SceneColour(hex: 0x1E2227)
         static let dockTop = SceneColour(hex: 0xFFFFFF)
         static let crumb = SceneColour(hex: 0x5B4634)
@@ -219,9 +229,10 @@ enum CameraScene {
     // MARK: - The home
 
     /// Every fixed solid in the home: floors, the rug, walls with their
-    /// doorways, skirting, furniture and the dock.
+    /// doorways, the doors of closed rooms, skirting, furniture and the dock.
     static func solids(for plan: FloorPlan) -> [SceneSolid] {
-        floors(for: plan) + walls(for: plan) + plan.furniture.flatMap { furniture($0) } + dock(for: plan)
+        floors(for: plan) + walls(for: plan) + plan.closedDoorways.flatMap { door(in: $0.span) }
+            + plan.furniture.flatMap { furniture($0) } + dock(for: plan)
     }
 
     /// The gaps in the walls, each as the stretch of wall line left open.
@@ -342,6 +353,39 @@ enum CameraScene {
             ))
         }
         return solids
+    }
+
+    // MARK: Doors
+
+    /// A closed door filling `doorway` up to `doorwayHeight`: a light oak
+    /// panel inside a darker frame, the frame standing a little proud of the
+    /// wall on both sides.
+    private static func door(in doorway: HomeWall) -> [SceneSolid] {
+        let along = doorway.end - doorway.start
+        let width = along.length
+        guard width > 2 * doorFrameWidth else { return [] }
+        let direction = along * (1 / width)
+        let yaw = direction.angle
+        let frameDepth = wallThickness + 2
+        let middle = (doorway.start + doorway.end) * 0.5
+
+        func piece(_ kind: SceneSolid.Kind, at centre: HomePoint, length: Double, depth: Double,
+                   from bottom: Double, to top: Double, _ colour: SceneColour) -> SceneSolid {
+            SceneSolid(kind: kind, shape: .box, centre: ScenePoint(centre, height: (bottom + top) / 2),
+                       size: ScenePoint(x: length, y: top - bottom, z: depth), yaw: yaw, colour: colour)
+        }
+
+        let jambOffset = width / 2 - doorFrameWidth / 2
+        return [
+            piece(.doorFrame, at: middle - direction * jambOffset, length: doorFrameWidth, depth: frameDepth,
+                  from: 0, to: doorwayHeight, Colours.doorFrame),
+            piece(.doorFrame, at: middle + direction * jambOffset, length: doorFrameWidth, depth: frameDepth,
+                  from: 0, to: doorwayHeight, Colours.doorFrame),
+            piece(.doorFrame, at: middle, length: width, depth: frameDepth,
+                  from: doorwayHeight - doorFrameWidth, to: doorwayHeight, Colours.doorFrame),
+            piece(.door, at: middle, length: width - 2 * doorFrameWidth, depth: doorThickness,
+                  from: 0, to: doorwayHeight - doorFrameWidth, Colours.door),
+        ]
     }
 
     // MARK: Furniture
