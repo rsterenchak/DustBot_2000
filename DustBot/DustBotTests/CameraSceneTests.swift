@@ -214,4 +214,51 @@ struct CameraSceneTests {
         let clusters = CameraScene.crumbClusters(for: remaining)
         #expect(clusters.map(\.messID) == remaining.map(\.id))
     }
+
+    // MARK: - Swinging after the heading
+
+    @Test func aSmallSwingReachesTheHeading() {
+        let shown = CameraScene.swung(from: 0.5, toward: 0.55, elapsed: 1.0 / 60)
+        #expect(shown == 0.55)
+    }
+
+    @Test func aLargeSwingIsLimitedToTheSwingRate() {
+        let elapsed = 1.0 / 60
+        let up = CameraScene.swung(from: 0, toward: 2, elapsed: elapsed)
+        #expect(abs(up - CameraScene.swingRate * elapsed) < tolerance)
+        let down = CameraScene.swung(from: 0, toward: -2, elapsed: elapsed)
+        #expect(abs(down + CameraScene.swingRate * elapsed) < tolerance)
+        // About 300° a second.
+        #expect(abs(CameraScene.swingRate * 180 / .pi - 300) < tolerance)
+    }
+
+    @Test func aSwingCrossesTheBackTheShortWay() {
+        let elapsed = 1.0 / 60
+        // Just short of π to just past −π is a small turn up through π.
+        let shown = CameraScene.swung(from: 3.0, toward: -3.0, elapsed: elapsed)
+        #expect(abs(shown - (3.0 + CameraScene.swingRate * elapsed)) < tolerance)
+        let back = CameraScene.swung(from: -3.0, toward: 3.0, elapsed: elapsed)
+        #expect(abs(back - (-3.0 - CameraScene.swingRate * elapsed)) < tolerance)
+    }
+
+    @Test func aSwingNeverOvershootsAndArrivesInTime() {
+        var shown = 0.0
+        let target = 2.0
+        let frame = 1.0 / 60
+        var frames = 0
+        while shown != target && frames < 1000 {
+            let next = CameraScene.swung(from: shown, toward: target, elapsed: frame)
+            #expect(abs(next - shown) <= CameraScene.swingRate * frame + tolerance)
+            #expect(next <= target)
+            shown = next
+            frames += 1
+        }
+        #expect(shown == target)
+        #expect(Double(frames) * frame < target / CameraScene.swingRate + 2 * frame)
+    }
+
+    @Test func noTimeMeansNoSwing() {
+        #expect(CameraScene.swung(from: 1, toward: 2, elapsed: 0) == 1)
+        #expect(CameraScene.swung(from: 1, toward: 2, elapsed: -1) == 1)
+    }
 }
