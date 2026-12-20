@@ -93,6 +93,7 @@ App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift 
 
 **Shared**
 - `DustBot/DustBot/GameAudio.swift` — every game sound, generated in code and played through one `AVAudioEngine`: click, rev-up, running hum, wind-down, pick-up, chime, pop.
+- `DustBot/DustBot/GameHaptics.swift` — every game vibration: the moments the player causes, the feel of each, the bump limiter, and the prepared system feedback generators.
 - `DustBot/DustBot/Palette.swift` — the only `Color(hex:)` and the one accent colour, `accentTeal`.
 - `DustBot/DustBot/DustBotApp.swift` — app entry; sets up the audio session.
 

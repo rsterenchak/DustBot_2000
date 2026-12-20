@@ -132,6 +132,7 @@ struct DockView: View {
         guard launch.press() else { return }
         revStarted = .now
         GameAudio.shared.startMotor()
+        GameHaptics.shared.play(.start)
     }
 }
 

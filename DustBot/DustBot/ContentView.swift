@@ -27,7 +27,8 @@ import SwiftUI
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one a chime as well,
 /// docking winds it down, and a clean that ends any other way silences it at
-/// once.
+/// once. Pick-ups, the last mess, fresh bumps and docking are felt as well as
+/// heard, each through `GameHaptics`.
 struct ContentView: View {
     @State private var flow = GameFlow()
     @State private var collection = PlayerCollection()
@@ -83,6 +84,7 @@ struct ContentView: View {
         .onChange(of: world.isDocked) { _, docked in
             guard docked && isCleaning else { return }
             GameAudio.shared.windDownMotor()
+            GameHaptics.shared.play(.docking)
             reward = collection.awardNext()
             flow.returnHome()
         }
@@ -93,6 +95,13 @@ struct ContentView: View {
             guard isCleaning && after < before else { return }
             GameAudio.shared.playPickUp(times: before - after)
             if after == 0 { GameAudio.shared.playChime() }
+            // One tap however many went at once; the last gets the success
+            // pattern instead.
+            GameHaptics.shared.play(after == 0 ? .lastMess : .messCleaned)
+        }
+        .onChange(of: world.freshBumpCount) { before, after in
+            guard isCleaning && after > before else { return }
+            GameHaptics.shared.play(.bump)
         }
     }
 

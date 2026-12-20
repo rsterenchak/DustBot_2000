@@ -176,7 +176,7 @@
   - Implementation notes: keep the layout as a small pure type in DustBot/DustBot/EntranceView.swift that turns a screen size into the robot's frame, the play button's frame and the name's position, and unit-test it in DustBot/DustBotTests/EntranceTests.swift at 667 × 375, 844 × 390, 932 × 430 and 1366 × 1024: both frames lie inside the screen with a margin and do not overlap. Update DustBot/DustBotTests/GameFlowTests.swift: the flow opens on the entrance, the transition table gains the new screen and move, and a full play still loops back to the Build bench. Reuse the Dock screen's floor drawing and Home again's sparkles instead of copying them; make them shareable if they are private.
   <!-- id: 9d7a0d31-0fa0-4841-acae-67c675a361bf -->
 
-- [ ] **[MEDIUM]** Add vibration feedback to the moments the player causes
+- [x] **[MEDIUM]** Add vibration feedback to the moments the player causes — Completed: 2026-12-20
   - Type: feature
   - Description: The game never uses the phone's haptics, so every moment is sound and picture only. Add a short vibration to the moments the player causes: a part snapping in on the Build bench, pressing start on the Dock, each mess cleaned, the last mess, a bump while driving, docking, and the parcel opening on Home again. Keep them light and distinct from each other so a clean feels physical without buzzing constantly.
   - File: `DustBot/DustBot/GameHaptics.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBotTests/GameHapticsTests.swift`

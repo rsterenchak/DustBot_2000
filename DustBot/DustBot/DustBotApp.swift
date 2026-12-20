@@ -11,6 +11,7 @@ import SwiftUI
 struct DustBotApp: App {
     init() {
         GameAudio.configureSession()
+        GameHaptics.shared.prepare()
     }
 
     var body: some Scene {
