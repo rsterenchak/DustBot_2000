@@ -309,6 +309,14 @@ final class HomeWorld {
     /// back and forth on one line between two facing walls.
     private static let bumpTurnBias = Double.pi / 7
 
+    /// How close to a surface the robot running along it must stay to count
+    /// as still touching it.
+    private static let contactReach = maxStep
+
+    /// Above this, a surface hit faces the same way as the one the robot was
+    /// running along: the cosine of the angle between their normals.
+    private static let sameSurfaceLimit = 0.7
+
     let plan: FloorPlan
     let columns: Int
     let rows: Int
@@ -328,6 +336,13 @@ final class HomeWorld {
     /// How many times the robot has bumped into something, whether it turned
     /// away or ran along it.
     private(set) var bumpCount = 0
+    /// How many times the robot has bumped into something it was not already
+    /// running along. Holding the stick into a wall the robot runs along
+    /// bumps it again every step but adds nothing here.
+    private(set) var freshBumpCount = 0
+    /// The normal of the surface the robot is running along while steered,
+    /// or nil when it is touching nothing that way.
+    private var runningAlong: HomePoint?
     /// The turn the Camera view's stick is holding, from −1 (full left) to
     /// +1 (full right). Applied only while the robot drives freely.
     private(set) var turnAmount = 0.0
@@ -560,10 +575,20 @@ final class HomeWorld {
         let target = robotPosition + HomePoint(angle: heading) * step
         guard let normal = collisionNormal(at: target) else {
             robotPosition = target
+            if runningAlong != nil,
+               collisionNormal(at: robotPosition, clearance: Self.contactReach) == nil {
+                runningAlong = nil
+            }
             return true
         }
         bumpCount += 1
-        if isSteering, driving == .free, runAlong(normal, step: step) {
+        let steered = isSteering && driving == .free
+        if !steered || (runningAlong.map { normal.dot($0) <= Self.sameSurfaceLimit } ?? true) {
+            freshBumpCount += 1
+        }
+        runningAlong = nil
+        if steered, runAlong(normal, step: step) {
+            runningAlong = normal
             return false
         }
         turnAway(from: normal, step: step)

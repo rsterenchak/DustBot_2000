@@ -258,13 +258,14 @@ struct HomeAgainView: View {
 
 // MARK: - Sound
 
-/// The sound of a parcel opening: the pop, then the reward's name spoken in
-/// the voice the Build bench uses for part names.
+/// The sound of a parcel opening: the pop, felt as a firm thump too, then the
+/// reward's name spoken in the voice the Build bench uses for part names.
 final class RevealAudio {
     private let speech = AVSpeechSynthesizer()
 
     func reveal(_ name: String) {
         GameAudio.shared.playPop()
+        GameHaptics.shared.play(.parcelOpen)
         let utterance = AVSpeechUtterance(string: name)
         utterance.preUtteranceDelay = 0.25
         speech.stopSpeaking(at: .immediate)

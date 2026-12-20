@@ -459,6 +459,26 @@ struct HomeWorldTests {
         #expect(!world.isSteering)
     }
 
+    @Test func holdingTheStickIntoAWallCountsOneFreshBumpNotOnePerStep() {
+        let world = HomeWorld()
+        // Up and to the left, toward the living room's left wall, with the
+        // stick held hard left so the robot keeps pressing into it.
+        world.place(at: HomePoint(x: 30, y: 280), heading: -3 * .pi / 4)
+        world.turn(-1)
+        run(world, for: 1.5)
+
+        #expect(world.bumpCount > 10)
+        #expect(world.freshBumpCount == 1)
+    }
+
+    @Test func everyBumpWithTheStickAloneIsFresh() {
+        let world = HomeWorld()
+        world.driveOff()
+        run(world, for: 60)
+        #expect(world.bumpCount > 0)
+        #expect(world.freshBumpCount == world.bumpCount)
+    }
+
     @Test func steeredDiagonallyIntoAWallItRunsAlongItTheWayItWasGoing() {
         let world = HomeWorld()
         // Up and to the left, toward the living room's left wall.

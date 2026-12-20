@@ -237,7 +237,8 @@ struct BuildBenchView: View {
 
 // MARK: - Sound
 
-/// Every sound the Build bench makes: a snap, then the part's name spoken.
+/// Every sound the Build bench makes: a snap, felt as a crisp tap too, then
+/// the part's name spoken.
 ///
 /// All bench audio goes through here, so the voice can be swapped for
 /// recorded clips without touching the bench.
@@ -247,6 +248,7 @@ final class BenchAudio {
     /// A part has clicked into its outline.
     func partSnapped(_ kind: PartKind) {
         GameAudio.shared.playClick()
+        GameHaptics.shared.play(.partSnap)
         let utterance = AVSpeechUtterance(string: kind.spokenName)
         utterance.preUtteranceDelay = 0.15
         speech.stopSpeaking(at: .immediate)
