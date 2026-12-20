@@ -168,11 +168,12 @@ private struct ThumbStickControl: View {
 }
 
 /// A small frosted card with the home from above: its outline and inner
-/// walls, the cleaned floor in teal, each mess left as a small dark dot, and
-/// the robot as a dot with its heading. While the hint shows, a teal ring
-/// pulses around each mess left. It is placed with the same `MapLayout` the
-/// Map view uses, so the robot sits where it does there and faces the same
-/// way. Tapping it opens the Map view.
+/// walls, closed rooms in flat grey behind their oak doors, the cleaned floor
+/// in teal, each mess left as a small dark dot, and the robot as a dot with
+/// its heading. While the hint shows, a teal ring pulses around each mess
+/// left. It is placed with the same `MapLayout` the Map view uses, so the
+/// robot sits where it does there and faces the same way. Tapping it opens
+/// the Map view.
 private struct MiniMap: View {
     let world: HomeWorld
     let action: () -> Void
@@ -221,6 +222,11 @@ private enum MiniMapArt {
                      robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
         context.fill(Path(roundedRect: home, cornerRadius: 4), with: .color(Color(hex: 0xF2F3F5)))
+        for room in plan.closedRooms {
+            let corner = layout.screenPoint(for: HomePoint(x: room.frame.minX, y: room.frame.minY))
+            let size = CGSize(width: room.frame.width * layout.scale, height: room.frame.height * layout.scale)
+            context.fill(Path(CGRect(origin: corner, size: size)), with: .color(ClosedRoomArt.floor))
+        }
 
         let side = HomeWorld.cellSize * layout.scale
         var band = Path()
@@ -239,6 +245,10 @@ private enum MiniMapArt {
             walls.addLine(to: layout.screenPoint(for: wall.end))
         }
         context.stroke(walls, with: .color(ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        for doorway in plan.closedDoorways {
+            ClosedRoomArt.drawDoor(from: layout.screenPoint(for: doorway.span.start),
+                                   to: layout.screenPoint(for: doorway.span.end), width: 2.5, in: context)
+        }
         context.stroke(Path(roundedRect: home, cornerRadius: 4), with: .color(ink), lineWidth: 3)
 
         var crumbs = Path()

@@ -95,6 +95,47 @@ struct CameraSceneTests {
         #expect(fullWalls.allSatisfy { abs($0.top - 250) < tolerance })
     }
 
+    // MARK: - Closed doors
+
+    @Test func aClosedDoorwayHasADoorFillingItBelowTwoMetres() {
+        let closed = plan.opening(only: [.livingRoom, .bedroom])
+        let solids = CameraScene.solids(for: closed)
+        let doors = solids.filter { $0.kind == .door || $0.kind == .doorFrame }
+        let kitchenDoorway = try! #require(closed.closedDoorways.first { $0.room == .kitchen }).span
+
+        #expect(solids.contains { $0.kind == .door })
+        #expect(solids.contains { $0.kind == .doorFrame })
+        for step in 0...50 {
+            let spot = kitchenDoorway.start + (kitchenDoorway.end - kitchenDoorway.start) * (Double(step) / 50)
+            for height in [0.5, 50, 100, 150, CameraScene.doorwayHeight - 0.5] {
+                #expect(doors.contains { $0.floorDistance(to: spot) == 0 && $0.bottom <= height && $0.top >= height },
+                        "nothing fills the closed doorway at \(spot.y), \(height) up")
+            }
+        }
+        // Nothing of the door stands above the doorway or outside it.
+        for door in doors {
+            #expect(door.bottom >= -tolerance && door.top <= CameraScene.doorwayHeight + tolerance)
+            #expect(door.floorCorners.allSatisfy { $0.y >= 58 - tolerance && $0.y <= 108 + tolerance })
+        }
+    }
+
+    @Test func anOpenDoorwayHasNoDoor() {
+        let closed = plan.opening(only: [.livingRoom, .bedroom])
+        let doors = CameraScene.solids(for: closed).filter { $0.kind == .door || $0.kind == .doorFrame }
+        let bedroomDoorway = try! #require(CameraScene.doorways(in: closed).first { $0.start.y > 200 })
+        let middle = (bedroomDoorway.start + bedroomDoorway.end) * 0.5
+        #expect(!doors.contains { $0.floorDistance(to: middle) == 0 })
+
+        #expect(!CameraScene.solids(for: plan).contains { $0.kind == .door || $0.kind == .doorFrame })
+    }
+
+    @Test func closingARoomLeavesTheWallsAndDoorwaysAsTheyWere() {
+        let closed = plan.opening(only: [.livingRoom])
+        #expect(CameraScene.doorways(in: closed) == CameraScene.doorways(in: plan))
+        let walls = { (p: FloorPlan) in CameraScene.solids(for: p).filter { $0.kind == .wall || $0.kind == .skirting } }
+        #expect(walls(closed) == walls(plan))
+    }
+
     // MARK: - The camera
 
     @Test func headingZeroLooksAlongMapX() {

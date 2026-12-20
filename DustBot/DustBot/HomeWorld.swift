@@ -98,6 +98,15 @@ enum FurnitureKind: CaseIterable {
     case bed
 }
 
+/// A gap in a wall that leads into a room. While that room is closed a door
+/// shuts the gap, and the robot cannot pass it.
+struct HomeDoorway: Equatable {
+    /// The room the doorway leads into.
+    let room: RoomKind
+    /// The stretch of wall line the doorway leaves open.
+    let span: HomeWall
+}
+
 /// A piece of furniture, as the floor space the robot cannot drive into.
 struct Furniture: Equatable {
     let kind: FurnitureKind
@@ -116,12 +125,18 @@ struct FloorCell: Hashable {
     let row: Int
 }
 
-/// The fixed layout of the home: rooms, walls, furniture, the dock and where
-/// mess starts. Nothing here changes while the robot cleans.
-struct FloorPlan {
+/// The fixed layout of the home: rooms, walls, furniture, the dock, where
+/// mess starts and which rooms are open. Nothing here changes while the robot
+/// cleans.
+struct FloorPlan: Equatable {
     let size: HomePoint
     let rooms: [HomeRoom]
     let walls: [HomeWall]
+    /// Every doorway leading into a room, open or shut.
+    let doorways: [HomeDoorway]
+    /// The rooms the robot may enter. Every other room is shut off by a
+    /// closed door in each of its doorways and has no mess.
+    let openRooms: Set<RoomKind>
     let furniture: [Furniture]
     /// Where the robot sits when it is on its dock.
     let dockPosition: HomePoint
@@ -164,6 +179,11 @@ struct FloorPlan {
                 // Kitchen to bedroom, with no doorway.
                 wall(split, kitchenFloor, width, kitchenFloor),
             ],
+            doorways: [
+                HomeDoorway(room: .kitchen, span: wall(split, 58, split, 108)),
+                HomeDoorway(room: .bedroom, span: wall(split, 228, split, 278)),
+            ],
+            openRooms: Set(RoomKind.allCases),
             furniture: [
                 Furniture(kind: .sofa, footprint: HomeRect(x: 36, y: 14, width: 170, height: 56)),
                 Furniture(kind: .coffeeTable, footprint: HomeRect(x: 66, y: 108, width: 110, height: 60)),
@@ -186,6 +206,41 @@ struct FloorPlan {
             ]
         )
     }()
+
+    /// The doorways of closed rooms, each shut by a door.
+    var closedDoorways: [HomeDoorway] {
+        doorways.filter { !openRooms.contains($0.room) }
+    }
+
+    /// The rooms the robot may not enter.
+    var closedRooms: [HomeRoom] {
+        rooms.filter { !openRooms.contains($0.kind) }
+    }
+
+    /// The first room whose floor `point` lies on, edges included.
+    func room(containing point: HomePoint) -> HomeRoom? {
+        rooms.first { $0.frame.contains(point) }
+    }
+
+    /// This plan with only those of `rooms` open that are open here already.
+    /// Doorways into the other rooms get closed doors and their mess is left
+    /// out. Mess that lies in no room is kept.
+    func opening(only rooms: Set<RoomKind>) -> FloorPlan {
+        let open = openRooms.intersection(rooms)
+        return FloorPlan(
+            size: size,
+            rooms: self.rooms,
+            walls: walls,
+            doorways: doorways,
+            openRooms: open,
+            furniture: furniture,
+            dockPosition: dockPosition,
+            dockHeading: dockHeading,
+            messPositions: messPositions.filter { spot in
+                room(containing: spot).map { open.contains($0.kind) } ?? true
+            }
+        )
+    }
 }
 
 /// The home the robot cleans, independent of how it is drawn: the Camera view
@@ -196,7 +251,8 @@ struct FloorPlan {
 /// when it bumps a wall or furniture it turns away and carries on rather than
 /// stopping. While the player holds the Camera view's stick it runs along
 /// what it touched instead, so the player keeps their line. It comes to rest
-/// only on its dock.
+/// only on its dock. A closed door is just another wall to it, and it never
+/// enters a closed room.
 ///
 /// Cleaning the last mess ends the clean: the robot sets off home by itself.
 /// The player can still take the stick and drive on, and once the stick has
@@ -257,6 +313,12 @@ final class HomeWorld {
     let columns: Int
     let rows: Int
 
+    /// The plan's walls together with a door across each closed doorway:
+    /// everything line-shaped the robot bumps into.
+    private let barriers: [HomeWall]
+    /// The floors of closed rooms, which count as blocked.
+    private let closedFloors: [HomeRect]
+
     private(set) var robotPosition: HomePoint
     /// The way the robot faces, in radians from the +x axis (y points down).
     private(set) var heading: Double
@@ -284,6 +346,8 @@ final class HomeWorld {
         self.plan = plan
         self.columns = Int((plan.size.x / Self.cellSize).rounded(.up))
         self.rows = Int((plan.size.y / Self.cellSize).rounded(.up))
+        self.barriers = plan.walls + plan.closedDoorways.map(\.span)
+        self.closedFloors = plan.closedRooms.map(\.frame)
         self.robotPosition = plan.dockPosition
         self.heading = plan.dockHeading
         self.messes = plan.messPositions.enumerated().map { Mess(id: $0.offset, position: $0.element) }
@@ -602,8 +666,8 @@ final class HomeWorld {
 
     // MARK: - Collisions
 
-    /// Whether the robot, centred on `point`, would overlap a wall or furniture
-    /// or stick out of the home.
+    /// Whether the robot, centred on `point`, would overlap a wall, a closed
+    /// door or furniture, stand in a closed room, or stick out of the home.
     func isBlocked(at point: HomePoint) -> Bool {
         collisionNormal(at: point) != nil
     }
@@ -617,9 +681,13 @@ final class HomeWorld {
         if point.y < r { return HomePoint(x: 0, y: 1) }
         if point.y > plan.size.y - r { return HomePoint(x: 0, y: -1) }
 
+        for floor in closedFloors where floor.contains(point) {
+            return outwardNormal(from: floor, at: point)
+        }
+
         var closest: HomePoint?
         var closestDistance = r
-        for wall in plan.walls {
+        for wall in barriers {
             let p = wall.closestPoint(to: point)
             let d = p.distance(to: point)
             if d < closestDistance { closest = p; closestDistance = d }
@@ -663,8 +731,9 @@ final class HomeWorld {
 
     /// The points the robot would drive through to reach `target` from where
     /// it is now, going around walls and furniture on the floor grid. A target
-    /// the robot cannot sit on (on the sofa, against a wall) is moved to the
-    /// nearest spot it can. Returns nil when nothing reachable is near.
+    /// the robot cannot sit on (on the sofa, against a wall, in a closed room)
+    /// is moved to the nearest spot it can. Returns nil when nothing reachable
+    /// is near.
     func route(to target: HomePoint) -> [HomePoint]? {
         let passable = passableCells()
         guard let start = nearestPassable(to: robotPosition, in: passable),

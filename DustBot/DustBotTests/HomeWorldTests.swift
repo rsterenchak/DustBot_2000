@@ -60,6 +60,136 @@ struct HomeWorldTests {
         }
     }
 
+    // MARK: - Closed rooms
+
+    /// A home with only the living room open, as on a fresh install.
+    private var livingRoomOnly: FloorPlan { FloorPlan.standard.opening(only: [.livingRoom]) }
+
+    private func roomFrame(_ kind: RoomKind, in plan: FloorPlan) -> HomeRect {
+        plan.rooms.first { $0.kind == kind }!.frame
+    }
+
+    @Test func withOnlyTheLivingRoomOpenEveryMessIsInTheLivingRoom() {
+        let world = HomeWorld(plan: livingRoomOnly)
+        let living = roomFrame(.livingRoom, in: world.plan)
+        let standardInLiving = FloorPlan.standard.messPositions.filter(living.contains)
+
+        #expect(world.plan.openRooms == [.livingRoom])
+        #expect(!world.messes.isEmpty)
+        #expect(world.messes.map(\.position) == standardInLiving)
+        #expect(world.messes.allSatisfy { living.contains($0.position) })
+    }
+
+    @Test func aClosedRoomHasAClosedDoorInItsDoorway() {
+        let plan = livingRoomOnly
+        #expect(Set(plan.closedDoorways.map(\.room)) == [.kitchen, .bedroom])
+        #expect(Set(plan.closedRooms.map(\.kind)) == [.kitchen, .bedroom])
+        #expect(FloorPlan.standard.closedDoorways.isEmpty)
+        #expect(FloorPlan.standard.closedRooms.isEmpty)
+    }
+
+    @Test func everyMessLiesInAnOpenRoom() {
+        for open in [Set<RoomKind>([.livingRoom]), [.livingRoom, .kitchen], [.livingRoom, .bedroom]] {
+            let plan = FloorPlan.standard.opening(only: open)
+            for spot in plan.messPositions {
+                let room = try! #require(plan.room(containing: spot))
+                #expect(open.contains(room.kind), "mess at \(spot.x), \(spot.y) is in a closed room")
+            }
+            let expected = FloorPlan.standard.messPositions.filter {
+                open.contains(FloorPlan.standard.room(containing: $0)!.kind)
+            }
+            #expect(plan.messPositions == expected)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aRobotDrivenAtAClosedKitchenDoorwayNeverCrossesIt(steering: Bool) {
+        let world = HomeWorld(plan: livingRoomOnly)
+        let kitchen = roomFrame(.kitchen, in: world.plan)
+        // Straight at the middle of the kitchen doorway.
+        world.place(at: HomePoint(x: 240, y: 83), heading: 0)
+        if steering { world.turn(0) }
+
+        for _ in 0..<(60 * 20) {
+            world.tick(dt: frame)
+            #expect(world.robotPosition.x <= 300 - HomeWorld.robotRadius + 1e-9)
+            #expect(!kitchen.contains(world.robotPosition))
+        }
+        #expect(world.bumpCount > 0)
+    }
+
+    @Test func aClosedDoorIsBumpedLikeAWall() {
+        let world = HomeWorld(plan: livingRoomOnly)
+        world.place(at: HomePoint(x: 270, y: 83), heading: 0)
+        for _ in 0..<60 where world.bumpCount == 0 {
+            world.tick(dt: frame)
+        }
+        #expect(world.bumpCount == 1)
+        #expect(!world.isDocked)
+        // Turned away from the door, as from a wall, and kept going.
+        #expect(HomePoint(angle: world.heading).x < 0)
+        #expect(world.robotPosition.x <= 300 - HomeWorld.robotRadius + 1e-9)
+        #expect(world.isBlocked(at: HomePoint(x: 300, y: 83)))
+        #expect(world.isBlocked(at: HomePoint(x: 290, y: 83)))
+    }
+
+    @Test func theFloorOfAClosedRoomIsBlocked() {
+        let world = HomeWorld(plan: livingRoomOnly)
+        #expect(world.isBlocked(at: HomePoint(x: 420, y: 100)))
+        #expect(world.isBlocked(at: HomePoint(x: 380, y: 260)))
+        #expect(!HomeWorld().isBlocked(at: HomePoint(x: 420, y: 100)))
+    }
+
+    @Test(arguments: [HomePoint(x: 450, y: 70), HomePoint(x: 420, y: 100), HomePoint(x: 380, y: 260), HomePoint(x: 520, y: 300)])
+    func noRouteLeadsIntoAClosedRoom(target: HomePoint) {
+        let world = HomeWorld(plan: livingRoomOnly)
+        let living = roomFrame(.livingRoom, in: world.plan)
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+
+        let points = try! #require(world.route(to: target))
+        #expect(points.allSatisfy { living.contains($0) && !world.isBlocked(at: $0) })
+
+        // Driving the route keeps the robot in the living room the whole way.
+        #expect(world.go(to: target))
+        for _ in 0..<(60 * 20) {
+            world.tick(dt: frame)
+            #expect(living.contains(world.robotPosition))
+        }
+    }
+
+    @Test func theTripHomeNeverEntersAClosedRoom() {
+        let world = HomeWorld(plan: livingRoomOnly)
+        let living = roomFrame(.livingRoom, in: world.plan)
+        world.place(at: HomePoint(x: 270, y: 83), heading: 0)
+        #expect(world.sendHome())
+        for _ in 0..<(60 * 30) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(living.contains(world.robotPosition))
+        }
+        #expect(world.isDocked)
+    }
+
+    @Test func withTheKitchenOpenTheRobotPassesThatDoorway() {
+        let world = HomeWorld(plan: FloorPlan.standard.opening(only: [.livingRoom, .kitchen]))
+        let kitchen = roomFrame(.kitchen, in: world.plan)
+        world.place(at: HomePoint(x: 240, y: 83), heading: 0)
+
+        var entered = false
+        for _ in 0..<(60 * 4) where !entered {
+            world.tick(dt: frame)
+            entered = kitchen.contains(world.robotPosition) && world.robotPosition.x > 300 + HomeWorld.robotRadius
+        }
+        #expect(entered)
+        #expect(world.messes.contains { kitchen.contains($0.position) })
+        // The bedroom is still shut.
+        #expect(world.isBlocked(at: HomePoint(x: 300, y: 253)))
+    }
+
+    @Test func withAllRoomsOpenThePlanIsTheStandardHome() {
+        #expect(FloorPlan.standard.opening(only: Set(RoomKind.allCases)) == FloorPlan.standard)
+        #expect(FloorPlan.standard.opening(only: [.livingRoom]) != FloorPlan.standard)
+    }
+
     // MARK: - Fixed speed
 
     @Test(arguments: [0.2, 0.5, 1.0, 3.0])
@@ -603,6 +733,8 @@ struct HomeWorldTests {
             size: standard.size,
             rooms: standard.rooms,
             walls: standard.walls,
+            doorways: standard.doorways,
+            openRooms: standard.openRooms,
             furniture: standard.furniture,
             dockPosition: standard.dockPosition,
             dockHeading: standard.dockHeading,

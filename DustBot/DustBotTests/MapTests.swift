@@ -91,6 +91,19 @@ struct MapTests {
         #expect(ring.distance(to: sofa.closestPoint(to: ring)) <= HomeWorld.robotRadius + HomeWorld.cellSize * 2)
     }
 
+    @Test func touchingAClosedRoomRingsTheNearestOpenFloor() {
+        let world = HomeWorld(plan: plan.opening(only: [.livingRoom]))
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        let living = world.plan.rooms.first { $0.kind == .livingRoom }!.frame
+
+        let ring = try! #require(MapTouch.send(world, to: HomePoint(x: 330, y: 83)))
+
+        #expect(living.contains(ring))
+        #expect(!world.isBlocked(at: ring))
+        // Just this side of the kitchen door, not across the room.
+        #expect(ring.distance(to: HomePoint(x: 300, y: 83)) <= HomeWorld.robotRadius + HomeWorld.cellSize * 2)
+    }
+
     @Test func theDottedRouteKeepsClearOfFurniture() {
         let world = HomeWorld()
         world.place(at: HomePoint(x: 40, y: 230), heading: 0)

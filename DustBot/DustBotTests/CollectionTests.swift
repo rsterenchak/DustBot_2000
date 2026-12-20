@@ -139,11 +139,51 @@ struct CollectionTests {
         }
     }
 
+    @Test func theRoomsHandedOutAreExactlyTheKitchenAndTheBedroom() {
+        let collection = PlayerCollection(fileURL: temporaryFile())
+        var rooms: [Room] = []
+        while !PlayerCollection.unlockOrder.allSatisfy(collection.owns) {
+            if case .room(let room) = collection.awardNext() { rooms.append(room) }
+        }
+        #expect(rooms == [.kitchen, .bedroom])
+        let unowned = PlayerCollection.unlockOrder.compactMap { reward -> Room? in
+            guard case .room(let room) = reward, !CollectionState.starting.rooms.contains(room) else { return nil }
+            return room
+        }
+        #expect(unowned == [.kitchen, .bedroom])
+    }
+
+    @Test func everyRoomRewardIsARoomOfTheHome() {
+        let homeRooms = Set(FloorPlan.standard.rooms.map(\.kind))
+        for reward in PlayerCollection.unlockOrder {
+            if case .room(let room) = reward {
+                #expect(homeRooms.contains(room.kind), "\(room) is not a room of the home")
+            }
+        }
+        #expect(Set(Room.allCases.map(\.kind)) == homeRooms)
+    }
+
+    @Test func aSaveListingTheHallwayLoadsWithoutItAndKeepsTheRest() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,2],"colours":["charcoal","teal"],"rooms":["livingRoom","hallway","kitchen","bathroom"],
+             "stickers":["star"],"selectedModel":2,"selectedColour":"teal","selectedRoom":"kitchen"}
+            """, to: url)
+        let state = PlayerCollection(fileURL: url).state
+        #expect(state.rooms == [.livingRoom, .kitchen])
+        #expect(state.models == [1, 2])
+        #expect(state.colours == [.charcoal, .teal])
+        #expect(state.stickers == [.star])
+        #expect(state.selectedModel == 2)
+        #expect(state.selectedColour == .teal)
+        #expect(state.selectedRoom == .kitchen)
+    }
+
     @Test func selectionOnlyAcceptsOwnedItems() {
         let collection = PlayerCollection(fileURL: temporaryFile())
         collection.selectModel(3)
         collection.selectColour(.red)
-        collection.selectRoom(.bathroom)
+        collection.selectRoom(.bedroom)
         #expect(collection.state.selectedModel == 1)
         #expect(collection.state.selectedColour == .charcoal)
         #expect(collection.state.selectedRoom == .livingRoom)
