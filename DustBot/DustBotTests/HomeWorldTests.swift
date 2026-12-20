@@ -635,16 +635,18 @@ struct HomeWorldTests {
     // MARK: - Cleaning
 
     @Test func drivingOverMessRemovesItAndCleansTheFloor() {
-        let world = HomeWorld()
-        let mess = world.messes.first { $0.position == HomePoint(x: 366, y: 278) }!
-        world.place(at: HomePoint(x: mess.position.x - 50, y: mess.position.y), heading: 0)
+        // A second mess far off keeps the robot from heading home once the
+        // first is picked up.
+        let spot = HomePoint(x: 200, y: 250)
+        let world = home(withMessAt: [spot, HomePoint(x: 526, y: 174)])
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
 
         run(world, for: 0.5)
-        #expect(world.messes.contains(mess))
+        #expect(world.messes.contains { $0.position == spot })
 
-        run(world, for: 0.5)
-        #expect(!world.messes.contains(mess))
-        #expect(world.isCleaned(world.cell(containing: mess.position)))
+        run(world, for: 1.5)
+        #expect(!world.messes.contains { $0.position == spot })
+        #expect(world.isCleaned(world.cell(containing: spot)))
         #expect(world.isCleaned(world.cell(containing: world.robotPosition)))
     }
 
@@ -845,5 +847,153 @@ struct HomeWorldTests {
             #expect(!world.isHintShowing)
         }
         #expect(!world.isDocked)
+    }
+
+    // MARK: - The robot's mouth
+
+    /// The standard home with one mess at `spot` and another far off in the
+    /// bedroom, so catching the first does not end the clean.
+    private func home(withMessAt spot: HomePoint) -> HomeWorld {
+        home(withMessAt: [spot, HomePoint(x: 526, y: 174)])
+    }
+
+    private func isCaught(_ spot: HomePoint, by world: HomeWorld) -> Bool {
+        !world.messes.contains { $0.position == spot }
+    }
+
+    @Test func aMessJustAheadIsCaught() {
+        let spot = HomePoint(x: 200, y: 250)
+        let world = home(withMessAt: spot)
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+
+        world.tick(dt: frame)
+
+        #expect(isCaught(spot, by: world))
+        #expect(world.messes.count == 1)
+        #expect(world.pickUps.map(\.mess.position) == [spot])
+    }
+
+    @Test func aMessFortyFiveDegreesOffTheHeadingIsNotCaught() {
+        let robot = HomePoint(x: 150, y: 250)
+        let spot = robot + HomePoint(angle: .pi / 4) * 50
+        let world = home(withMessAt: spot)
+        world.place(at: robot, heading: 0)
+
+        world.tick(dt: frame)
+
+        #expect(!isCaught(spot, by: world))
+        #expect(world.pickUps.isEmpty)
+    }
+
+    @Test func aMessSeventyAheadIsNotCaught() {
+        let spot = HomePoint(x: 220, y: 250)
+        let world = home(withMessAt: spot)
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+
+        world.tick(dt: frame)
+
+        #expect(!isCaught(spot, by: world))
+    }
+
+    @Test func aMessBehindIsCaughtOnlyUnderTheRobot() {
+        let spot = HomePoint(x: 130, y: 250)
+        let world = home(withMessAt: spot)
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.tick(dt: frame)
+        #expect(!isCaught(spot, by: world))
+
+        world.place(at: HomePoint(x: spot.x + HomeWorld.robotRadius - 2, y: 250), heading: 0)
+        world.tick(dt: frame)
+        #expect(isCaught(spot, by: world))
+    }
+
+    @Test func aMessBesideTheRobotIsCaughtOnlyUnderIt() {
+        let spot = HomePoint(x: 150, y: 280)
+        let world = home(withMessAt: spot)
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.tick(dt: frame)
+        #expect(!isCaught(spot, by: world))
+    }
+
+    @Test func aMessBeyondAWallIsNotCaught() {
+        // The wall between the living room and the kitchen and bedroom runs
+        // down x 300 here, with no doorway.
+        let spot = HomePoint(x: 320, y: 170)
+        let world = home(withMessAt: spot)
+        world.place(at: HomePoint(x: 270, y: 170), heading: 0)
+
+        world.tick(dt: frame)
+
+        #expect(!isCaught(spot, by: world))
+    }
+
+    @Test func aMessBeyondAClosedDoorIsNotCaught() {
+        let standard = FloorPlan.standard
+        let spot = HomePoint(x: 320, y: 83)
+        let world = HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
+            openRooms: [.livingRoom, .bedroom], furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            messPositions: [spot, HomePoint(x: 366, y: 278)]
+        ))
+        world.place(at: HomePoint(x: 270, y: 83), heading: 0)
+
+        world.tick(dt: frame)
+
+        #expect(!isCaught(spot, by: world))
+    }
+
+    @Test func aMessBehindFurnitureIsNotCaught() {
+        // The plant stands between y 22 and 58; the mess lies past it.
+        let spot = HomePoint(x: 258, y: 18)
+        let world = home(withMessAt: spot)
+        world.place(at: HomePoint(x: 258, y: 75), heading: -.pi / 2)
+
+        world.tick(dt: frame)
+
+        #expect(!isCaught(spot, by: world))
+    }
+
+    @Test func aPickUpSlidesIntoTheRobotsFrontAndShrinksAway() throws {
+        let spot = HomePoint(x: 200, y: 250)
+        let world = home(withMessAt: spot)
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+
+        world.tick(dt: 0.001)
+        let start = try #require(world.pickUpFlights.first)
+        #expect(start.position == spot)
+        #expect(start.scale == 1)
+
+        // Halfway through its time it has gone less than halfway, and it
+        // heads for the robot's front wherever the robot now is.
+        world.tick(dt: HomeWorld.pickUpDuration / 2)
+        let middle = try #require(world.pickUpFlights.first)
+        let mouth = world.robotPosition + HomePoint(angle: world.heading) * HomeWorld.robotRadius
+        #expect(world.mouth.distance(to: mouth) < 1e-9)
+        #expect(middle.position.distance(to: spot) < spot.distance(to: mouth) / 2)
+        #expect(middle.position.distance(to: spot + (mouth - spot) * 0.25) < 1e-9)
+        #expect(middle.scale > 0 && middle.scale < 1)
+
+        let caught = try #require(world.pickUps.first)
+        let end = HomeWorld.flight(of: PickUp(mess: caught.mess, age: HomeWorld.pickUpDuration), into: mouth)
+        #expect(end.position.distance(to: mouth) < 1e-9)
+        #expect(end.scale == 0)
+
+        world.tick(dt: HomeWorld.pickUpDuration / 2 + 0.01)
+        #expect(world.pickUps.isEmpty)
+        #expect(world.pickUpFlights.isEmpty)
+    }
+
+    @Test func aPickUpInFlightIsNotMess() {
+        let spot = HomePoint(x: 200, y: 250)
+        let world = home(withMessAt: [spot])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+
+        world.tick(dt: frame)
+
+        #expect(!world.pickUps.isEmpty)
+        #expect(world.isAllClean)
+        #expect(!world.isHintShowing)
+        #expect(isHeadingHome(world))
     }
 }

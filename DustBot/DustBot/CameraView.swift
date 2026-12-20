@@ -10,7 +10,7 @@ import UIKit
 /// The Camera view: the home in 3D from the robot, low on the floor, drawn
 /// from the same `HomeWorld` the Map view reads. The camera moves with the
 /// robot every frame and swings after its heading rather than cutting, and
-/// crumbs vanish as the robot cleans them.
+/// crumbs the robot catches slide down into it and shrink away.
 ///
 /// Everything here is made on the device, with no camera feed and no camera
 /// permission. What to draw comes from `CameraScene`; this view only turns
@@ -26,6 +26,7 @@ struct CameraView: View {
         let robot = world.robotPosition
         let heading = world.heading
         let remaining = Set(world.messes.map(\.id))
+        let flights = world.pickUpFlights
 
         // Every frame, so a swing carries on even while the heading holds still.
         TimelineView(.animation) { timeline in
@@ -35,9 +36,9 @@ struct CameraView: View {
                 RealityView { content in
                     content.camera = .virtual
                     content.add(stage.build(plan: world.plan, messes: world.messes))
-                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining)
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights)
                 } update: { _ in
-                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining)
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights)
                 }
             }
         }
@@ -50,7 +51,7 @@ struct CameraView: View {
 }
 
 /// The entities behind the Camera view, kept between frames so each frame
-/// only moves the camera and drops cleaned crumbs.
+/// only moves the camera, slides caught crumbs and drops cleaned ones.
 @MainActor
 private final class CameraStage {
     private let root = Entity()
@@ -99,8 +100,10 @@ private final class CameraStage {
 
     /// Puts the camera where the robot is now, swings it toward the robot's
     /// heading for the time since the last frame, sets the width of view for
-    /// the screen's shape, and removes the crumbs that have been cleaned.
-    func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, remaining: Set<Int>) {
+    /// the screen's shape, moves the crumbs in flight into the robot and
+    /// removes those that have arrived.
+    func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, remaining: Set<Int>,
+                flights: [PickUpFlight]) {
         let shown: Double
         if let previous = shownHeading, let last = lastFrame {
             shown = CameraScene.swung(from: previous, toward: heading, elapsed: time.timeIntervalSince(last))
@@ -120,9 +123,16 @@ private final class CameraStage {
         camera.components[PerspectiveCameraComponent.self]?.fieldOfViewInDegrees =
             Float(CameraScene.verticalFieldOfView(aspect: aspect))
 
+        let flying = Dictionary(flights.map { ($0.mess.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (id, group) in crumbs where !remaining.contains(id) {
-            group.removeFromParent()
-            crumbs[id] = nil
+            if let flight = flying[id] {
+                let placement = CameraScene.clusterPlacement(for: flight)
+                group.position = Self.vector(placement.offset)
+                group.scale = SIMD3(repeating: Float(placement.scale))
+            } else {
+                group.removeFromParent()
+                crumbs[id] = nil
+            }
         }
     }
 

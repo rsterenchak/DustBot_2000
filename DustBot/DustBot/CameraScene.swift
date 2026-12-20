@@ -116,6 +116,20 @@ struct CrumbCluster: Equatable {
     let crumbs: [SceneSolid]
 }
 
+/// How a crumb cluster is moved and shrunk while its mess slides into the
+/// robot: every crumb is scaled by `scale` toward the floor at the mess's
+/// spot, and that spot is carried to where the pick-up is now.
+struct ClusterPlacement: Equatable {
+    /// Added after scaling, on the floor.
+    let offset: ScenePoint
+    let scale: Double
+
+    /// Where a crumb drawn at `point` goes.
+    func place(_ point: ScenePoint) -> ScenePoint {
+        ScenePoint(x: offset.x + point.x * scale, y: offset.y + point.y * scale, z: offset.z + point.z * scale)
+    }
+}
+
 /// Where the robot's camera is and which way it looks.
 struct CameraPose: Equatable {
     let position: ScenePoint
@@ -282,6 +296,13 @@ enum CameraScene {
             }
             return CrumbCluster(messID: mess.id, crumbs: crumbs)
         }
+    }
+
+    /// How to move and shrink the crumbs of the mess in `flight` so they
+    /// follow it into the robot.
+    static func clusterPlacement(for flight: PickUpFlight) -> ClusterPlacement {
+        let from = flight.mess.position
+        return ClusterPlacement(offset: ScenePoint(flight.position - from * flight.scale, height: 0), scale: flight.scale)
     }
 
     // MARK: Floors

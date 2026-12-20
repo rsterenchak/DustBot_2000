@@ -302,4 +302,48 @@ struct CameraSceneTests {
         #expect(CameraScene.swung(from: 1, toward: 2, elapsed: 0) == 1)
         #expect(CameraScene.swung(from: 1, toward: 2, elapsed: -1) == 1)
     }
+
+    // MARK: - Crumbs sliding into the robot
+
+    @Test func aCrumbJustCaughtStaysWhereItLay() {
+        let mess = Mess(id: 4, position: HomePoint(x: 200, y: 250))
+        let placement = CameraScene.clusterPlacement(for: PickUpFlight(mess: mess, position: mess.position, scale: 1))
+        for crumb in CameraScene.crumbClusters(for: [mess])[0].crumbs {
+            let placed = placement.place(crumb.centre)
+            #expect(abs(placed.x - crumb.centre.x) < 1e-9)
+            #expect(abs(placed.y - crumb.centre.y) < 1e-9)
+            #expect(abs(placed.z - crumb.centre.z) < 1e-9)
+        }
+    }
+
+    @Test func aCrumbInFlightIsCarriedToItsPickUpAndShrunk() {
+        let mess = Mess(id: 4, position: HomePoint(x: 200, y: 250))
+        let flight = PickUpFlight(mess: mess, position: HomePoint(x: 180, y: 252), scale: 0.5)
+        let placement = CameraScene.clusterPlacement(for: flight)
+
+        // The mess's own spot goes to where the pick-up is now.
+        let spot = placement.place(ScenePoint(mess.position, height: 0))
+        #expect(spot.onMap.distance(to: flight.position) < 1e-9)
+        #expect(abs(spot.y) < 1e-9)
+        #expect(placement.scale == 0.5)
+
+        // Each crumb keeps its place in the cluster at half the size, and
+        // stays on the floor.
+        for crumb in CameraScene.crumbClusters(for: [mess])[0].crumbs {
+            let placed = placement.place(crumb.centre)
+            let before = crumb.centre.onMap - mess.position
+            let after = placed.onMap - flight.position
+            #expect((after - before * 0.5).length < 1e-9)
+            #expect(abs(placed.y - crumb.centre.y * 0.5) < 1e-9)
+        }
+    }
+
+    @Test func aCrumbArrivingShrinksToNothingAtThePickUp() {
+        let mess = Mess(id: 1, position: HomePoint(x: 200, y: 250))
+        let flight = PickUpFlight(mess: mess, position: HomePoint(x: 166, y: 250), scale: 0)
+        let placement = CameraScene.clusterPlacement(for: flight)
+        for crumb in CameraScene.crumbClusters(for: [mess])[0].crumbs {
+            #expect(placement.place(crumb.centre).onMap.distance(to: flight.position) < 1e-9)
+        }
+    }
 }

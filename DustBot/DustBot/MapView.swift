@@ -132,6 +132,7 @@ struct MapView: View {
             robot: world.robotPosition,
             heading: world.heading,
             messes: world.messes,
+            pickUps: world.pickUpFlights,
             cleaned: world.cleanedCells,
             route: world.plannedRoute,
             destination: MapTouch.destination(in: world)
@@ -198,6 +199,7 @@ private struct MapScene {
     let robot: HomePoint
     let heading: Double
     let messes: [Mess]
+    let pickUps: [PickUpFlight]
     let cleaned: Set<FloorCell>
     let route: [HomePoint]
     let destination: HomePoint?
@@ -218,6 +220,7 @@ enum MapArt {
             drawPulse(around: scene.messes, progress: pulse, in: context)
         }
         drawCleaned(scene.cleaned, in: context)
+        drawPickUps(scene.pickUps, in: context)
         for piece in scene.plan.furniture where !ClosedRoomArt.isHidden(piece, in: scene.plan) {
             drawFurniture(piece, in: context)
         }
@@ -311,8 +314,18 @@ enum MapArt {
 
     private static func drawMess(_ messes: [Mess], in context: GraphicsContext) {
         for mess in messes {
-            let radius = 4 + Double(mess.id % 3)
-            context.fill(circle(mess.position, radius), with: .color(Color(hex: 0x7A5A3A)))
+            context.fill(circle(mess.position, messRadius(mess)), with: .color(Color(hex: 0x7A5A3A)))
+        }
+    }
+
+    private static func messRadius(_ mess: Mess) -> Double { 4 + Double(mess.id % 3) }
+
+    /// Each caught crumb where it is on its way into the robot, shrunk as far
+    /// as it has gone. Drawn over the cleaned band so it does not fade.
+    private static func drawPickUps(_ pickUps: [PickUpFlight], in context: GraphicsContext) {
+        for pickUp in pickUps where pickUp.scale > 0 {
+            context.fill(circle(pickUp.position, messRadius(pickUp.mess) * pickUp.scale),
+                         with: .color(Color(hex: 0x7A5A3A)))
         }
     }
 

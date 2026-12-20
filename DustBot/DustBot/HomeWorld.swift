@@ -119,6 +119,22 @@ struct Mess: Identifiable, Equatable {
     let position: HomePoint
 }
 
+/// A mess the robot has caught, on its short trip into the robot's mouth.
+/// It is no longer mess: nothing counts it, hints it or routes to it.
+struct PickUp: Equatable {
+    let mess: Mess
+    /// How long ago it was caught.
+    var age: TimeInterval
+}
+
+/// Where a pick-up in flight is right now and how big, as every view draws it.
+struct PickUpFlight: Equatable {
+    let mess: Mess
+    let position: HomePoint
+    /// Its size as a share of the mess it was: 1 when caught, 0 on arrival.
+    let scale: Double
+}
+
 /// One square of the floor grid, by column and row.
 struct FloorCell: Hashable {
     let column: Int
@@ -254,6 +270,8 @@ struct FloorPlan: Equatable {
 /// only on its dock. A closed door is just another wall to it, and it never
 /// enters a closed room.
 ///
+/// The robot catches mess under it and, with nothing solid in between, mess
+/// just ahead of it, which then slides into its front and shrinks away.
 /// Cleaning the last mess ends the clean: the robot sets off home by itself.
 /// The player can still take the stick and drive on, and once the stick has
 /// been left alone for a few seconds it sets off home again. While mess
@@ -277,6 +295,15 @@ final class HomeWorld {
 
     /// The robot's radius. It cleans everything under it.
     static let robotRadius = 16.0
+
+    /// How far ahead of its centre the robot's mouth reaches for mess.
+    static let catchReach = 60.0
+
+    /// How far either side of its heading the robot's mouth reaches.
+    static let catchHalfAngle = 30 * Double.pi / 180
+
+    /// How long a caught mess takes to slide into the robot.
+    static let pickUpDuration: TimeInterval = 0.3
 
     /// The side of one square of the floor grid used for cleaning and routes.
     static let cellSize = 8.0
@@ -333,6 +360,8 @@ final class HomeWorld {
     private(set) var driving: Driving = .docked
     private(set) var messes: [Mess]
     private(set) var cleanedCells: Set<FloorCell> = []
+    /// Mess caught in the last `pickUpDuration`, still sliding into the robot.
+    private(set) var pickUps: [PickUp] = []
     /// How many times the robot has bumped into something, whether it turned
     /// away or ran along it.
     private(set) var bumpCount = 0
@@ -466,7 +495,9 @@ final class HomeWorld {
     /// keeps going. Picking up the last mess sends it home, as does leaving
     /// the stick alone for `restBeforeHome` once no mess is left.
     func tick(dt: TimeInterval) {
-        guard dt > 0, driving != .docked else { return }
+        guard dt > 0 else { return }
+        advancePickUps(by: dt)
+        guard driving != .docked else { return }
         let messesBefore = messes.count
         timeSinceLastPickUp += dt
         var remaining = dt * Self.driveSpeed
@@ -670,7 +701,12 @@ final class HomeWorld {
 
     private func cleanUnderRobot() {
         let reach = Self.robotRadius
-        messes.removeAll { $0.position.distance(to: robotPosition) <= reach }
+        let caught = messes.filter(isWithinReach)
+        if !caught.isEmpty {
+            let ids = Set(caught.map(\.id))
+            messes.removeAll { ids.contains($0.id) }
+            pickUps += caught.map { PickUp(mess: $0, age: 0) }
+        }
         let size = Self.cellSize
         let minColumn = max(0, Int((robotPosition.x - reach) / size))
         let maxColumn = min(columns - 1, Int((robotPosition.x + reach) / size))
@@ -688,6 +724,81 @@ final class HomeWorld {
     }
 
     func isCleaned(_ cell: FloorCell) -> Bool { cleanedCells.contains(cell) }
+
+    /// Whether the robot catches `mess` from where it is now: anything under
+    /// it, whatever the direction, and anything its mouth reaches just ahead
+    /// with nothing solid in between.
+    private func isWithinReach(_ mess: Mess) -> Bool {
+        let offset = mess.position - robotPosition
+        let distance = offset.length
+        if distance <= Self.robotRadius { return true }
+        guard distance <= Self.catchReach,
+              abs(remainder(offset.angle - heading, 2 * Double.pi)) <= Self.catchHalfAngle else { return false }
+        return isClearLine(from: robotPosition, to: mess.position)
+    }
+
+    /// Whether the straight line from `a` to `b` crosses no wall, closed
+    /// door or furniture.
+    private func isClearLine(from a: HomePoint, to b: HomePoint) -> Bool {
+        for barrier in barriers where Self.crosses(a, b, barrier.start, barrier.end) {
+            return false
+        }
+        for piece in plan.furniture {
+            let r = piece.footprint
+            if r.contains(a) || r.contains(b) { return false }
+            let corners = [HomePoint(x: r.minX, y: r.minY), HomePoint(x: r.maxX, y: r.minY),
+                           HomePoint(x: r.maxX, y: r.maxY), HomePoint(x: r.minX, y: r.maxY)]
+            for i in 0..<4 where Self.crosses(a, b, corners[i], corners[(i + 1) % 4]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Whether the segments `p1`–`p2` and `q1`–`q2` touch or cross.
+    private static func crosses(_ p1: HomePoint, _ p2: HomePoint, _ q1: HomePoint, _ q2: HomePoint) -> Bool {
+        func side(_ a: HomePoint, _ b: HomePoint, _ c: HomePoint) -> Double {
+            (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        }
+        func within(_ a: HomePoint, _ b: HomePoint, _ c: HomePoint) -> Bool {
+            min(a.x, b.x) <= c.x && c.x <= max(a.x, b.x) && min(a.y, b.y) <= c.y && c.y <= max(a.y, b.y)
+        }
+        let d1 = side(q1, q2, p1), d2 = side(q1, q2, p2)
+        let d3 = side(p1, p2, q1), d4 = side(p1, p2, q2)
+        if ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0)) {
+            return true
+        }
+        return (d1 == 0 && within(q1, q2, p1)) || (d2 == 0 && within(q1, q2, p2))
+            || (d3 == 0 && within(p1, p2, q1)) || (d4 == 0 && within(p1, p2, q2))
+    }
+
+    // MARK: - Pick-ups in flight
+
+    /// The front of the robot, where caught mess goes in.
+    var mouth: HomePoint { robotPosition + HomePoint(angle: heading) * Self.robotRadius }
+
+    /// Every pick-up in flight, where it is now and how big.
+    var pickUpFlights: [PickUpFlight] {
+        pickUps.map { Self.flight(of: $0, into: mouth) }
+    }
+
+    /// Where `pickUp` is on its way from where it lay to `mouth`, and how big:
+    /// it starts slowly and rushes at the end, shrinking to nothing as it
+    /// arrives after `pickUpDuration`.
+    static func flight(of pickUp: PickUp, into mouth: HomePoint) -> PickUpFlight {
+        let progress = min(max(pickUp.age / pickUpDuration, 0), 1)
+        let eased = progress * progress
+        let from = pickUp.mess.position
+        return PickUpFlight(mess: pickUp.mess, position: from + (mouth - from) * eased, scale: 1 - eased)
+    }
+
+    /// Ages every pick-up in flight by `dt` and lets go of those that have
+    /// arrived.
+    private func advancePickUps(by dt: TimeInterval) {
+        guard !pickUps.isEmpty else { return }
+        for i in pickUps.indices { pickUps[i].age += dt }
+        pickUps.removeAll { $0.age >= Self.pickUpDuration }
+    }
 
     // MARK: - Collisions
 
