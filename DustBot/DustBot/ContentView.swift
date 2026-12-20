@@ -16,6 +16,10 @@ import SwiftUI
 /// either is showing, and a robot that drives back onto its dock ends the
 /// clean: the home buttons on both screens only send the robot driving back,
 /// and Home again follows once it docks.
+///
+/// The motor hum started on the Dock plays on through both views. Each mess
+/// cleaned gives a pick-up sound over it, docking winds it down, and a clean
+/// that ends any other way silences it at once.
 struct ContentView: View {
     @State private var flow = GameFlow()
     @State private var collection = PlayerCollection()
@@ -53,7 +57,15 @@ struct ContentView: View {
             await runWorld()
         }
         .onChange(of: world.isDocked) { _, docked in
-            if docked && isCleaning { flow.returnHome() }
+            guard docked && isCleaning else { return }
+            GameAudio.shared.windDownMotor()
+            flow.returnHome()
+        }
+        .onChange(of: isCleaning) { _, cleaning in
+            if !cleaning { GameAudio.shared.stopMotor() }
+        }
+        .onChange(of: world.messes.count) { before, after in
+            if isCleaning && after < before { GameAudio.shared.playPickUp(times: before - after) }
         }
     }
 

@@ -24,7 +24,8 @@ struct DockLaunch: Equatable {
 /// dock, and one large frosted start button with a power picture and no text.
 ///
 /// Pressing start plays the rev-up while the robot shakes and glows teal, then
-/// the robot drives off the right of the screen and `onStart` runs.
+/// the robot drives off the right of the screen and `onStart` runs. The
+/// running hum takes over from the rev-up before the robot leaves the dock.
 struct DockView: View {
     let model: RobotModel
     let colour: RobotColour
@@ -130,7 +131,7 @@ struct DockView: View {
     private func press() {
         guard launch.press() else { return }
         revStarted = .now
-        GameAudio.shared.playRevUp()
+        GameAudio.shared.startMotor()
     }
 }
 

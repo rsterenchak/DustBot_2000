@@ -8,20 +8,37 @@ import AVFoundation
 /// The path every game sound takes to the speaker.
 ///
 /// The app's audio session is put in the `.playback` category, so game sound
-/// plays with the ring/silent switch on and follows the media volume. Short
-/// effects such as the snap click and the rev-up are generated in code and
-/// played through an `AVAudioEngine`, which follows that session; system
-/// sounds would not.
+/// plays with the ring/silent switch on and follows the media volume. Every
+/// sound is generated in code and played through an `AVAudioEngine`, which
+/// follows that session; system sounds would not.
+///
+/// Two players feed the engine. The motor player carries the rev-up, the
+/// running hum that follows it and the wind-down at the dock, so the motor is
+/// one unbroken sound. The effects player carries the snap click and the
+/// pick-up, so a short effect never cuts the hum off.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
 /// set up, the game carries on in silence.
 final class GameAudio {
     static let shared = GameAudio()
 
+    /// The pitch the rev-up climbs to and the running hum holds.
+    static let runningFrequency = 280.0
+    /// How loud the motor tone is while running: well under the rev-up's
+    /// peak, since the hum plays for minutes.
+    static let runningLevel = 0.1
+    /// How loud the airflow noise over the hum is.
+    static let airflowLevel = 0.03
+
     private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private let effects = AVAudioPlayerNode()
+    private let motor = AVAudioPlayerNode()
     private let click = GameAudio.makeClick()
+    private let pickUp = GameAudio.makePickUp()
     private let revUp = GameAudio.makeRevUp()
+    private let running = GameAudio.makeRunning()
+    private let windDown = GameAudio.makeWindDown()
+    private var motorState = MotorState()
     private var isWired = false
 
     /// Puts the shared audio session in the `.playback` category and
@@ -58,54 +75,220 @@ final class GameAudio {
     }
 
     /// A motor spinning up: a low hum whose pitch climbs over about a second,
-    /// swelling in and then easing off at the end. Mono, at the given sample
-    /// rate.
+    /// swelling in and then settling to the running level at the end, where
+    /// the running hum takes over. Mono, at the given sample rate.
+    ///
+    /// The pitch is nudged by under a hertz so the tone ends exactly on a
+    /// whole cycle: the running hum starts at the top of a cycle, so the two
+    /// join with no step between them.
     static func makeRevUp(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
         let duration = 1.1
         let startFrequency = 70.0
-        let endFrequency = 280.0
+        let endFrequency = runningFrequency
+        let peakLevel = 0.35
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
         let frames = AVAudioFrameCount(duration * sampleRate)
         guard frames > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
               let samples = buffer.floatChannelData?[0] else { return nil }
         buffer.frameLength = frames
-        // The phase is summed sample by sample so the climbing pitch stays smooth.
-        var phase = 0.0
-        for frame in 0..<Int(frames) {
-            let progress = Double(frame) / Double(frames)
+        let count = Int(frames)
+        func step(_ frame: Int) -> Double {
+            let progress = Double(frame) / Double(count)
             let frequency = startFrequency + (endFrequency - startFrequency) * progress * progress
-            phase += 2 * .pi * frequency / sampleRate
-            let swell = min(1, progress / 0.15) * min(1, (1 - progress) / 0.12)
-            // A buzzy motor tone: the fundamental with two weaker overtones.
-            let tone = sin(phase) + 0.45 * sin(2 * phase) + 0.25 * sin(3 * phase)
-            samples[frame] = Float(0.35 * swell * tone)
+            return 2 * .pi * frequency / sampleRate
+        }
+        // The phase is summed sample by sample so the climbing pitch stays
+        // smooth, with an even correction that lands it on a whole cycle.
+        let total = (0..<count).reduce(0) { $0 + step($1) }
+        let correction = ((total / (2 * .pi)).rounded(.up) * 2 * .pi - total) / Double(count)
+        var phase = 0.0
+        for frame in 0..<count {
+            let progress = Double(frame) / Double(count)
+            let swell = min(1, progress / 0.15)
+            let settle = min(1, (1 - progress) / 0.12)
+            let level = swell * (runningLevel + (peakLevel - runningLevel) * settle)
+            samples[frame] = Float(level * motorTone(phase))
+            phase += step(frame) + correction
         }
         return buffer
     }
 
+    /// The running hum: the motor tone held at the rev-up's final pitch, with
+    /// a slow gentle pulse and soft airflow noise over it. One second long and
+    /// made to loop: the tone, the pulse and the noise all repeat exactly, so
+    /// the last sample leads into the first with no seam. Mono, at the given
+    /// sample rate.
+    static func makeRunning(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount((runningLoopDuration * sampleRate).rounded())
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        // Whole numbers of cycles per loop, so every part repeats exactly.
+        let cycles = (runningFrequency * Double(count) / sampleRate).rounded()
+        let pulses = 2.0
+        let noise = airflow(frames: count)
+        for frame in 0..<count {
+            let position = Double(frame) / Double(count)
+            let pulse = 1 + 0.08 * sin(2 * .pi * pulses * position)
+            let tone = runningLevel * pulse * motorTone(2 * .pi * cycles * position)
+            samples[frame] = Float(tone + airflowLevel * noise[frame])
+        }
+        return buffer
+    }
+
+    /// The motor stopping at the dock: the running hum's opening, with its
+    /// pitch falling away and its volume dying out over half a second. It is
+    /// queued to take over at the end of a pass of the running loop, so it
+    /// starts exactly where the loop starts. Mono, at the given sample rate.
+    static func makeWindDown(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        let duration = 0.5
+        let endFrequency = 60.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        let loopFrames = Int((runningLoopDuration * sampleRate).rounded())
+        guard frames > 0, loopFrames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        let startFrequency = (runningFrequency * Double(loopFrames) / sampleRate).rounded() * sampleRate / Double(loopFrames)
+        let noise = airflow(frames: loopFrames)
+        var phase = 0.0
+        for frame in 0..<count {
+            let progress = Double(frame) / Double(count)
+            let fade = (1 - progress) * (1 - progress)
+            let tone = runningLevel * motorTone(phase)
+            samples[frame] = Float(fade * (tone + airflowLevel * noise[frame % loopFrames]))
+            let frequency = startFrequency + (endFrequency - startFrequency) * progress
+            phase += 2 * .pi * frequency / sampleRate
+        }
+        return buffer
+    }
+
+    /// A soft pick-up: a quick upward chirp with a puff of air, gone within a
+    /// fifth of a second. Mono, at the given sample rate.
+    static func makePickUp(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        let duration = 0.18
+        let startFrequency = 420.0
+        let endFrequency = 950.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        let noise = airflow(frames: count)
+        var phase = 0.0
+        for frame in 0..<count {
+            let progress = Double(frame) / Double(count)
+            phase += 2 * .pi * (startFrequency + (endFrequency - startFrequency) * progress) / sampleRate
+            // A fast soft attack, then a smooth fall to silence.
+            let envelope = min(1, progress / 0.08) * (1 - progress) * (1 - progress)
+            samples[frame] = Float(envelope * (0.3 * sin(phase) + 0.08 * noise[frame]))
+        }
+        return buffer
+    }
+
+    /// How long one pass of the running loop lasts, in seconds. It is also the
+    /// longest the wind-down can wait for the loop to come round.
+    private static let runningLoopDuration = 1.0
+
+    /// The buzzy motor tone at a given phase: the fundamental with two weaker
+    /// overtones. Zero at the top of every cycle.
+    private static func motorTone(_ phase: Double) -> Double {
+        sin(phase) + 0.45 * sin(2 * phase) + 0.25 * sin(3 * phase)
+    }
+
+    /// Soft airflow noise that loops: white noise from a fixed seed, smoothed
+    /// by a gentle low-pass filter run round the buffer twice so its end
+    /// flows into its start, scaled to a peak of one, and turned to begin at
+    /// a crossing through zero.
+    private static func airflow(frames: Int) -> [Double] {
+        guard frames > 0 else { return [] }
+        var seed: UInt64 = 0x2545_F491_4F6C_DD1D
+        let white = (0..<frames).map { _ -> Double in
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(seed >> 11) / Double(1 << 53) * 2 - 1
+        }
+        let smoothing = 0.9
+        var level = 0.0
+        var smooth = [Double](repeating: 0, count: frames)
+        for pass in 0..<2 {
+            for frame in 0..<frames {
+                level = smoothing * level + (1 - smoothing) * white[frame]
+                if pass == 1 { smooth[frame] = level }
+            }
+        }
+        let peak = smooth.map(abs).max() ?? 0
+        guard peak > 0 else { return smooth }
+        let start = (0..<frames).min { abs(smooth[$0]) < abs(smooth[$1]) } ?? 0
+        return (0..<frames).map { smooth[($0 + start) % frames] / peak }
+    }
+
     /// Plays the snap click at once. Does nothing if audio is unavailable.
     func playClick() {
-        play(click)
+        playEffect(click)
     }
 
-    /// Plays the rev-up at once. Does nothing if audio is unavailable.
-    func playRevUp() {
-        play(revUp)
+    /// Plays the pick-up once for each mess just cleaned, one after another.
+    /// The running hum carries on underneath. Does nothing if audio is
+    /// unavailable.
+    func playPickUp(times: Int = 1) {
+        guard let pickUp, times > 0, startEngine(format: pickUp.format) else { return }
+        effects.scheduleBuffer(pickUp, at: nil, options: .interrupts)
+        for _ in 1..<times {
+            effects.scheduleBuffer(pickUp, at: nil)
+        }
+        if !effects.isPlaying { effects.play() }
     }
 
-    private func play(_ buffer: AVAudioPCMBuffer?) {
+    /// Starts the motor: the rev-up, then the running hum on loop straight
+    /// after it, queued together so there is no gap. Does nothing if audio is
+    /// unavailable.
+    func startMotor() {
+        guard let revUp, let running, motorState.start(), startEngine(format: revUp.format) else { return }
+        motor.scheduleBuffer(revUp, at: nil, options: .interrupts)
+        motor.scheduleBuffer(running, at: nil, options: .loops)
+        if !motor.isPlaying { motor.play() }
+    }
+
+    /// Winds the motor down because the robot is back on its dock. The
+    /// wind-down takes over when the running loop next comes round.
+    func windDownMotor() {
+        guard motorState.dock() else { return }
+        guard let windDown, engine.isRunning else {
+            motor.stop()
+            return
+        }
+        motor.scheduleBuffer(windDown, at: nil, options: .interruptsAtLoop)
+    }
+
+    /// Silences the motor at once because the clean ended some way other than
+    /// docking. A wind-down already under way is left to finish.
+    func stopMotor() {
+        guard motorState.stop() else { return }
+        motor.stop()
+    }
+
+    private func playEffect(_ buffer: AVAudioPCMBuffer?) {
         guard let buffer, startEngine(format: buffer.format) else { return }
-        player.scheduleBuffer(buffer, at: nil, options: .interrupts)
-        if !player.isPlaying { player.play() }
+        effects.scheduleBuffer(buffer, at: nil, options: .interrupts)
+        if !effects.isPlaying { effects.play() }
     }
 
-    /// Wires the player in on first use and (re)starts the engine, which the
-    /// system stops after an interruption or a route change.
+    /// Wires the players in on first use and (re)starts the engine, which
+    /// the system stops after an interruption or a route change.
     private func startEngine(format: AVAudioFormat) -> Bool {
         if !isWired {
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
+            for player in [effects, motor] {
+                engine.attach(player)
+                engine.connect(player, to: engine.mainMixerNode, format: format)
+            }
             isWired = true
         }
         if engine.isRunning { return true }
@@ -115,5 +298,46 @@ final class GameAudio {
         } catch {
             return false
         }
+    }
+}
+
+/// Where the motor sound is in a clean: silent, running (the rev-up and the
+/// hum), or winding down at the dock. It decides which requests reach the
+/// player, so a wind-down is never cut short and a stopped motor never winds
+/// down.
+struct MotorState: Equatable {
+    enum Phase: Equatable {
+        case silent
+        case running
+        case windingDown
+    }
+
+    private(set) var phase: Phase = .silent
+
+    /// The start button was pressed. Returns whether the motor should start:
+    /// false while it is already running.
+    @discardableResult
+    mutating func start() -> Bool {
+        guard phase != .running else { return false }
+        phase = .running
+        return true
+    }
+
+    /// The robot docked. Returns whether the motor should wind down: only a
+    /// running motor does.
+    @discardableResult
+    mutating func dock() -> Bool {
+        guard phase == .running else { return false }
+        phase = .windingDown
+        return true
+    }
+
+    /// The clean ended without docking. Returns whether the motor should be
+    /// cut off: only a running motor is, so a wind-down plays out.
+    @discardableResult
+    mutating func stop() -> Bool {
+        guard phase == .running else { return false }
+        phase = .silent
+        return true
     }
 }
