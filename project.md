@@ -31,7 +31,7 @@ Every screen is held sideways (landscape).
 - **Dock** — the finished robot on its dock with one big start button. Pressing it plays the rev-up, then the robot drives off. No mockup yet.
 - **Camera view** — the room seen from the robot's eye level. A thumb stick steers. A home button sends the robot back to the dock. A mini map shows progress and opens the Map view. As in `docs/mockups/camera-view.html`.
 - **Map view** — the home from above, with the same furniture he sees in the Camera view so he can recognise it. Mess still on the floor is visible, and floor the robot has cleaned shows as a pale trail. Touching a spot sends the robot there along a marked route. A small picture of the camera view switches back to steering. As in `docs/mockups/map-view.html`.
-- **Home again** — the robot drives back onto its dock and the new thing he earned is revealed. No mockup yet.
+- **Home again** — the robot drives back onto its dock and the new thing he earned is revealed. A parcel sits beside the dock; he taps it and the new thing lifts out. As in `docs/mockups/home-again.html`.
 - **Shelf** — everything he has collected. He picks a robot model, a robot colour, or a room to play. No mockup yet.
 
 ## Look and feel
