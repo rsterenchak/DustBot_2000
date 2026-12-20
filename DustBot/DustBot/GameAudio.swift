@@ -14,8 +14,9 @@ import AVFoundation
 ///
 /// Two players feed the engine. The motor player carries the rev-up, the
 /// running hum that follows it and the wind-down at the dock, so the motor is
-/// one unbroken sound. The effects player carries the snap click and the
-/// pick-up, so a short effect never cuts the hum off.
+/// one unbroken sound. The effects player carries the snap click, the pick-up
+/// and the chime for a finished clean, so a short effect never cuts the hum
+/// off.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
 /// set up, the game carries on in silence.
@@ -35,6 +36,7 @@ final class GameAudio {
     private let motor = AVAudioPlayerNode()
     private let click = GameAudio.makeClick()
     private let pickUp = GameAudio.makePickUp()
+    private let chime = GameAudio.makeChime()
     private let revUp = GameAudio.makeRevUp()
     private let running = GameAudio.makeRunning()
     private let windDown = GameAudio.makeWindDown()
@@ -194,6 +196,38 @@ final class GameAudio {
         return buffer
     }
 
+    /// A happy rising chime for a finished clean: three bell-like notes
+    /// climbing a major chord, each ringing on under the next, all gone
+    /// within a second. Mono, at the given sample rate.
+    static func makeChime(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        let duration = 0.75
+        let notes = [1_046.5, 1_318.5, 1_568.0] // C6, E6, G6
+        let spacing = 0.14
+        let decay = 7.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        for frame in 0..<count {
+            let time = Double(frame) / sampleRate
+            // Fade the very end to silence so the last note never clicks off.
+            let tail = min(1, Double(count - frame) / (0.05 * sampleRate))
+            var value = 0.0
+            for (index, frequency) in notes.enumerated() {
+                let local = time - Double(index) * spacing
+                guard local >= 0 else { continue }
+                let attack = min(1, local / 0.005)
+                let bell = sin(2 * .pi * frequency * local) + 0.3 * sin(2 * .pi * 2 * frequency * local)
+                value += 0.2 * attack * exp(-decay * local) * bell
+            }
+            samples[frame] = Float(tail * value)
+        }
+        return buffer
+    }
+
     /// How long one pass of the running loop lasts, in seconds. It is also the
     /// longest the wind-down can wait for the loop to come round.
     private static let runningLoopDuration = 1.0
@@ -244,6 +278,14 @@ final class GameAudio {
         for _ in 1..<times {
             effects.scheduleBuffer(pickUp, at: nil)
         }
+        if !effects.isPlaying { effects.play() }
+    }
+
+    /// Plays the chime for a finished clean, after any pick-up still
+    /// sounding. Does nothing if audio is unavailable.
+    func playChime() {
+        guard let chime, startEngine(format: chime.format) else { return }
+        effects.scheduleBuffer(chime, at: nil)
         if !effects.isPlaying { effects.play() }
     }
 

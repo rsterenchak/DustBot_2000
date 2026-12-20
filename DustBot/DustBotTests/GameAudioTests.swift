@@ -158,6 +158,31 @@ struct PickUpSoundTests {
     }
 }
 
+@MainActor
+struct ChimeSoundTests {
+
+    @Test
+    func theChimeIsNonEmptyAndUnderOneSecond() throws {
+        let chime = try #require(GameAudio.makeChime())
+        #expect(chime.frameLength > 0)
+        let seconds = Double(chime.frameLength) / chime.format.sampleRate
+        #expect(seconds < 1)
+    }
+
+    @Test
+    func theChimeIsAudibleAndNeverClips() throws {
+        let peak = try samples(of: try #require(GameAudio.makeChime())).map(abs).max() ?? 0
+        #expect(peak > 0.1)
+        #expect(peak <= 1)
+    }
+
+    @Test
+    func theChimePlaysThroughTheSameFormatAsTheClick() throws {
+        let chime = try #require(GameAudio.makeChime())
+        #expect(chime.format == (try #require(GameAudio.makeClick())).format)
+    }
+}
+
 struct MotorStateTests {
 
     @Test

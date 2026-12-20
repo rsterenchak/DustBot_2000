@@ -45,7 +45,8 @@ enum ThumbStick {
 /// The controls laid over the Camera view, as in docs/mockups/camera-view.html:
 /// the home button top left, the mini map top right, the thumb stick bottom
 /// left and the robot's own bumper along the bottom edge. No text; each
-/// control has a spoken label only.
+/// control has a spoken label only. Once no mess is left the home button
+/// glows teal as a hint.
 struct CameraControls: View {
     let world: HomeWorld
     let colour: RobotColour
@@ -85,9 +86,40 @@ struct CameraControls: View {
                         .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1))
                         .shadow(color: .black.opacity(0.28), radius: 14, y: 4)
                 }
+                .homeHintGlow(world.isAllClean)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Send the robot home to its dock")
+    }
+}
+
+extension View {
+    /// The teal hint glow on a round home button: a tinted face, a teal ring
+    /// and a soft teal halo, shown while `isOn`.
+    func homeHintGlow(_ isOn: Bool) -> some View {
+        overlay {
+            if isOn {
+                Circle()
+                    .fill(Color.accentTeal.opacity(0.25))
+                    .overlay(Circle().strokeBorder(Color.accentTeal, lineWidth: 4))
+                    .shadow(color: Color.accentTeal.opacity(0.8), radius: 12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.3), value: isOn)
+    }
+}
+
+/// The teal ring that pulses around leftover mess while the hint shows: it
+/// grows from the mess and fades as it goes, over and over.
+enum MessPulse {
+    /// How long one pulse takes, in seconds.
+    static let period = 1.2
+
+    /// How far through its pulse the ring is at `time`, from 0 to 1.
+    static func progress(at time: Date) -> Double {
+        let seconds = time.timeIntervalSinceReferenceDate
+        return (seconds.truncatingRemainder(dividingBy: period)) / period
     }
 }
 
@@ -136,10 +168,11 @@ private struct ThumbStickControl: View {
 }
 
 /// A small frosted card with the home from above: its outline and inner
-/// walls, the cleaned floor in teal, and the robot as a dot with its heading.
-/// It is placed with the same `MapLayout` the Map view uses, so the robot
-/// sits where it does there and faces the same way. Tapping it opens the Map
-/// view.
+/// walls, the cleaned floor in teal, each mess left as a small dark dot, and
+/// the robot as a dot with its heading. While the hint shows, a teal ring
+/// pulses around each mess left. It is placed with the same `MapLayout` the
+/// Map view uses, so the robot sits where it does there and faces the same
+/// way. Tapping it opens the Map view.
 private struct MiniMap: View {
     let world: HomeWorld
     let action: () -> Void
@@ -149,12 +182,18 @@ private struct MiniMap: View {
         let robot = world.robotPosition
         let heading = world.heading
         let cleaned = world.cleanedCells
+        let messes = world.messes.map(\.position)
+        let hint = world.isHintShowing
         let plan = world.plan
 
         Button(action: action) {
-            Canvas { context, size in
-                let layout = MapLayout(planSize: plan.size, fitting: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
-                MiniMapArt.draw(plan: plan, cleaned: cleaned, robot: robot, heading: heading, layout: layout, in: context)
+            TimelineView(.animation(paused: !hint)) { timeline in
+                let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
+                Canvas { context, size in
+                    let layout = MapLayout(planSize: plan.size, fitting: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
+                    MiniMapArt.draw(plan: plan, cleaned: cleaned, messes: messes, pulse: pulse,
+                                    robot: robot, heading: heading, layout: layout, in: context)
+                }
             }
             .frame(width: 124, height: 80)
             .padding(8)
@@ -176,8 +215,10 @@ private struct MiniMap: View {
 private enum MiniMapArt {
     private static let ink = Color(hex: 0x2A2F36)
 
-    static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, robot: HomePoint, heading: Double,
-                     layout: MapLayout, in context: GraphicsContext) {
+    /// Draws the card. `pulse` is how far through its pulse the hint ring
+    /// is, or nil when the hint is not showing.
+    static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [HomePoint], pulse: Double?,
+                     robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
         context.fill(Path(roundedRect: home, cornerRadius: 4), with: .color(Color(hex: 0xF2F3F5)))
 
@@ -199,6 +240,21 @@ private enum MiniMapArt {
         }
         context.stroke(walls, with: .color(ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
         context.stroke(Path(roundedRect: home, cornerRadius: 4), with: .color(ink), lineWidth: 3)
+
+        var crumbs = Path()
+        var rings = Path()
+        for mess in messes {
+            let spot = layout.screenPoint(for: mess)
+            crumbs.addEllipse(in: CGRect(x: spot.x - 1.5, y: spot.y - 1.5, width: 3, height: 3))
+            if let pulse {
+                let radius = 3 + 7 * pulse
+                rings.addEllipse(in: CGRect(x: spot.x - radius, y: spot.y - radius, width: 2 * radius, height: 2 * radius))
+            }
+        }
+        context.fill(crumbs, with: .color(ink))
+        if let pulse {
+            context.stroke(rings, with: .color(Color.accentTeal.opacity(1 - pulse)), lineWidth: 1.5)
+        }
 
         let dock = layout.screenPoint(for: plan.dockPosition)
         context.fill(Path(roundedRect: CGRect(x: dock.x - 6, y: dock.y - 4, width: 8, height: 8), cornerRadius: 2),

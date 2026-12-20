@@ -197,6 +197,11 @@ struct FloorPlan {
 /// stopping. While the player holds the Camera view's stick it runs along
 /// what it touched instead, so the player keeps their line. It comes to rest
 /// only on its dock.
+///
+/// Cleaning the last mess ends the clean: the robot sets off home by itself.
+/// The player can still take the stick and drive on, and once the stick has
+/// been left alone for a few seconds it sets off home again. While mess
+/// remains but none has been picked up for a while, the leftovers are hinted.
 @Observable
 final class HomeWorld {
     /// How the robot is choosing where to go.
@@ -219,6 +224,14 @@ final class HomeWorld {
 
     /// The side of one square of the floor grid used for cleaning and routes.
     static let cellSize = 8.0
+
+    /// How long the stick must be left alone, with no mess left, before the
+    /// robot sets off home again by itself.
+    static let restBeforeHome: TimeInterval = 3
+
+    /// How long the robot can go without picking up mess, while some remains,
+    /// before the leftovers are hinted.
+    static let hintDelay: TimeInterval = 20
 
     /// The extra gap a route keeps from walls and furniture. Without it a
     /// straight run between two open squares could graze a corner between
@@ -260,6 +273,12 @@ final class HomeWorld {
     /// straight up where the turn is 0. While it is, a bump runs the robot
     /// along what it touched rather than bouncing it off.
     private(set) var isSteering = false
+    /// The driving time since mess was last picked up, or since the clean
+    /// began if none has been yet.
+    private(set) var timeSinceLastPickUp: TimeInterval = 0
+    /// How long the robot has driven freely with the stick alone and no mess
+    /// left. Reaching `restBeforeHome` sends it home.
+    private var restTime: TimeInterval = 0
 
     init(plan: FloorPlan = .standard) {
         self.plan = plan
@@ -274,6 +293,13 @@ final class HomeWorld {
     var speed: Double { driving == .docked ? 0 : Self.driveSpeed }
 
     var isDocked: Bool { driving == .docked }
+
+    /// Whether every mess has been picked up.
+    var isAllClean: Bool { messes.isEmpty }
+
+    /// Whether the leftover mess should be pointed out: some remains and none
+    /// has been picked up for `hintDelay`.
+    var isHintShowing: Bool { !isAllClean && timeSinceLastPickUp >= Self.hintDelay }
 
     /// The points the robot is still to pass on its way, empty when driving freely.
     var plannedRoute: [HomePoint] {
@@ -320,6 +346,7 @@ final class HomeWorld {
         guard driving != .docked else { return }
         turnAmount = min(max(amount, -1), 1)
         isSteering = true
+        restTime = 0
         driving = .free
     }
 
@@ -357,9 +384,12 @@ final class HomeWorld {
 
     /// Moves the robot on by `dt` seconds at the drive speed, cleaning the
     /// floor and mess under it. A bump turns it away from what it hit and it
-    /// keeps going.
+    /// keeps going. Picking up the last mess sends it home, as does leaving
+    /// the stick alone for `restBeforeHome` once no mess is left.
     func tick(dt: TimeInterval) {
         guard dt > 0, driving != .docked else { return }
+        let messesBefore = messes.count
+        timeSinceLastPickUp += dt
         var remaining = dt * Self.driveSpeed
         cleanUnderRobot()
         while remaining > 0, driving != .docked {
@@ -367,6 +397,27 @@ final class HomeWorld {
             remaining -= step
             advance(by: step)
             cleanUnderRobot()
+        }
+        if messes.count < messesBefore {
+            timeSinceLastPickUp = 0
+            restTime = 0
+            if isAllClean { sendHome() }
+        } else {
+            headHomeIfLeftAlone(for: dt)
+        }
+    }
+
+    /// With no mess left, counts the time the robot drives freely with the
+    /// stick alone, and sends it home once that reaches `restBeforeHome`.
+    private func headHomeIfLeftAlone(for dt: TimeInterval) {
+        guard isAllClean, driving == .free, !isSteering else {
+            restTime = 0
+            return
+        }
+        restTime += dt
+        if restTime >= Self.restBeforeHome {
+            restTime = 0
+            sendHome()
         }
     }
 

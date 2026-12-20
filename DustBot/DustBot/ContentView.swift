@@ -15,15 +15,20 @@ import SwiftUI
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
 /// clean: the home buttons on both screens only send the robot driving back,
-/// and Home again follows once it docks.
+/// and Home again follows once it docks. Cleaning the last mess sends the
+/// robot back by itself. Every docking earns exactly one reward, which Home
+/// again shows as a picture of its kind.
 ///
 /// The motor hum started on the Dock plays on through both views. Each mess
-/// cleaned gives a pick-up sound over it, docking winds it down, and a clean
-/// that ends any other way silences it at once.
+/// cleaned gives a pick-up sound over it, the last one a chime as well,
+/// docking winds it down, and a clean that ends any other way silences it at
+/// once.
 struct ContentView: View {
     @State private var flow = GameFlow()
     @State private var collection = PlayerCollection()
     @State private var world = HomeWorld()
+    /// What the last clean earned, shown on Home again.
+    @State private var reward: Reward?
 
     var body: some View {
         ZStack {
@@ -47,7 +52,7 @@ struct ContentView: View {
             case .map:
                 MapView(world: world, onShowCamera: flow.showCamera)
             case .homeAgain:
-                PlaceholderScreen(symbol: "gift") {
+                PlaceholderScreen(symbol: reward.map(Self.symbol(for:)) ?? "gift") {
                     PictureButton(symbol: "arrow.forward", label: "Build again", action: flow.finishClean)
                 }
             }
@@ -59,13 +64,26 @@ struct ContentView: View {
         .onChange(of: world.isDocked) { _, docked in
             guard docked && isCleaning else { return }
             GameAudio.shared.windDownMotor()
+            reward = collection.awardNext()
             flow.returnHome()
         }
         .onChange(of: isCleaning) { _, cleaning in
             if !cleaning { GameAudio.shared.stopMotor() }
         }
         .onChange(of: world.messes.count) { before, after in
-            if isCleaning && after < before { GameAudio.shared.playPickUp(times: before - after) }
+            guard isCleaning && after < before else { return }
+            GameAudio.shared.playPickUp(times: before - after)
+            if after == 0 { GameAudio.shared.playChime() }
+        }
+    }
+
+    /// The picture Home again shows for the kind of thing just earned.
+    nonisolated private static func symbol(for reward: Reward) -> String {
+        switch reward {
+        case .room: "sofa.fill"
+        case .colour: "paintpalette.fill"
+        case .model: "gearshape.2.fill"
+        case .sticker: "star.fill"
         }
     }
 
