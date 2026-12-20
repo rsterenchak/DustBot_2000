@@ -63,3 +63,157 @@ struct RevUpSoundTests {
         #expect(revUp.format == click.format)
     }
 }
+
+/// The samples of a mono buffer as an array.
+private func samples(of buffer: AVAudioPCMBuffer) throws -> [Float] {
+    let channel = try #require(buffer.floatChannelData?[0])
+    return (0..<Int(buffer.frameLength)).map { channel[$0] }
+}
+
+/// The largest jump between one sample and the next inside a buffer.
+private func largestStep(in values: [Float]) -> Float {
+    zip(values, values.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+}
+
+@MainActor
+struct RunningSoundTests {
+
+    @Test
+    func theLoopLastsBetweenOneAndThreeSeconds() throws {
+        let running = try #require(GameAudio.makeRunning())
+        let seconds = Double(running.frameLength) / running.format.sampleRate
+        #expect(seconds >= 1)
+        #expect(seconds <= 3)
+    }
+
+    @Test
+    func theLoopsLastSampleLeadsIntoItsFirstWithoutAJump() throws {
+        let values = try samples(of: try #require(GameAudio.makeRunning()))
+        let first = try #require(values.first)
+        let last = try #require(values.last)
+        let wrap = abs(first - last)
+        #expect(wrap <= largestStep(in: values))
+        #expect(wrap < 0.05)
+    }
+
+    @Test
+    func theRevUpLeadsIntoTheLoopWithoutAJump() throws {
+        let revUp = try samples(of: try #require(GameAudio.makeRevUp()))
+        let running = try samples(of: try #require(GameAudio.makeRunning()))
+        let join = abs(try #require(running.first) - (try #require(revUp.last)))
+        #expect(join <= largestStep(in: running))
+    }
+
+    @Test
+    func theLoopIsAudibleButClearlyQuieterThanTheRevUp() throws {
+        let revUpPeak = try samples(of: try #require(GameAudio.makeRevUp())).map(abs).max() ?? 0
+        let runningPeak = try samples(of: try #require(GameAudio.makeRunning())).map(abs).max() ?? 0
+        #expect(runningPeak > 0.05)
+        #expect(runningPeak < revUpPeak * 0.6)
+    }
+
+    @Test
+    func theWindDownLastsAboutHalfASecondAndEndsSilent() throws {
+        let windDown = try #require(GameAudio.makeWindDown())
+        let seconds = Double(windDown.frameLength) / windDown.format.sampleRate
+        #expect(seconds > 0.3)
+        #expect(seconds < 0.8)
+        let values = try samples(of: windDown)
+        #expect(abs(try #require(values.last)) < 0.01)
+    }
+
+    @Test
+    func theWindDownStartsWhereTheLoopStarts() throws {
+        let windDown = try samples(of: try #require(GameAudio.makeWindDown()))
+        let running = try samples(of: try #require(GameAudio.makeRunning()))
+        let join = abs(try #require(windDown.first) - (try #require(running.last)))
+        #expect(join <= largestStep(in: running))
+    }
+
+    @Test
+    func everyMotorSoundPlaysThroughTheSameFormat() throws {
+        let click = try #require(GameAudio.makeClick())
+        #expect(try #require(GameAudio.makeRunning()).format == click.format)
+        #expect(try #require(GameAudio.makeWindDown()).format == click.format)
+        #expect(try #require(GameAudio.makePickUp()).format == click.format)
+    }
+}
+
+@MainActor
+struct PickUpSoundTests {
+
+    @Test
+    func thePickUpIsNonEmptyAndUnderHalfASecond() throws {
+        let pickUp = try #require(GameAudio.makePickUp())
+        #expect(pickUp.frameLength > 0)
+        let seconds = Double(pickUp.frameLength) / pickUp.format.sampleRate
+        #expect(seconds < 0.5)
+    }
+
+    @Test
+    func thePickUpIsAudibleAndNeverClips() throws {
+        let peak = try samples(of: try #require(GameAudio.makePickUp())).map(abs).max() ?? 0
+        #expect(peak > 0.1)
+        #expect(peak <= 1)
+    }
+}
+
+struct MotorStateTests {
+
+    @Test
+    func theMotorStartsSilentAndAPressStartsIt() {
+        var motor = MotorState()
+        #expect(motor.phase == .silent)
+        let started = motor.start()
+        #expect(started)
+        #expect(motor.phase == .running)
+    }
+
+    @Test
+    func aSecondStartWhileRunningIsIgnored() {
+        var motor = MotorState()
+        motor.start()
+        let restarted = motor.start()
+        #expect(!restarted)
+    }
+
+    @Test
+    func dockingWindsARunningMotorDown() {
+        var motor = MotorState()
+        motor.start()
+        let windsDown = motor.dock()
+        #expect(windsDown)
+        #expect(motor.phase == .windingDown)
+    }
+
+    @Test
+    func aWindDownIsNotCutShortWhenTheCleanEnds() {
+        var motor = MotorState()
+        motor.start()
+        motor.dock()
+        let cutOff = motor.stop()
+        #expect(!cutOff)
+        #expect(motor.phase == .windingDown)
+    }
+
+    @Test
+    func endingACleanOtherwiseSilencesTheMotorAtOnce() {
+        var motor = MotorState()
+        motor.start()
+        let cutOff = motor.stop()
+        #expect(cutOff)
+        #expect(motor.phase == .silent)
+        let windsDown = motor.dock()
+        #expect(!windsDown)
+    }
+
+    @Test
+    func theNextStartRunsTheMotorAgainAfterAWindDown() {
+        var motor = MotorState()
+        motor.start()
+        motor.dock()
+        let started = motor.start()
+        #expect(started)
+        #expect(motor.phase == .running)
+    }
+}
