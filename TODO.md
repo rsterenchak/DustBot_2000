@@ -175,3 +175,15 @@
     - Calling the play move from any other screen changes nothing.
   - Implementation notes: keep the layout as a small pure type in DustBot/DustBot/EntranceView.swift that turns a screen size into the robot's frame, the play button's frame and the name's position, and unit-test it in DustBot/DustBotTests/EntranceTests.swift at 667 × 375, 844 × 390, 932 × 430 and 1366 × 1024: both frames lie inside the screen with a margin and do not overlap. Update DustBot/DustBotTests/GameFlowTests.swift: the flow opens on the entrance, the transition table gains the new screen and move, and a full play still loops back to the Build bench. Reuse the Dock screen's floor drawing and Home again's sparkles instead of copying them; make them shareable if they are private.
   <!-- id: 9d7a0d31-0fa0-4841-acae-67c675a361bf -->
+
+- [ ] **[MEDIUM]** Add vibration feedback to the moments the player causes
+  - Type: feature
+  - Description: The game never uses the phone's haptics, so every moment is sound and picture only. Add a short vibration to the moments the player causes: a part snapping in on the Build bench, pressing start on the Dock, each mess cleaned, the last mess, a bump while driving, docking, and the parcel opening on Home again. Keep them light and distinct from each other so a clean feels physical without buzzing constantly.
+  - File: `DustBot/DustBot/GameHaptics.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBotTests/GameHapticsTests.swift`
+  - Behavior: a part snapping in gives a crisp light tap with its click; pressing start gives one firm thump as the rev-up begins; each mess cleaned gives a soft tap, and several cleaned in the same moment give one tap, not several; the last mess gives the system's success pattern with the chime; a bump gives a soft tap, at most one every 0.4 seconds, and none while the robot is running along a surface it is already touching; docking gives a medium thump; the parcel opening gives a firm thump with its pop. Nothing vibrates by itself: hints, glows and the idle entrance stay silent to the hand. On a device without haptics nothing happens and nothing else changes. No sound is changed.
+  - Acceptance criteria:
+    - Each of the seven moments gives its vibration once, at the same instant as its sound.
+    - Holding the stick into a wall does not buzz continuously.
+    - The first vibration after the app opens is not late.
+  - Implementation notes: add one small type in DustBot/DustBot/GameHaptics.swift beside `GameAudio`, with an enum of the game's moments and a pure mapping from each moment to its feedback style, and prepare the generators ahead of use. Unit-test in DustBot/DustBotTests/GameHapticsTests.swift that every moment has a style, that no two of part snap, mess cleaned and bump share one, and that the bump limiter lets through one bump per 0.4 seconds given a list of times. Drive the taps from the same places that already play each sound.
+  <!-- id: a0950b59-4b26-40ad-9330-92f597e67c81 -->
