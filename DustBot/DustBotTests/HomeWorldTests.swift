@@ -593,4 +593,105 @@ struct HomeWorldTests {
         #expect(world.robotPosition == world.plan.dockPosition)
         #expect(world.speed == 0)
     }
+
+    // MARK: - The end of a clean
+
+    /// The standard home with mess only at `messes`.
+    private func home(withMessAt messes: [HomePoint]) -> HomeWorld {
+        let standard = FloorPlan.standard
+        return HomeWorld(plan: FloorPlan(
+            size: standard.size,
+            rooms: standard.rooms,
+            walls: standard.walls,
+            furniture: standard.furniture,
+            dockPosition: standard.dockPosition,
+            dockHeading: standard.dockHeading,
+            messPositions: messes
+        ))
+    }
+
+    private func isHeadingHome(_ world: HomeWorld) -> Bool {
+        if case .home = world.driving { return true }
+        return false
+    }
+
+    @Test func cleaningTheLastMessSendsTheRobotHomeWithNoFurtherInput() {
+        let world = home(withMessAt: [HomePoint(x: 150, y: 250)])
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+
+        run(world, for: 1)
+
+        #expect(world.isAllClean)
+        #expect(isHeadingHome(world))
+        for _ in 0..<(60 * 30) where !world.isDocked {
+            world.tick(dt: frame)
+        }
+        #expect(world.isDocked)
+        #expect(world.robotPosition == world.plan.dockPosition)
+    }
+
+    @Test func theStickTakesOverTheTripHomeAndLettingGoSendsItHomeAfterThreeSeconds() {
+        let world = home(withMessAt: [HomePoint(x: 150, y: 250)])
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        run(world, for: 1)
+        #expect(isHeadingHome(world))
+
+        world.turn(0.3)
+        #expect(world.driving == .free)
+        run(world, for: 5)
+        #expect(world.driving == .free)
+
+        world.letGo()
+        run(world, for: 2.9)
+        #expect(world.driving == .free)
+        run(world, for: 0.2)
+        #expect(isHeadingHome(world))
+    }
+
+    @Test func aRobotStillCleaningIsNotSentHomeWhenTheStickIsLeftAlone() {
+        let world = home(withMessAt: [HomePoint(x: 526, y: 174)])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+
+        run(world, for: 5)
+
+        #expect(!world.isAllClean)
+        #expect(!isHeadingHome(world))
+    }
+
+    @Test func leftoverMessIsHintedOnlyAfterTwentySecondsWithoutAPickUp() {
+        let pickUpSpot = HomePoint(x: 250, y: 300)
+        let world = home(withMessAt: [HomePoint(x: 526, y: 174), pickUpSpot])
+        // Circles the middle of the living room, well clear of both messes.
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.turn(1)
+
+        run(world, for: 19)
+        #expect(world.messes.count == 2)
+        #expect(!world.isHintShowing)
+
+        run(world, for: 2)
+        #expect(world.messes.count == 2)
+        #expect(world.isHintShowing)
+
+        world.place(at: pickUpSpot, heading: 0)
+        world.tick(dt: frame)
+        #expect(world.messes.count == 1)
+        #expect(!world.isHintShowing)
+        #expect(world.timeSinceLastPickUp < 1)
+    }
+
+    @Test func theHintNeverShowsOnceNoMessRemains() {
+        let world = home(withMessAt: [HomePoint(x: 250, y: 300)])
+        world.place(at: HomePoint(x: 200, y: 300), heading: 0)
+        run(world, for: 1)
+        #expect(world.isAllClean)
+
+        // Hold the stick so the robot stays out driving.
+        world.turn(1)
+        for _ in 0..<(60 * 25) {
+            world.tick(dt: frame)
+            #expect(!world.isHintShowing)
+        }
+        #expect(!world.isDocked)
+    }
 }

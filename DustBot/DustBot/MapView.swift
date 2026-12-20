@@ -70,7 +70,9 @@ enum MapTouch {
 
 /// The Map view: the whole home from above, drawn from the same `HomeWorld`
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
-/// cleaned floor as a pale band, with the robot at the end of it.
+/// cleaned floor as a pale band, with the robot at the end of it. While the
+/// hint shows, a teal ring pulses around each crumb left, and once no mess is
+/// left the home button glows teal.
 ///
 /// Touching a floor spot rings it in teal and the robot drives a dotted route
 /// there. Top left, the home button sends the robot back to its dock; top
@@ -124,6 +126,7 @@ struct MapView: View {
     private func homeCanvas(layout: MapLayout) -> some View {
         // Everything the drawing needs is read here, in the body, so the map
         // redraws whenever the world changes.
+        let hint = world.isHintShowing
         let scene = MapScene(
             plan: world.plan,
             robot: world.robotPosition,
@@ -133,10 +136,13 @@ struct MapView: View {
             route: world.plannedRoute,
             destination: MapTouch.destination(in: world)
         )
-        return Canvas { context, _ in
-            context.translateBy(x: layout.origin.x, y: layout.origin.y)
-            context.scaleBy(x: layout.scale, y: layout.scale)
-            MapArt.draw(scene, in: context)
+        return TimelineView(.animation(paused: !hint)) { timeline in
+            let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
+            Canvas { context, _ in
+                context.translateBy(x: layout.origin.x, y: layout.origin.y)
+                context.scaleBy(x: layout.scale, y: layout.scale)
+                MapArt.draw(scene, pulse: pulse, in: context)
+            }
         }
     }
 
@@ -157,6 +163,7 @@ struct MapView: View {
                         .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1))
                         .shadow(color: .black.opacity(0.28), radius: 14, y: 4)
                 }
+                .homeHintGlow(world.isAllClean)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Send the robot home to its dock")
@@ -200,9 +207,14 @@ private struct MapScene {
 /// floors, the rug, mess, the cleaned band, furniture, walls, the dock, the
 /// route and its ring, and the robot on top.
 private enum MapArt {
-    static func draw(_ scene: MapScene, in context: GraphicsContext) {
+    /// Draws one frame. `pulse` is how far through its pulse the hint ring
+    /// around leftover mess is, or nil when the hint is not showing.
+    static func draw(_ scene: MapScene, pulse: Double?, in context: GraphicsContext) {
         drawFloors(scene.plan, in: context)
         drawMess(scene.messes, in: context)
+        if let pulse {
+            drawPulse(around: scene.messes, progress: pulse, in: context)
+        }
         drawCleaned(scene.cleaned, in: context)
         for piece in scene.plan.furniture {
             drawFurniture(piece, in: context)
@@ -271,6 +283,16 @@ private enum MapArt {
             let radius = 4 + Double(mess.id % 3)
             context.fill(circle(mess.position, radius), with: .color(Color(hex: 0x7A5A3A)))
         }
+    }
+
+    /// The hint ring around each crumb left, grown and faded by `progress`.
+    private static func drawPulse(around messes: [Mess], progress: Double, in context: GraphicsContext) {
+        let radius = 8 + 18 * progress
+        var rings = Path()
+        for mess in messes {
+            rings.addPath(circle(mess.position, radius))
+        }
+        context.stroke(rings, with: .color(Color.accentTeal.opacity(1 - progress)), lineWidth: 3)
     }
 
     /// The pale band of floor the robot has been over, with a sparkle here
