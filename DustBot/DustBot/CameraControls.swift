@@ -184,6 +184,7 @@ private struct MiniMap: View {
         let heading = world.heading
         let cleaned = world.cleanedCells
         let messes = world.messes.map(\.position)
+        let pickUps = world.pickUpFlights
         let hint = world.isHintShowing
         let plan = world.plan
 
@@ -192,7 +193,7 @@ private struct MiniMap: View {
                 let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
                 Canvas { context, size in
                     let layout = MapLayout(planSize: plan.size, fitting: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
-                    MiniMapArt.draw(plan: plan, cleaned: cleaned, messes: messes, pulse: pulse,
+                    MiniMapArt.draw(plan: plan, cleaned: cleaned, messes: messes, pickUps: pickUps, pulse: pulse,
                                     robot: robot, heading: heading, layout: layout, in: context)
                 }
             }
@@ -218,7 +219,8 @@ private enum MiniMapArt {
 
     /// Draws the card. `pulse` is how far through its pulse the hint ring
     /// is, or nil when the hint is not showing.
-    static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [HomePoint], pulse: Double?,
+    static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [HomePoint], pickUps: [PickUpFlight],
+                     pulse: Double?,
                      robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
         context.fill(Path(roundedRect: home, cornerRadius: 4), with: .color(Color(hex: 0xF2F3F5)))
@@ -260,6 +262,12 @@ private enum MiniMapArt {
                 let radius = 3 + 7 * pulse
                 rings.addEllipse(in: CGRect(x: spot.x - radius, y: spot.y - radius, width: 2 * radius, height: 2 * radius))
             }
+        }
+        // Caught crumbs slide into the robot, shrinking as they go.
+        for pickUp in pickUps where pickUp.scale > 0 {
+            let spot = layout.screenPoint(for: pickUp.position)
+            let radius = 1.5 * pickUp.scale
+            crumbs.addEllipse(in: CGRect(x: spot.x - radius, y: spot.y - radius, width: 2 * radius, height: 2 * radius))
         }
         context.fill(crumbs, with: .color(ink))
         if let pulse {
