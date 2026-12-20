@@ -27,6 +27,23 @@ struct GameAudioTests {
     }
 
     @Test
+    func thePopIsNonEmptyAndUnderHalfASecond() throws {
+        let pop = try #require(GameAudio.makePop())
+        #expect(pop.frameLength > 0)
+        let seconds = Double(pop.frameLength) / pop.format.sampleRate
+        #expect(seconds < 0.5)
+    }
+
+    @Test
+    func thePopIsAudibleAndNeverClips() throws {
+        let pop = try #require(GameAudio.makePop())
+        let samples = try #require(pop.floatChannelData?[0])
+        let peak = (0..<Int(pop.frameLength)).map { abs(samples[$0]) }.max() ?? 0
+        #expect(peak > 0.1)
+        #expect(peak <= 1)
+    }
+
+    @Test
     func theClickIsAudible() throws {
         let click = try #require(GameAudio.makeClick())
         let samples = try #require(click.floatChannelData?[0])

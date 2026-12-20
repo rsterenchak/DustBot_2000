@@ -138,8 +138,8 @@ struct DockView: View {
 // MARK: - Drawing
 
 /// The charging dock seen from above: a graphite block with a white top face
-/// and a teal light showing it has power.
-private struct DockArt: View {
+/// and a teal light showing it has power. Home again shows the same dock.
+struct DockArt: View {
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
@@ -162,8 +162,9 @@ private struct DockArt: View {
 
 /// Draws the robot seen from above, right way up, in a 300 × 300 picture with
 /// its front at the top: a graphite base, a top shell in the robot's colour,
-/// a bumper across the front and a round sensor turret.
-private enum RobotTopArt {
+/// a bumper across the front and a round sensor turret. Home again draws the
+/// robot on its dock, and a robot it reveals, with this too.
+enum RobotTopArt {
     static func draw(_ shape: BodyShape, colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
         let base = outline(shape, inset: 0)
         context.fill(base, with: .linearGradient(

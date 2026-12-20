@@ -206,11 +206,12 @@ private struct MapScene {
 /// Draws the home from above in home points, as in docs/mockups/map-view.html:
 /// floors, the rug, mess, the cleaned band, furniture, walls, the dock, the
 /// route and its ring, and the robot on top. Closed rooms are drawn as
-/// `ClosedRoomArt` describes.
-private enum MapArt {
+/// `ClosedRoomArt` describes. Home again borrows it to draw one room on its
+/// own.
+enum MapArt {
     /// Draws one frame. `pulse` is how far through its pulse the hint ring
     /// around leftover mess is, or nil when the hint is not showing.
-    static func draw(_ scene: MapScene, pulse: Double?, in context: GraphicsContext) {
+    fileprivate static func draw(_ scene: MapScene, pulse: Double?, in context: GraphicsContext) {
         drawFloors(scene.plan, in: context)
         drawMess(scene.messes, in: context)
         if let pulse {
@@ -232,55 +233,77 @@ private enum MapArt {
         drawRobot(at: scene.robot, heading: scene.heading, in: context)
     }
 
+    /// Draws one room of `plan` by itself, open, with its furniture and a
+    /// wall all round, with the room's top-left corner at the origin. Draws
+    /// nothing if the plan has no such room.
+    static func drawRoom(_ kind: RoomKind, of plan: FloorPlan, in context: GraphicsContext) {
+        guard let room = plan.rooms.first(where: { $0.kind == kind }) else { return }
+        var context = context
+        context.translateBy(x: -room.frame.x, y: -room.frame.y)
+        let frame = rect(room.frame)
+        context.clip(to: Path(frame))
+        drawFloor(of: room, in: context)
+        for piece in plan.furniture where plan.room(containing: piece.footprint.center)?.kind == kind {
+            drawFurniture(piece, in: context)
+        }
+        context.stroke(Path(frame), with: .color(Color(hex: 0x2A2F36)), lineWidth: 18)
+    }
+
     // MARK: Floors
 
     private static func drawFloors(_ plan: FloorPlan, in context: GraphicsContext) {
         for room in plan.rooms {
-            let frame = rect(room.frame)
             guard plan.openRooms.contains(room.kind) else {
-                context.fill(Path(frame), with: .color(ClosedRoomArt.floor))
+                context.fill(Path(rect(room.frame)), with: .color(ClosedRoomArt.floor))
                 continue
             }
-            switch room.kind {
-            case .livingRoom:
-                context.fill(Path(frame), with: .linearGradient(
-                    Gradient(colors: [Color(hex: 0xD9B98C), Color(hex: 0xBF9A69)]),
-                    startPoint: CGPoint(x: frame.midX, y: frame.minY),
-                    endPoint: CGPoint(x: frame.midX, y: frame.maxY)
-                ))
-                // Floorboards running across the room.
-                var boards = Path()
-                var y = frame.minY + 28
-                while y < frame.maxY {
-                    boards.move(to: CGPoint(x: frame.minX, y: y))
-                    boards.addLine(to: CGPoint(x: frame.maxX, y: y))
-                    y += 28
-                }
-                context.stroke(boards, with: .color(Color(hex: 0xA3835A).opacity(0.7)), lineWidth: 1.5)
-                // The rug in front of the sofa.
-                let rug = CGRect(x: frame.minX + 36, y: frame.minY + 90, width: 180, height: 104)
-                context.fill(Path(roundedRect: rug, cornerRadius: 16), with: .color(Color(hex: 0xBFB5A7)))
-                context.stroke(Path(roundedRect: rug.insetBy(dx: 10, dy: 10), cornerRadius: 10),
-                               with: .color(Color(hex: 0xD8D0C4)), lineWidth: 4)
-            case .kitchen:
-                context.fill(Path(frame), with: .color(Color(hex: 0xECEBE8)))
-                var tiles = Path()
-                var x = frame.minX + 26
-                while x < frame.maxX {
-                    tiles.move(to: CGPoint(x: x, y: frame.minY))
-                    tiles.addLine(to: CGPoint(x: x, y: frame.maxY))
-                    x += 26
-                }
-                var y = frame.minY + 26
-                while y < frame.maxY {
-                    tiles.move(to: CGPoint(x: frame.minX, y: y))
-                    tiles.addLine(to: CGPoint(x: frame.maxX, y: y))
-                    y += 26
-                }
-                context.stroke(tiles, with: .color(Color(hex: 0xD6D3CD)), lineWidth: 1.5)
-            case .bedroom:
-                context.fill(Path(frame), with: .color(Color(hex: 0xD8D4CC)))
+            drawFloor(of: room, in: context)
+        }
+    }
+
+    /// The floor of an open room: boards and the rug in the living room,
+    /// tiles in the kitchen, carpet in the bedroom.
+    private static func drawFloor(of room: HomeRoom, in context: GraphicsContext) {
+        let frame = rect(room.frame)
+        switch room.kind {
+        case .livingRoom:
+            context.fill(Path(frame), with: .linearGradient(
+                Gradient(colors: [Color(hex: 0xD9B98C), Color(hex: 0xBF9A69)]),
+                startPoint: CGPoint(x: frame.midX, y: frame.minY),
+                endPoint: CGPoint(x: frame.midX, y: frame.maxY)
+            ))
+            // Floorboards running across the room.
+            var boards = Path()
+            var y = frame.minY + 28
+            while y < frame.maxY {
+                boards.move(to: CGPoint(x: frame.minX, y: y))
+                boards.addLine(to: CGPoint(x: frame.maxX, y: y))
+                y += 28
             }
+            context.stroke(boards, with: .color(Color(hex: 0xA3835A).opacity(0.7)), lineWidth: 1.5)
+            // The rug in front of the sofa.
+            let rug = CGRect(x: frame.minX + 36, y: frame.minY + 90, width: 180, height: 104)
+            context.fill(Path(roundedRect: rug, cornerRadius: 16), with: .color(Color(hex: 0xBFB5A7)))
+            context.stroke(Path(roundedRect: rug.insetBy(dx: 10, dy: 10), cornerRadius: 10),
+                           with: .color(Color(hex: 0xD8D0C4)), lineWidth: 4)
+        case .kitchen:
+            context.fill(Path(frame), with: .color(Color(hex: 0xECEBE8)))
+            var tiles = Path()
+            var x = frame.minX + 26
+            while x < frame.maxX {
+                tiles.move(to: CGPoint(x: x, y: frame.minY))
+                tiles.addLine(to: CGPoint(x: x, y: frame.maxY))
+                x += 26
+            }
+            var y = frame.minY + 26
+            while y < frame.maxY {
+                tiles.move(to: CGPoint(x: frame.minX, y: y))
+                tiles.addLine(to: CGPoint(x: frame.maxX, y: y))
+                y += 26
+            }
+            context.stroke(tiles, with: .color(Color(hex: 0xD6D3CD)), lineWidth: 1.5)
+        case .bedroom:
+            context.fill(Path(frame), with: .color(Color(hex: 0xD8D4CC)))
         }
     }
 

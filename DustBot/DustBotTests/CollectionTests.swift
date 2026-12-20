@@ -179,6 +179,56 @@ struct CollectionTests {
         #expect(state.selectedRoom == .kitchen)
     }
 
+    @Test func aSaveHoldingTheRetiredRocketLoadsWithItsOtherItems() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,2],"colours":["charcoal","teal"],"rooms":["livingRoom","kitchen"],
+             "stickers":["star","rocket","heart"],"selectedModel":2,"selectedColour":"teal","selectedRoom":"kitchen"}
+            """, to: url)
+        let state = PlayerCollection(fileURL: url).state
+        #expect(state.stickers == [.star, .heart])
+        #expect(state.models == [1, 2])
+        #expect(state.colours == [.charcoal, .teal])
+        #expect(state.rooms == [.livingRoom, .kitchen])
+        #expect(state.selectedModel == 2)
+        #expect(state.selectedColour == .teal)
+        #expect(state.selectedRoom == .kitchen)
+    }
+
+    @Test func thereIsNoSpaceThemedSticker() {
+        #expect(Sticker(rawValue: "rocket") == nil)
+        #expect(Sticker.allCases.contains(.house))
+    }
+
+    @Test func anEarnedModelOrColourBecomesTheSelectedOne() {
+        let url = temporaryFile()
+        let collection = PlayerCollection(fileURL: url)
+        collection.awardNext() // a room
+        let colour = collection.awardNext()
+        let model = collection.awardNext()
+        guard case .colour(let earnedColour) = colour, case .model(let earnedModel) = model else {
+            Issue.record("expected a colour then a model, got \(colour) and \(model)")
+            return
+        }
+        collection.selectEarned(colour)
+        collection.selectEarned(model)
+        #expect(collection.state.selectedColour == earnedColour)
+        #expect(collection.state.selectedModel == earnedModel)
+        let reloaded = PlayerCollection(fileURL: url).state
+        #expect(reloaded.selectedColour == earnedColour)
+        #expect(reloaded.selectedModel == earnedModel)
+    }
+
+    @Test func anEarnedRoomOrStickerLeavesTheSelectionAlone() {
+        let collection = PlayerCollection(fileURL: temporaryFile())
+        let before = collection.state
+        collection.selectEarned(collection.awardNext()) // the kitchen
+        collection.selectEarned(.sticker(.star))
+        #expect(collection.state.selectedModel == before.selectedModel)
+        #expect(collection.state.selectedColour == before.selectedColour)
+        #expect(collection.state.selectedRoom == before.selectedRoom)
+    }
+
     @Test func selectionOnlyAcceptsOwnedItems() {
         let collection = PlayerCollection(fileURL: temporaryFile())
         collection.selectModel(3)

@@ -9,16 +9,17 @@ import SwiftUI
 
 /// Shows whichever screen the game flow is on.
 ///
-/// Home again is a stand-in until its own build lands. No screen shows text:
-/// each carries a picture control that leads onward, so none is a dead end.
+/// No screen shows text: each carries a picture control that leads onward,
+/// so none is a dead end.
 ///
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
 /// clean: the home buttons on both screens only send the robot driving back,
 /// and Home again follows once it docks. Cleaning the last mess sends the
 /// robot back by itself. Every docking earns exactly one reward, which Home
-/// again shows as a picture of its kind. A room earned is open from the next
-/// clean on.
+/// again reveals from a parcel. A room earned is open from the next clean on,
+/// and a model or colour earned is picked for the next build once the player
+/// goes on from Home again.
 ///
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one a chime as well,
@@ -53,8 +54,16 @@ struct ContentView: View {
             case .map:
                 MapView(world: world, onShowCamera: flow.showCamera)
             case .homeAgain:
-                PlaceholderScreen(symbol: reward.map(Self.symbol(for:)) ?? "gift") {
-                    PictureButton(symbol: "arrow.forward", label: "Build again", action: flow.finishClean)
+                if let reward {
+                    HomeAgainView(
+                        reward: reward,
+                        model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                        colour: collection.state.selectedColour,
+                        onGoOn: finishClean
+                    )
+                } else {
+                    // Nothing to reveal: go straight on rather than stall.
+                    Color.clear.onAppear(perform: flow.finishClean)
                 }
             }
         }
@@ -78,16 +87,6 @@ struct ContentView: View {
         }
     }
 
-    /// The picture Home again shows for the kind of thing just earned.
-    nonisolated private static func symbol(for reward: Reward) -> String {
-        switch reward {
-        case .room: "sofa.fill"
-        case .colour: "paintpalette.fill"
-        case .model: "gearshape.2.fill"
-        case .sticker: "star.fill"
-        }
-    }
-
     private var isCleaning: Bool {
         flow.screen == .camera || flow.screen == .map
     }
@@ -99,6 +98,13 @@ struct ContentView: View {
         world = HomeWorld(plan: FloorPlan.standard.opening(only: owned))
         world.driveOff()
         flow.start()
+    }
+
+    /// The reward has been seen: a model or colour just earned becomes the
+    /// one picked, then the next play begins on the Build bench.
+    private func finishClean() {
+        if let reward { collection.selectEarned(reward) }
+        flow.finishClean()
     }
 
     /// Moves the robot on about once a frame, by however long really passed,
@@ -113,45 +119,6 @@ struct ContentView: View {
             last = now
             world.tick(dt: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
         }
-    }
-}
-
-/// A stand-in screen: a large picture naming the screen, with its controls
-/// in a row beneath it.
-private struct PlaceholderScreen<Controls: View>: View {
-    let symbol: String
-    @ViewBuilder let controls: Controls
-
-    var body: some View {
-        VStack(spacing: 48) {
-            Image(systemName: symbol)
-                .font(.system(size: 96))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            HStack(spacing: 40) {
-                controls
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// A large round button that shows only a picture. The label is spoken by
-/// VoiceOver and never drawn.
-private struct PictureButton: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 40, weight: .semibold))
-                .frame(width: 96, height: 96)
-                .background(.ultraThinMaterial, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 }
 
