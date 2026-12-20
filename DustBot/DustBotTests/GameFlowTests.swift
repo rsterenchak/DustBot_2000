@@ -11,6 +11,7 @@ struct GameFlowTests {
 
     /// Every transition method, so a test can call each one from every screen.
     private static let transitions: [(name: String, run: @MainActor (GameFlow) -> Void)] = [
+        ("play", { $0.play() }),
         ("finishBuild", { $0.finishBuild() }),
         ("start", { $0.start() }),
         ("showMap", { $0.showMap() }),
@@ -22,6 +23,7 @@ struct GameFlowTests {
     /// The full transition table: for each screen, where each method leads.
     /// A method missing from a screen's row must leave the screen unchanged.
     private static let table: [GameScreen: [String: GameScreen]] = [
+        .entrance: ["play": .buildBench],
         .buildBench: ["finishBuild": .dock],
         .dock: ["start": .camera],
         .camera: ["showMap": .map, "returnHome": .homeAgain],
@@ -29,8 +31,22 @@ struct GameFlowTests {
         .homeAgain: ["finishClean": .buildBench],
     ]
 
-    @Test func opensOnTheBuildBench() {
-        #expect(GameFlow().screen == .buildBench)
+    @Test func opensOnTheEntrance() {
+        #expect(GameFlow().screen == .entrance)
+    }
+
+    @Test func playLeadsFromTheEntranceToTheBuildBench() {
+        let flow = GameFlow()
+        flow.play()
+        #expect(flow.screen == .buildBench)
+    }
+
+    @Test func playDoesNothingAwayFromTheEntrance() {
+        for screen in Self.table.keys where screen != .entrance {
+            let flow = GameFlow(screen: screen)
+            flow.play()
+            #expect(flow.screen == screen, "play moved \(screen) to \(flow.screen)")
+        }
     }
 
     @Test func everyTransitionFollowsTheTable() {
@@ -55,6 +71,8 @@ struct GameFlowTests {
 
     @Test func aFullPlayLoopsBackToTheBuildBench() {
         let flow = GameFlow()
+        flow.play()
+        #expect(flow.screen == .buildBench)
         flow.finishBuild()
         #expect(flow.screen == .dock)
         flow.start()
@@ -67,6 +85,9 @@ struct GameFlowTests {
         #expect(flow.screen == .homeAgain)
         flow.finishClean()
         #expect(flow.screen == .buildBench)
+        // The next play starts straight away; the entrance is not shown again.
+        flow.finishBuild()
+        #expect(flow.screen == .dock)
     }
 
     @Test func returnHomeWorksFromTheMap() {

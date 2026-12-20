@@ -5,8 +5,11 @@
 
 import Observation
 
-/// The screens of one play, in the order the player meets them.
+/// The screens of the game, in the order the player meets them. The entrance
+/// shows once, when the app opens; every play after it starts on the Build
+/// bench.
 enum GameScreen: Equatable {
+    case entrance
     case buildBench
     case dock
     case camera
@@ -16,7 +19,8 @@ enum GameScreen: Equatable {
 
 /// Owns which screen is showing and the only ways to move between them.
 ///
-/// One play runs Build bench → Dock → Camera view (with the Map view a toggle
+/// The app opens on the entrance, whose play button leads to the Build bench.
+/// One play then runs Build bench → Dock → Camera view (with the Map view a toggle
 /// away) → Home again → Build bench. Each method moves on only from the screen
 /// it belongs to; called from anywhere else it does nothing, so a stray tap
 /// can never jump the player into the middle of the loop.
@@ -24,9 +28,14 @@ enum GameScreen: Equatable {
 final class GameFlow {
     private(set) var screen: GameScreen
 
-    /// Starts on the Build bench: the app opens straight onto it.
-    init(screen: GameScreen = .buildBench) {
+    /// Starts on the entrance: the app opens onto it.
+    init(screen: GameScreen = .entrance) {
         self.screen = screen
+    }
+
+    /// The play button on the entrance leads to the Build bench.
+    func play() {
+        move(from: [.entrance], to: .buildBench)
     }
 
     /// The robot is assembled; carry it to its dock.
@@ -54,7 +63,8 @@ final class GameFlow {
         move(from: [.camera, .map], to: .homeAgain)
     }
 
-    /// The reward has been seen; the next play begins on the Build bench.
+    /// The reward has been seen; the next play begins on the Build bench,
+    /// not the entrance.
     func finishClean() {
         move(from: [.homeAgain], to: .buildBench)
     }

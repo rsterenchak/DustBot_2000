@@ -9,8 +9,11 @@ import SwiftUI
 
 /// Shows whichever screen the game flow is on.
 ///
-/// No screen shows text: each carries a picture control that leads onward,
-/// so none is a dead end.
+/// The app opens on the entrance; its play button leads to the Build bench,
+/// and every later play starts there. Coming back from the background keeps
+/// whatever screen was showing. The game's name on the entrance is the only
+/// text: every other screen carries a picture control that leads onward, so
+/// none is a dead end.
 ///
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
@@ -35,6 +38,12 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             switch flow.screen {
+            case .entrance:
+                EntranceView(
+                    model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                    colour: collection.state.selectedColour,
+                    onPlay: flow.play
+                )
             case .buildBench:
                 BuildBenchView(
                     model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,

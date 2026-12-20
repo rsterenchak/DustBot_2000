@@ -396,6 +396,28 @@ private struct RewardCard: View {
     }
 }
 
+/// One four-pointed sparkle, teal or white, with a soft teal halo. Home
+/// again bursts them around a reward and the entrance scatters them along the
+/// cleaned trail.
+struct SparkleGlyph: View {
+    let isTeal: Bool
+
+    var body: some View {
+        Image(systemName: "sparkle")
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(isTeal ? Color.accentTeal : .white)
+            .shadow(color: Color.accentTeal.opacity(0.7), radius: 4)
+    }
+
+    /// How large the sparkle numbered `index` is drawn at `time` seconds, as
+    /// a scale between 0.5 and 1. Neighbouring sparkles are out of step, so
+    /// a group twinkles rather than pulsing together.
+    static func twinkle(at time: TimeInterval, index: Int) -> CGFloat {
+        0.75 + 0.25 * sin(time * 5 + Double(index) * 1.7)
+    }
+}
+
 /// A few teal and white sparkles that burst out around the card as it lifts
 /// out, then twinkle.
 private struct Sparkles: View {
@@ -420,14 +442,9 @@ private struct Sparkles: View {
                 ZStack {
                     ForEach(Self.spots.indices, id: \.self) { index in
                         let spot = Self.spots[index]
-                        let twinkle = 0.75 + 0.25 * sin(time * 5 + Double(index) * 1.7)
-                        Image(systemName: "sparkle")
-                            .resizable()
-                            .scaledToFit()
-                            .foregroundStyle(spot.teal ? Color.accentTeal : .white)
-                            .shadow(color: Color.accentTeal.opacity(0.7), radius: 4)
+                        SparkleGlyph(isTeal: spot.teal)
                             .frame(width: side * spot.size, height: side * spot.size)
-                            .scaleEffect(isShowing ? twinkle : 0.1)
+                            .scaleEffect(isShowing ? SparkleGlyph.twinkle(at: time, index: index) : 0.1)
                             .offset(x: isShowing ? side * spot.x : 0, y: isShowing ? side * spot.y : 0)
                             .opacity(isShowing ? 1 : 0)
                     }
