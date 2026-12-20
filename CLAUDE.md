@@ -4,37 +4,15 @@ This file is the agent's primary architectural reference for this repository. It
 
 ---
 
-## Onboarding checklist (delete this section after you finish)
-
-`onboard.sh` already did the mechanical part: every `{{…}}` placeholder in this
-file is filled, the workflows exist, the manifest variant is picked, and this repo
-is registered as an inject target. Two things it cannot do, because they need
-someone who knows the code:
-
-- [ ] Fill in **Key files in this repo** below — the load-bearing files under
-      `DustBot/`, one line each. Without it every run greps blindly; with it
-      the run goes to the right file first.
-- [ ] Fill in the **conventions** a run must honor that the code does not make
-      obvious: where files live if not under `DustBot/`, what must never be
-      introduced, how work is split. On coursework, put these in the Assignment
-      context section and include the assignment's own rules (a single
-      stylesheet, no frameworks, one entry per graded requirement, and so on).
-
-If any `{{…}}` remains anywhere in this file, `onboard.sh` missed it — fill it by
-hand. Then delete this section: the row Check in the PWA warns while it is still
-here, so a run never reads a stub thinking it is the reference.
-
----
-
 ## What this project is
 
 **Project name:** DustBot_2000
 
-**Description:** (fill in a one-line description)
+**Description:** A robot vacuum game for a four-year-old: build the robot, start it, drive it around a home in a camera view and a map view, and earn something new after every clean.
 
 **Stack:** Swift, built with Xcode for iPhone
 
-**Source directory:** `DustBot/`
+**Source directory:** `DustBot/` (the Xcode project; the app's Swift files are in `DustBot/DustBot/`)
 
 **Tests directory:** `DustBot/DustBotTests/`
 
@@ -93,14 +71,53 @@ The in-app Claude assistant's chat (Sonnet) gets context through three distinct 
 
 ## Key files in this repo
 
-> Fill this in with the actual load-bearing files. Aim for 1-line descriptions. Example structure:
->
-> - `DustBot/main.js` (or equivalent entry point) — what it does
-> - `DustBot/dataLayer.js` — data model / state — note if ALL mutations route through here
-> - `DustBot/components/Foo.jsx` — what it does
-> - `DustBot/DustBotTests/dataLayer.test.js` — test coverage for the data layer
->
-> Including this section honestly is high-leverage. Without it the agent has to grep blindly; with it the agent goes to the right file first.
+App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift type that holds its rules and can be tested without a screen, and a SwiftUI view that only draws.
+
+**The game's rules (no drawing)**
+- `DustBot/DustBot/GameFlow.swift` — which screen is showing and the only moves between screens: entrance → Build bench → Dock → Camera view ⇄ Map view → Home again → Build bench. Every screen change goes through here.
+- `DustBot/DustBot/HomeWorld.swift` — the home and the robot in it: `FloorPlan` (rooms, walls, doorways, closed doors, furniture, dock, mess), driving, bump-and-turn, running along walls while steered, route finding, cleaning, the trip home and the leftover-mess hint. The Camera view, Map view and mini map all read this one model; `FloorPlan.standard` is the only place the home's geometry is written down.
+- `DustBot/DustBot/RobotCatalog.swift` — the three robot models: body outline, parts and where each part's outline sits.
+- `DustBot/DustBot/Collection.swift` — what the player owns and has selected (models, colours, rooms, stickers), the reward order, and saving to a JSON file. Old saves must keep loading.
+- `DustBot/DustBot/BuildBench.swift` — the Build bench's rules: which part fits which outline, snapping, the idle hint.
+- `DustBot/DustBot/CameraScene.swift` — the Camera view's 3D scene as plain data: solids made from a `FloorPlan`, the camera pose from the robot's position and heading, and the eased view direction. No RealityKit here.
+
+**The screens**
+- `DustBot/DustBot/ContentView.swift` — shows the screen the flow is on, owns the one `HomeWorld` for a clean and ticks it, hands out the reward on docking, and drives the cleaning sounds.
+- `DustBot/DustBot/EntranceView.swift` — the entrance with the play button; `EntranceLayout` places everything by screen size.
+- `DustBot/DustBot/BuildBenchView.swift` — the Build bench: dragging parts onto outlines, the spoken part names.
+- `DustBot/DustBot/DockView.swift` — the Dock and its one start button; also `DockArt` and `RobotTopArt`, the floor and the robot from above that other screens reuse.
+- `DustBot/DustBot/CameraView.swift` — turns `CameraScene` into RealityKit entities in a `RealityView` with a virtual camera.
+- `DustBot/DustBot/CameraControls.swift` — the Camera view's thumb stick (`ThumbStick` holds its maths), home button, mini map and bumper.
+- `DustBot/DustBot/MapView.swift` — the home from above with touch-to-send; `MapLayout` and `MapTouch` hold the screen-to-home maths, `MapArt` the drawing.
+- `DustBot/DustBot/HomeAgainView.swift` — the parcel that opens to show the reward; `ParcelReveal` holds its rules.
+
+**Shared**
+- `DustBot/DustBot/GameAudio.swift` — every game sound, generated in code and played through one `AVAudioEngine`: click, rev-up, running hum, wind-down, pick-up, chime, pop.
+- `DustBot/DustBot/Palette.swift` — the only `Color(hex:)` and the one accent colour, `accentTeal`.
+- `DustBot/DustBot/DustBotApp.swift` — app entry; sets up the audio session.
+
+**Tests** are in `DustBot/DustBotTests/`, one file per rules type (`HomeWorldTests.swift`, `GameFlowTests.swift`, `CollectionTests.swift`, `CameraSceneTests.swift` and so on), written with Swift Testing.
+
+**Pipeline files**: `scripts/xcode-test.sh` builds and tests, `scripts/testflight-upload.sh` archives, signs and uploads, `scripts/ios-config.sh` holds their shared settings.
+
+---
+
+## Conventions for this project
+
+`project.md` is the brief and says what the game is and is not. These are the rules a change must honour that the code does not make obvious.
+
+- **No text on any play screen.** Controls are pictures with a spoken (accessibility) label only. The game's name on the entrance is the one piece of visible text.
+- **No way to fail, and nothing he can see is counted or timed.** No scores, timers, stars or lives. Every clean that ends on the dock earns exactly one new thing, and nothing earned is ever lost.
+- **The robot never stops for good and has one speed.** The player chooses direction only.
+- **Rules go in a plain type, drawing goes in a view.** Anything that can be checked without a screen (flow, geometry, layout, reveal rules, sound buffers) lives in a type with no SwiftUI drawing in it and gets unit tests. A change that only adds view code for a new rule is incomplete.
+- **The UI test target is switched off** in the scheme because app launch is unreliable on the build machine's simulator. Do not switch it back on and do not add UI tests; cover behaviour with unit tests.
+- **One home model.** Never write room, wall or furniture positions anywhere but `FloorPlan` in `HomeWorld.swift`; views derive what they draw from it.
+- **Colours come from `Palette.swift`.** Teal is the only accent. Do not add a second `Color(hex:)` or another accent.
+- **Sound goes through `GameAudio`.** Sounds are generated in code; add an audio file only when an entry asks for one. Sound plays with the silent switch on.
+- **Landscape only, iOS 18.0 or later**, and fully offline: no network calls, analytics, accounts, ads or purchases.
+- **Adding a Swift file needs no project change.** Files under `DustBot/DustBot/` and `DustBot/DustBotTests/` are picked up from the folder; leave `DustBot/DustBot.xcodeproj` alone unless the entry is about project settings.
+- **`docs/mockups/` holds designs for screens not yet built.** Where a mockup and the code disagree about a screen that exists, the code is current.
+- **Leave `scripts/` and `.github/` alone** unless the entry is about the pipeline.
 
 ---
 
@@ -175,7 +192,7 @@ Entries in `TODO.md` follow a strict format because an automated parser reads th
 - [ ] **[PRIORITY]** Imperative verb + specific change
   - Type: bug | feature
   - Description: 2-4 concrete sentences — what's wrong or what to build, expected behavior, likely code locations.
-  - File: `DustBot/main.js`, `DustBot/style.css`
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Completed: YYYY-MM-DD (PR #<number>)
 ```
 
