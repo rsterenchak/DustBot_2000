@@ -221,6 +221,37 @@ struct CollectionTests {
         #expect(collection.state.selectedPlace == .warehouse)
     }
 
+    @Test func aPickedColourAndPlaceAreSavedAndSurviveAReload() {
+        let url = temporaryFile()
+        let collection = PlayerCollection(fileURL: url)
+        // Up to the loading bay: charcoal and white owned, the warehouse picked.
+        for _ in 0..<5 { collection.selectEarned(collection.awardNext()) }
+        #expect(collection.state.colours == [.charcoal, .white])
+        #expect(collection.state.selectedColour == .white)
+        #expect(collection.state.selectedPlace == .warehouse)
+
+        collection.selectColour(.charcoal)
+        collection.selectPlace(.home)
+        let reloaded = PlayerCollection(fileURL: url).state
+        #expect(reloaded.selectedColour == .charcoal)
+        #expect(reloaded.selectedPlace == .home)
+
+        collection.selectPlace(.warehouse)
+        #expect(PlayerCollection(fileURL: url).state.selectedPlace == .warehouse)
+    }
+
+    @Test func pickingTheHomeAfterTheLoadingBayCleansTheWholeHomeAgain() {
+        let collection = PlayerCollection(fileURL: temporaryFile())
+        for _ in 0..<5 { collection.selectEarned(collection.awardNext()) }
+        #expect(collection.state.planToClean.place == .warehouse)
+
+        collection.selectPlace(.home)
+        #expect(collection.state.planToClean == FloorPlan.standard)
+
+        collection.selectPlace(.warehouse)
+        #expect(collection.state.planToClean == FloorPlan.warehouse.opening(only: [.loadingBay]))
+    }
+
     @Test func aPlaceWithNoRoomOwnedCannotBePicked() {
         let collection = PlayerCollection(fileURL: temporaryFile())
         collection.selectPlace(.warehouse)
