@@ -16,12 +16,13 @@ enum RobotColour: String, Codable, CaseIterable {
     case blue
 }
 
-/// A room of the home the robot can clean. Each is one of the home's rooms,
-/// so earning one opens its door.
+/// A room the robot can clean. Each is one of the rooms of a place, so
+/// earning one opens its door.
 enum Room: String, Codable, CaseIterable {
     case livingRoom
     case kitchen
     case bedroom
+    case loadingBay
 
     /// The room of the floor plan this is.
     var kind: RoomKind {
@@ -29,6 +30,7 @@ enum Room: String, Codable, CaseIterable {
         case .livingRoom: .livingRoom
         case .kitchen: .kitchen
         case .bedroom: .bedroom
+        case .loadingBay: .loadingBay
         }
     }
 }
@@ -61,6 +63,9 @@ struct CollectionState: Codable, Equatable {
     var selectedModel: Int
     var selectedColour: RobotColour
     var selectedRoom: Room
+    /// The place every clean happens in, until a room of another place is
+    /// earned.
+    var selectedPlace: Place
 
     /// A first play: model 1 in its first colour, cleaning the first room.
     static let starting = CollectionState(
@@ -70,14 +75,21 @@ struct CollectionState: Codable, Equatable {
         stickers: [],
         selectedModel: RobotCatalog.round.id,
         selectedColour: .charcoal,
-        selectedRoom: .livingRoom
+        selectedRoom: .livingRoom,
+        selectedPlace: .home
     )
+
+    /// The floor plan the next clean happens on: the picked place, with only
+    /// the rooms of it owned here open.
+    var planToClean: FloorPlan {
+        selectedPlace.plan.opening(only: Set(rooms.map(\.kind)))
+    }
 }
 
 extension CollectionState {
     private enum CodingKeys: String, CodingKey {
         case models, colours, rooms, stickers
-        case selectedModel, selectedColour, selectedRoom
+        case selectedModel, selectedColour, selectedRoom, selectedPlace
     }
 
     /// Reads a save as leniently as possible, so a save from an older or
@@ -86,6 +98,7 @@ extension CollectionState {
     /// A missing key takes its starting value, an id this build no longer
     /// knows is skipped, the starting items are always owned, and a selection
     /// that is missing, unknown or not owned falls back to the starting one.
+    /// A place counts as owned once any of its rooms is.
     /// Only a file that is not a JSON object at all fails to decode.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -118,6 +131,8 @@ extension CollectionState {
             .filter(colours.contains) ?? start.selectedColour
         selectedRoom = value(.selectedRoom, of: Room.self)
             .filter(rooms.contains) ?? start.selectedRoom
+        selectedPlace = value(.selectedPlace, of: Place.self)
+            .filter { place in rooms.contains { $0.kind.place == place } } ?? start.selectedPlace
     }
 
     /// The saved items, with any starting item the save lacks put in front.
@@ -189,21 +204,15 @@ final class PlayerCollection {
     }
 
     /// Every reward that can be owned for good, in the order they are handed
-    /// out: one of each kind in turn, so consecutive cleans bring something
-    /// different.
-    static let unlockOrder: [Reward] = {
-        let models = RobotCatalog.models.map { Reward.model($0.id) }
-        let colours = RobotColour.allCases.map(Reward.colour)
-        let rooms = Room.allCases.map(Reward.room)
-        let queues = [rooms, colours, models]
-        var order: [Reward] = []
-        for index in 0..<(queues.map(\.count).max() ?? 0) {
-            for queue in queues where index < queue.count {
-                order.append(queue[index])
-            }
-        }
-        return order
-    }()
+    /// out, starting with what a first play already owns. Rewards of one kind
+    /// are spread out so consecutive cleans mostly bring something different,
+    /// and the home's rooms all come before the warehouse's loading bay.
+    static let unlockOrder: [Reward] = [
+        .room(.livingRoom), .colour(.charcoal), .model(RobotCatalog.round.id),
+        .room(.kitchen), .colour(.white), .room(.bedroom), .model(RobotCatalog.squareFront.id),
+        .room(.loadingBay), .colour(.teal), .model(RobotCatalog.compact.id),
+        .colour(.sand), .colour(.red), .colour(.blue),
+    ]
 
     func owns(_ reward: Reward) -> Bool {
         switch reward {
@@ -247,13 +256,24 @@ final class PlayerCollection {
     }
 
     /// Picks a model or colour just earned for the next play, so the next
-    /// build and clean use it. A room or sticker changes no selection.
+    /// build and clean use it. A room of another place moves the cleaning
+    /// there from the next play on. Any other room or a sticker changes no
+    /// selection.
     func selectEarned(_ reward: Reward) {
         switch reward {
         case .model(let id): selectModel(id)
         case .colour(let colour): selectColour(colour)
-        case .room, .sticker: break
+        case .room(let room): selectPlace(room.kind.place)
+        case .sticker: break
         }
+    }
+
+    /// Picks the place for the next play. Ignored unless one of its rooms is
+    /// owned, and does nothing when it is already the place.
+    func selectPlace(_ place: Place) {
+        guard place != state.selectedPlace, state.rooms.contains(where: { $0.kind.place == place }) else { return }
+        state.selectedPlace = place
+        save()
     }
 
     /// Picks the room for the next play. Ignored unless it is owned.

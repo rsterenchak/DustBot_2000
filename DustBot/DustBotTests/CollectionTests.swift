@@ -139,28 +139,132 @@ struct CollectionTests {
         }
     }
 
-    @Test func theRoomsHandedOutAreExactlyTheKitchenAndTheBedroom() {
+    @Test func theRoomsHandedOutAreTheKitchenTheBedroomAndTheLoadingBay() {
         let collection = PlayerCollection(fileURL: temporaryFile())
         var rooms: [Room] = []
         while !PlayerCollection.unlockOrder.allSatisfy(collection.owns) {
             if case .room(let room) = collection.awardNext() { rooms.append(room) }
         }
-        #expect(rooms == [.kitchen, .bedroom])
+        #expect(rooms == [.kitchen, .bedroom, .loadingBay])
         let unowned = PlayerCollection.unlockOrder.compactMap { reward -> Room? in
             guard case .room(let room) = reward, !CollectionState.starting.rooms.contains(room) else { return nil }
             return room
         }
-        #expect(unowned == [.kitchen, .bedroom])
+        #expect(unowned == [.kitchen, .bedroom, .loadingBay])
     }
 
-    @Test func everyRoomRewardIsARoomOfTheHome() {
-        let homeRooms = Set(FloorPlan.standard.rooms.map(\.kind))
+    @Test func theRewardOrderIsExactlyAsListed() {
+        let collection = PlayerCollection(fileURL: temporaryFile())
+        let earned = (0..<10).map { _ in collection.awardNext() }
+        #expect(earned == [
+            .room(.kitchen), .colour(.white), .room(.bedroom), .model(2), .room(.loadingBay),
+            .colour(.teal), .model(3), .colour(.sand), .colour(.red), .colour(.blue),
+        ])
+        guard case .sticker = collection.awardNext() else {
+            Issue.record("Expected stickers once everything is owned")
+            return
+        }
+    }
+
+    @Test func everyRoomRewardIsARoomOfItsPlace() {
         for reward in PlayerCollection.unlockOrder {
             if case .room(let room) = reward {
-                #expect(homeRooms.contains(room.kind), "\(room) is not a room of the home")
+                let plan = room.kind.place.plan
+                #expect(plan.rooms.contains { $0.kind == room.kind }, "\(room) is not a room of its place")
             }
         }
-        #expect(Set(Room.allCases.map(\.kind)) == homeRooms)
+        #expect(Set(Room.allCases.map(\.kind)) == Set(Place.home.rooms).union([.loadingBay]))
+    }
+
+    @Test func theAislesAndTheRackingAreNeverHandedOut() {
+        let kinds = Set(Room.allCases.map(\.kind))
+        #expect(!kinds.contains(.aisles))
+        #expect(!kinds.contains(.racking))
+    }
+
+    // MARK: Places
+
+    @Test func aFirstPlayCleansTheHomeWithOnlyTheLivingRoomOpen() {
+        let state = PlayerCollection(fileURL: temporaryFile()).state
+        #expect(state.selectedPlace == .home)
+        #expect(state.planToClean == FloorPlan.standard.opening(only: [.livingRoom]))
+    }
+
+    @Test func thePlaceChangesWhenTheLoadingBayIsEarnedAndThePlayerGoesOn() {
+        let url = temporaryFile()
+        let collection = PlayerCollection(fileURL: url)
+        for _ in 0..<4 {
+            collection.selectEarned(collection.awardNext())
+            #expect(collection.state.selectedPlace == .home)
+            #expect(collection.state.planToClean.place == .home)
+        }
+        #expect(collection.state.planToClean == FloorPlan.standard)
+
+        let loadingBay = collection.awardNext()
+        #expect(loadingBay == .room(.loadingBay))
+        // On Home again, before the player goes on, the place has not moved.
+        #expect(collection.state.selectedPlace == .home)
+
+        collection.selectEarned(loadingBay)
+        #expect(collection.state.selectedPlace == .warehouse)
+        #expect(PlayerCollection(fileURL: url).state.selectedPlace == .warehouse)
+
+        // The next clean is in the warehouse, the other two zones shut.
+        let plan = collection.state.planToClean
+        #expect(plan.place == .warehouse)
+        #expect(plan.openRooms == [.loadingBay])
+        #expect(Set(plan.closedDoorways.map(\.room)) == [.aisles, .racking])
+        #expect(plan == FloorPlan.warehouse.opening(only: [.loadingBay]))
+
+        // Later rewards keep the warehouse.
+        collection.selectEarned(collection.awardNext())
+        #expect(collection.state.selectedPlace == .warehouse)
+    }
+
+    @Test func aPlaceWithNoRoomOwnedCannotBePicked() {
+        let collection = PlayerCollection(fileURL: temporaryFile())
+        collection.selectPlace(.warehouse)
+        #expect(collection.state.selectedPlace == .home)
+    }
+
+    @Test func anOldSaveLoadsWithEverythingInItAndTheHomeAsThePlace() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,2],"colours":["charcoal","white"],"rooms":["livingRoom","kitchen","bedroom"],
+             "stickers":[],"selectedModel":2,"selectedColour":"white","selectedRoom":"kitchen"}
+            """, to: url)
+        let collection = PlayerCollection(fileURL: url)
+        let state = collection.state
+        #expect(state.models == [1, 2])
+        #expect(state.colours == [.charcoal, .white])
+        #expect(state.rooms == [.livingRoom, .kitchen, .bedroom])
+        #expect(state.selectedModel == 2)
+        #expect(state.selectedColour == .white)
+        #expect(state.selectedRoom == .kitchen)
+        #expect(state.selectedPlace == .home)
+        #expect(state.planToClean == FloorPlan.standard)
+        // The next reward for this save is the loading bay.
+        #expect(collection.awardNext() == .room(.loadingBay))
+    }
+
+    @Test func aSavedPlaceWithNoRoomOwnedOrUnknownFallsBackToTheHome() throws {
+        for place in ["warehouse", "moon"] {
+            let url = temporaryFile()
+            try write("""
+                {"models":[1],"colours":["charcoal"],"rooms":["livingRoom"],"stickers":[],
+                 "selectedModel":1,"selectedColour":"charcoal","selectedRoom":"livingRoom","selectedPlace":"\(place)"}
+                """, to: url)
+            #expect(PlayerCollection(fileURL: url).state.selectedPlace == .home)
+        }
+    }
+
+    @Test func aSavedWarehouseWithTheLoadingBayOwnedIsKept() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1],"colours":["charcoal"],"rooms":["livingRoom","loadingBay"],"stickers":[],
+             "selectedModel":1,"selectedColour":"charcoal","selectedRoom":"livingRoom","selectedPlace":"warehouse"}
+            """, to: url)
+        #expect(PlayerCollection(fileURL: url).state.selectedPlace == .warehouse)
     }
 
     @Test func aSaveListingTheHallwayLoadsWithoutItAndKeepsTheRest() throws {
@@ -203,8 +307,9 @@ struct CollectionTests {
     @Test func anEarnedModelOrColourBecomesTheSelectedOne() {
         let url = temporaryFile()
         let collection = PlayerCollection(fileURL: url)
-        collection.awardNext() // a room
+        collection.awardNext() // the kitchen
         let colour = collection.awardNext()
+        collection.awardNext() // the bedroom
         let model = collection.awardNext()
         guard case .colour(let earnedColour) = colour, case .model(let earnedModel) = model else {
             Issue.record("expected a colour then a model, got \(colour) and \(model)")
@@ -227,6 +332,7 @@ struct CollectionTests {
         #expect(collection.state.selectedModel == before.selectedModel)
         #expect(collection.state.selectedColour == before.selectedColour)
         #expect(collection.state.selectedRoom == before.selectedRoom)
+        #expect(collection.state.selectedPlace == before.selectedPlace)
     }
 
     @Test func selectionOnlyAcceptsOwnedItems() {
@@ -348,12 +454,13 @@ struct CollectionTests {
         #expect(PlayerCollection(fileURL: url).state == .starting)
     }
 
-    @Test func savedKeyNamesAreUnchanged() throws {
+    @Test func savedKeyNamesAreUnchangedWithThePlaceAdded() throws {
         let url = temporaryFile()
         PlayerCollection(fileURL: url).awardNext()
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         #expect(Set(object.map { Array($0.keys) } ?? []) == [
             "models", "colours", "rooms", "stickers", "selectedModel", "selectedColour", "selectedRoom",
+            "selectedPlace",
         ])
     }
 

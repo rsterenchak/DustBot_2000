@@ -19,10 +19,16 @@ struct CameraSceneTests {
 
     // MARK: - Furniture
 
-    @Test func everyFurnitureSolidLiesInsideItsFootprint() {
+    @Test(arguments: Place.allCases)
+    func everyFurnitureSolidLiesInsideItsFootprint(place: Place) {
+        let plan = place.plan
         let solids = CameraScene.solids(for: plan)
         for piece in plan.furniture {
-            let parts = solids.filter { $0.kind == .furniture(piece.kind) }
+            // A plan may hold more than one piece of a kind; these are the
+            // solids standing on this one.
+            let parts = solids.filter {
+                $0.kind == .furniture(piece.kind) && piece.footprint.contains($0.centre.onMap)
+            }
             #expect(parts.count >= 1, "\(piece.kind) has no solids")
             for part in parts {
                 for corner in part.floorCorners {
@@ -34,6 +40,12 @@ struct CameraSceneTests {
                 #expect(part.bottom >= -tolerance, "\(piece.kind) sinks into the floor")
             }
         }
+        // And no furniture solid stands anywhere but on a piece of its kind.
+        let furnitureSolids = solids.filter { if case .furniture = $0.kind { true } else { false } }
+        let placed = plan.furniture.reduce(0) { count, piece in
+            count + solids.filter { $0.kind == .furniture(piece.kind) && piece.footprint.contains($0.centre.onMap) }.count
+        }
+        #expect(placed == furnitureSolids.count)
     }
 
     @Test func tablesAreOpenUnderneath() {
@@ -134,6 +146,90 @@ struct CameraSceneTests {
         #expect(CameraScene.doorways(in: closed) == CameraScene.doorways(in: plan))
         let walls = { (p: FloorPlan) in CameraScene.solids(for: p).filter { $0.kind == .wall || $0.kind == .skirting } }
         #expect(walls(closed) == walls(plan))
+    }
+
+    // MARK: - The warehouse
+
+    private var loadingBayOnly: FloorPlan { FloorPlan.warehouse.opening(only: [.loadingBay]) }
+
+    @Test func everyNewFurnitureKindHasSolidsInTheWarehouse() {
+        let solids = CameraScene.solids(for: FloorPlan.warehouse)
+        for kind in [FurnitureKind.palletOfBoxes, .crateStack, .barrel] {
+            #expect(solids.filter { $0.kind == .furniture(kind) }.count >= 2, "\(kind) is too plain")
+        }
+    }
+
+    @Test func aShutWarehouseDoorwayHasARollerDoorFillingItBelowTwoMetres() {
+        let closed = loadingBayOnly
+        let solids = CameraScene.solids(for: closed)
+        let doors = solids.filter { $0.kind == .door || $0.kind == .doorFrame }
+        for doorway in closed.closedDoorways.map(\.span) {
+            let low = min(doorway.start.y, doorway.end.y), high = max(doorway.start.y, doorway.end.y)
+            let here = doors.filter { door in door.floorCorners.allSatisfy { $0.y >= low - tolerance && $0.y <= high + tolerance } }
+            for step in 0...50 {
+                let spot = doorway.start + (doorway.end - doorway.start) * (Double(step) / 50)
+                for height in [0.5, 50, 100, 150, CameraScene.doorwayHeight - 0.5] {
+                    #expect(here.contains { $0.floorDistance(to: spot) == 0 && $0.bottom <= height && $0.top >= height },
+                            "nothing fills the shut doorway at \(spot.y), \(height) up")
+                }
+            }
+            // Slatted: more than one panel across it.
+            #expect(here.filter { $0.kind == .door }.count > 3)
+        }
+        for door in doors {
+            #expect(door.bottom >= -tolerance && door.top <= CameraScene.doorwayHeight + tolerance)
+            #expect(door.floorCorners.allSatisfy { abs($0.x - 300) < CameraScene.wallThickness })
+        }
+        // A roller door, not the home's oak door.
+        let oak = CameraScene.solids(for: plan.opening(only: [.livingRoom])).filter { $0.kind == .door }
+        #expect(Set(doors.filter { $0.kind == .door }.map(\.colour)).isDisjoint(with: oak.map(\.colour)))
+    }
+
+    @Test func theYellowLineLiesFlatInsideTheOpenLoadingBay() {
+        let closed = loadingBayOnly
+        let bay = closed.rooms.first { $0.kind == .loadingBay }!.frame
+        let line = CameraScene.solids(for: closed).filter { $0.kind == .floorLine }
+        #expect(line.count == 4)
+        for strip in line {
+            #expect(strip.bottom >= 0 && strip.top < 1)
+            #expect(strip.floorCorners.allSatisfy { bay.contains($0) })
+        }
+        #expect(!CameraScene.solids(for: plan).contains { $0.kind == .floorLine })
+    }
+
+    @Test func theWarehouseWallsAreNotTheHomesColour() {
+        let homeWall = CameraScene.solids(for: plan).first { $0.kind == .wall }!.colour
+        let warehouseWalls = CameraScene.solids(for: FloorPlan.warehouse).filter { $0.kind == .wall }
+        #expect(!warehouseWalls.isEmpty)
+        #expect(warehouseWalls.allSatisfy { $0.colour != homeWall })
+    }
+
+    /// Wherever the robot can be in the loading bay, nothing standing at the
+    /// camera's height is close enough for the nearest drawn slice to cut
+    /// into it.
+    @Test func theCameraNeverReachesIntoAnythingInTheLoadingBay() {
+        let closed = loadingBayOnly
+        let world = HomeWorld(plan: closed)
+        let reach = CameraScene.nearReach
+        let height = CameraScene.cameraHeight
+        let nearby = CameraScene.solids(for: closed).filter { $0.bottom < height + reach && $0.top > height - reach }
+        var checked = 0
+        var y = 0.0
+        while y <= closed.size.y {
+            var x = 0.0
+            while x <= 300 {
+                let spot = HomePoint(x: x, y: y)
+                if !world.isBlocked(at: spot) {
+                    checked += 1
+                    for solid in nearby {
+                        #expect(solid.floorDistance(to: spot) > reach, "the camera at \(x), \(y) reaches into \(solid.kind)")
+                    }
+                }
+                x += 4
+            }
+            y += 4
+        }
+        #expect(checked > 1000)
     }
 
     // MARK: - The camera

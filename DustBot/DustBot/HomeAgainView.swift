@@ -32,6 +32,12 @@ enum RewardChange: Equatable {
     /// Nothing on the screen changes: a sticker keeps its reveal.
     case nothing
 
+    /// The place whose plan Home again shows: the place of a room that joins,
+    /// and the home otherwise.
+    var place: Place {
+        if case .roomJoins(let kind, _) = self { kind.place } else { .home }
+    }
+
     /// What `reward` changes, given the collection `before` it was awarded.
     /// The robot is the model and colour picked before, the ones used in the
     /// clean; a model this build does not know is drawn round.
@@ -173,6 +179,7 @@ struct ParcelReveal: Equatable {
             case .livingRoom: "Living room"
             case .kitchen: "Kitchen"
             case .bedroom: "Bedroom"
+            case .loadingBay: "Loading bay"
             }
         case .colour(let colour):
             switch colour {
@@ -231,10 +238,18 @@ struct ParcelReveal: Equatable {
 /// be checked without a screen.
 ///
 /// The robot on its dock is on the left, the parcel in the middle and the
-/// onward arrow on the right. When a room is earned, a small plan of the home
-/// sits in the upper right, above the arrow and clear of the lifted card.
+/// onward arrow on the right. When a room is earned, a small plan of the place
+/// it belongs to sits in the upper right, above the arrow and clear of the
+/// lifted card.
 struct HomeAgainLayout {
     let size: CGSize
+    /// The plan drawn in the upper right.
+    let plan: FloorPlan
+
+    init(size: CGSize, plan: FloorPlan = .standard) {
+        self.size = size
+        self.plan = plan
+    }
 
     var robotSide: CGFloat { min(size.height * 0.5, size.width * 0.26) }
     var cardSide: CGFloat { min(size.height * 0.5, size.width * 0.28) }
@@ -279,7 +294,7 @@ struct HomeAgainLayout {
     /// The frosted card holding the small plan of the home: upper right,
     /// ending above the arrow and left clear of the lifted card.
     var planCardFrame: CGRect {
-        let aspect = FloorPlan.standard.size.x / FloorPlan.standard.size.y
+        let aspect = plan.size.x / plan.size.y
         let top = max(12, size.height * 0.04)
         let right = arrowFrame.maxX
         let gap = size.height * 0.03
@@ -301,11 +316,11 @@ struct HomeAgainLayout {
     var planFrame: CGRect { planCardFrame.insetBy(dx: planPadding, dy: planPadding) }
 
     /// How many screen points one home point takes in the plan.
-    var planScale: CGFloat { planFrame.width / FloorPlan.standard.size.x }
+    var planScale: CGFloat { planFrame.width / plan.size.x }
 
     /// Where `kind` lies on the screen in the small plan.
     func roomFrame(_ kind: RoomKind) -> CGRect {
-        guard let room = FloorPlan.standard.rooms.first(where: { $0.kind == kind }) else { return .zero }
+        guard let room = plan.rooms.first(where: { $0.kind == kind }) else { return .zero }
         return CGRect(x: planFrame.minX + room.frame.x * planScale, y: planFrame.minY + room.frame.y * planScale,
                       width: room.frame.width * planScale, height: room.frame.height * planScale)
     }
@@ -418,7 +433,7 @@ struct HomeAgainView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = HomeAgainLayout(size: geometry.size)
+            let layout = HomeAgainLayout(size: geometry.size, plan: change.place.plan)
             // Runs from the opening on, so the flight, the change and the
             // flash that follows it are drawn every frame.
             TimelineView(.animation(paused: !reveal.isOpen || change == .nothing)) { timeline in
@@ -628,12 +643,13 @@ struct HomeAgainView: View {
 
     // MARK: - The small plan of the home
 
-    /// The frosted card in the upper right with the home drawn as the Map
-    /// view draws it: the rooms owned before in full, the rest closed. It
-    /// shows as the card lifts out, and `kind` joins it once the card lands.
+    /// The frosted card in the upper right with the place `kind` belongs to
+    /// drawn as the Map view draws it: the rooms owned before in full, the
+    /// rest closed. It shows as the card lifts out, and `kind` joins it once
+    /// the card lands.
     private func homePlan(_ kind: RoomKind, owned: Set<RoomKind>, layout: HomeAgainLayout, now: Date) -> some View {
         let card = layout.planCardFrame
-        let plan = FloorPlan.standard.opening(only: owned)
+        let plan = layout.plan.opening(only: owned)
         let progress = changeProgress(at: now)
         let flash = landedAt.map { HomeAgainLayout.flash(at: now.timeIntervalSince($0)) } ?? 0
         let swings = !reduceMotion
@@ -838,7 +854,7 @@ private struct RewardCard: View {
         switch picture {
         case .room(let kind):
             Canvas { context, size in
-                let plan = FloorPlan.standard
+                let plan = kind.place.plan
                 guard let room = plan.rooms.first(where: { $0.kind == kind }) else { return }
                 let scale = min(size.width / room.frame.width, size.height / room.frame.height)
                 context.translateBy(x: (size.width - room.frame.width * scale) / 2,

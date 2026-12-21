@@ -56,12 +56,17 @@ struct SceneSolid: Equatable {
     enum Kind: Equatable {
         case floor(RoomKind)
         case rug
+        /// The yellow line painted on the warehouse floor a little in from
+        /// the walls.
+        case floorLine
         /// A stretch of wall, or the wall above a doorway.
         case wall
         case skirting
-        /// The panel of a closed door, filling a doorway.
+        /// The panel of a closed door, filling a doorway, and the slats of a
+        /// roller door.
         case door
-        /// The frame around a closed door.
+        /// The frame around a closed door, or a roller door's side guides and
+        /// the box it rolls up into.
         case doorFrame
         case furniture(FurnitureKind)
         case dock
@@ -247,6 +252,20 @@ enum CameraScene {
         static let lid = SceneColour(hex: ParcelColours.flapTop)
         static let tape = SceneColour(hex: ParcelColours.tape)
         static let glow = SceneColour(hex: Palette.accentTealHex)
+        static let concrete = SceneColour(hex: 0xC9C7C2)
+        static let floorLine = SceneColour(hex: 0xD2B04E)
+        static let warehouseWall = SceneColour(hex: 0xDCDFE2)
+        static let warehouseSkirting = SceneColour(hex: 0xB5BAC0)
+        static let rollerDoor = SceneColour(hex: 0xA3A9B0)
+        static let rollerSlat = SceneColour(hex: 0x8A9199)
+        static let rollerFrame = SceneColour(hex: 0x6E757D)
+        static let pallet = SceneColour(hex: 0xC4A574)
+        static let boxCardboard = SceneColour(hex: 0xC6A170)
+        static let cardboardDark = SceneColour(hex: 0xB38F5E)
+        static let crate = SceneColour(hex: 0xBE9A69)
+        static let crateTop = SceneColour(hex: 0xAE8A5C)
+        static let barrel = SceneColour(hex: 0x6F8494)
+        static let barrelRim = SceneColour(hex: 0x56687A)
     }
 
     // MARK: - The home
@@ -254,8 +273,10 @@ enum CameraScene {
     /// Every fixed solid in the home: floors, the rug, walls with their
     /// doorways, the doors of closed rooms, skirting, furniture and the dock.
     static func solids(for plan: FloorPlan) -> [SceneSolid] {
-        floors(for: plan) + walls(for: plan) + plan.closedDoorways.flatMap { door(in: $0.span) }
-            + plan.furniture.flatMap { furniture($0) } + dock(for: plan)
+        let doors = plan.closedDoorways.flatMap { doorway in
+            plan.place == .warehouse ? rollerDoor(in: doorway.span) : door(in: doorway.span)
+        }
+        return floors(for: plan) + walls(for: plan) + doors + plan.furniture.flatMap { furniture($0) } + dock(for: plan)
     }
 
     /// The gaps in the walls, each as the stretch of wall line left open.
@@ -363,6 +384,12 @@ enum CameraScene {
         HomeRect(x: livingRoom.minX + 36, y: livingRoom.minY + 90, width: 180, height: 104)
     }
 
+    /// How wide the warehouse's yellow floor line is.
+    static let floorLineWidth = 4.0
+    /// How far in from the walls the warehouse's yellow floor line runs,
+    /// measured to its middle, in the Camera view and the Map view alike.
+    static let floorLineInset = 12.0
+
     private static func floors(for plan: FloorPlan) -> [SceneSolid] {
         var solids: [SceneSolid] = []
         for room in plan.rooms {
@@ -371,18 +398,40 @@ enum CameraScene {
             case .livingRoom: colour = Colours.livingRoomFloor
             case .kitchen: colour = Colours.kitchenFloor
             case .bedroom: colour = Colours.bedroomFloor
+            case .loadingBay, .aisles, .racking: colour = Colours.concrete
             }
             solids.append(block(.floor(room.kind), room.frame, from: -1, to: 0, colour))
             if room.kind == .livingRoom {
                 solids.append(block(.rug, rug(in: room.frame), from: 0, to: 0.6, Colours.rug))
             }
+            if room.kind.place == .warehouse && plan.openRooms.contains(room.kind) {
+                solids += floorLine(in: room.frame)
+            }
         }
         return solids
+    }
+
+    /// The yellow line painted round `frame`, as far in from its edges as the
+    /// Map view draws it: four thin strips lying on the floor.
+    private static func floorLine(in frame: HomeRect) -> [SceneSolid] {
+        let inset = floorLineInset
+        let w = floorLineWidth
+        let line = HomeRect(x: frame.minX + inset - w / 2, y: frame.minY + inset - w / 2,
+                            width: frame.width - 2 * inset + w, height: frame.height - 2 * inset + w)
+        let strips = [
+            HomeRect(x: line.minX, y: line.minY, width: line.width, height: w),
+            HomeRect(x: line.minX, y: line.maxY - w, width: line.width, height: w),
+            HomeRect(x: line.minX, y: line.minY + w, width: w, height: line.height - 2 * w),
+            HomeRect(x: line.maxX - w, y: line.minY + w, width: w, height: line.height - 2 * w),
+        ]
+        return strips.map { block(.floorLine, $0, from: 0, to: 0.3, Colours.floorLine) }
     }
 
     // MARK: Walls
 
     private static func walls(for plan: FloorPlan) -> [SceneSolid] {
+        let wallColour = plan.place == .warehouse ? Colours.warehouseWall : Colours.wall
+        let skirtingColour = plan.place == .warehouse ? Colours.warehouseSkirting : Colours.skirting
         let doorways = doorways(in: plan)
         let doorEnds = doorways.flatMap { [$0.start, $0.end] }
         func isDoorEnd(_ point: HomePoint) -> Bool {
@@ -405,13 +454,13 @@ enum CameraScene {
                 kind: .wall, shape: .box,
                 centre: ScenePoint(middle, height: wallHeight / 2),
                 size: ScenePoint(x: span, y: wallHeight, z: wallThickness),
-                yaw: direction.angle, colour: Colours.wall
+                yaw: direction.angle, colour: wallColour
             ))
             solids.append(SceneSolid(
                 kind: .skirting, shape: .box,
                 centre: ScenePoint(middle, height: skirtingHeight / 2),
                 size: ScenePoint(x: span, y: skirtingHeight, z: wallThickness + 2 * skirtingDepth),
-                yaw: direction.angle, colour: Colours.skirting
+                yaw: direction.angle, colour: skirtingColour
             ))
         }
         for doorway in doorways {
@@ -421,7 +470,7 @@ enum CameraScene {
                 kind: .wall, shape: .box,
                 centre: ScenePoint(middle, height: doorwayHeight + height / 2),
                 size: ScenePoint(x: doorway.start.distance(to: doorway.end), y: height, z: wallThickness),
-                yaw: (doorway.end - doorway.start).angle, colour: Colours.wall
+                yaw: (doorway.end - doorway.start).angle, colour: wallColour
             ))
         }
         return solids
@@ -458,6 +507,51 @@ enum CameraScene {
             piece(.door, at: middle, length: width - 2 * doorFrameWidth, depth: doorThickness,
                   from: 0, to: doorwayHeight - doorFrameWidth, Colours.door),
         ]
+    }
+
+    /// How tall the box a roller door rolls up into is.
+    static let rollerHousingHeight = 14.0
+    /// How far apart the ridges across a roller door are.
+    static let rollerSlatSpacing = 10.0
+
+    /// A warehouse's shut roller door filling `doorway` up to
+    /// `doorwayHeight`: a grey panel of slats between two dark side guides,
+    /// under the box it rolls up into.
+    private static func rollerDoor(in doorway: HomeWall) -> [SceneSolid] {
+        let along = doorway.end - doorway.start
+        let width = along.length
+        guard width > 2 * doorFrameWidth else { return [] }
+        let direction = along * (1 / width)
+        let yaw = direction.angle
+        let frameDepth = wallThickness + 2
+        let middle = (doorway.start + doorway.end) * 0.5
+
+        func piece(_ kind: SceneSolid.Kind, at centre: HomePoint, length: Double, depth: Double,
+                   from bottom: Double, to top: Double, _ colour: SceneColour) -> SceneSolid {
+            SceneSolid(kind: kind, shape: .box, centre: ScenePoint(centre, height: (bottom + top) / 2),
+                       size: ScenePoint(x: length, y: top - bottom, z: depth), yaw: yaw, colour: colour)
+        }
+
+        let guideOffset = width / 2 - doorFrameWidth / 2
+        let panelLength = width - 2 * doorFrameWidth
+        let panelTop = doorwayHeight - rollerHousingHeight
+        var solids = [
+            piece(.doorFrame, at: middle - direction * guideOffset, length: doorFrameWidth, depth: frameDepth,
+                  from: 0, to: doorwayHeight, Colours.rollerFrame),
+            piece(.doorFrame, at: middle + direction * guideOffset, length: doorFrameWidth, depth: frameDepth,
+                  from: 0, to: doorwayHeight, Colours.rollerFrame),
+            piece(.doorFrame, at: middle, length: width, depth: frameDepth,
+                  from: panelTop, to: doorwayHeight, Colours.rollerFrame),
+            piece(.door, at: middle, length: panelLength, depth: doorThickness,
+                  from: 0, to: panelTop, Colours.rollerDoor),
+        ]
+        var height = rollerSlatSpacing
+        while height < panelTop - 1 {
+            solids.append(piece(.door, at: middle, length: panelLength, depth: doorThickness + 1.5,
+                                from: height - 0.6, to: height + 0.6, Colours.rollerSlat))
+            height += rollerSlatSpacing
+        }
+        return solids
     }
 
     // MARK: Furniture
@@ -504,6 +598,35 @@ enum CameraScene {
                 block(kind, mattress, from: 22, to: 46, Colours.mattress),
                 block(kind, pillow, from: 46, to: 56, Colours.pillow),
             ]
+        case .palletOfBoxes:
+            // Two boxes side by side on the pallet, as the Map view draws
+            // them, one standing a little taller.
+            let inner = HomeRect(x: f.minX + 6, y: f.minY + 6, width: f.width - 12, height: f.height - 12)
+            let gap = 4.0
+            let boxWidth = (inner.width - gap) / 2
+            let left = HomeRect(x: inner.minX, y: inner.minY, width: boxWidth, height: inner.height)
+            let right = HomeRect(x: inner.minX + boxWidth + gap, y: inner.minY, width: boxWidth, height: inner.height)
+            return [
+                block(kind, f, from: 0, to: 14, Colours.pallet),
+                block(kind, left, from: 14, to: 64, Colours.boxCardboard),
+                block(kind, right, from: 14, to: 54, Colours.cardboardDark),
+            ]
+        case .crateStack:
+            let top = HomeRect(x: f.minX + f.width * 0.16, y: f.minY + f.height * 0.16,
+                               width: f.width * 0.68, height: f.height * 0.68)
+            return [
+                block(kind, f, from: 0, to: 44, Colours.crate),
+                block(kind, top, from: 44, to: 78, Colours.crateTop),
+            ]
+        case .barrel:
+            let side = min(f.width, f.height)
+            let body = side * 0.94
+            var parts = [solid(kind, .cylinder, f.center, width: body, depth: body, from: 0, to: 88, Colours.barrel)]
+            for rim in [2.0, 30, 58, 85] {
+                parts.append(solid(kind, .cylinder, f.center, width: side, depth: side,
+                                   from: rim, to: rim + 3, Colours.barrelRim))
+            }
+            return parts
         }
     }
 

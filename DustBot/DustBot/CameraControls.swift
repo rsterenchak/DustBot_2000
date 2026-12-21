@@ -253,7 +253,8 @@ private enum MiniMapArt {
         context.stroke(walls, with: .color(ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
         for doorway in plan.closedDoorways {
             ClosedRoomArt.drawDoor(from: layout.screenPoint(for: doorway.span.start),
-                                   to: layout.screenPoint(for: doorway.span.end), width: 2.5, in: context)
+                                   to: layout.screenPoint(for: doorway.span.end), width: 2.5,
+                                   of: plan.place, in: context)
         }
         context.stroke(Path(roundedRect: home, cornerRadius: 4), with: .color(ink), lineWidth: 3)
 

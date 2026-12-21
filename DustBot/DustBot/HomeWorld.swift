@@ -78,10 +78,40 @@ struct HomeWall: Equatable {
     }
 }
 
+/// A place the robot can clean, each with its own floor plan.
+enum Place: String, Codable, CaseIterable {
+    case home
+    case warehouse
+
+    /// The place's full floor plan, every room open.
+    var plan: FloorPlan {
+        switch self {
+        case .home: .standard
+        case .warehouse: .warehouse
+        }
+    }
+
+    /// The rooms of this place.
+    var rooms: [RoomKind] {
+        RoomKind.allCases.filter { $0.place == self }
+    }
+}
+
 enum RoomKind: CaseIterable {
     case livingRoom
     case kitchen
     case bedroom
+    case loadingBay
+    case aisles
+    case racking
+
+    /// The place this room is part of.
+    var place: Place {
+        switch self {
+        case .livingRoom, .kitchen, .bedroom: .home
+        case .loadingBay, .aisles, .racking: .warehouse
+        }
+    }
 }
 
 struct HomeRoom: Equatable {
@@ -96,6 +126,11 @@ enum FurnitureKind: CaseIterable {
     case kitchenCounter
     case kitchenTable
     case bed
+    /// A wooden pallet stacked with cardboard boxes.
+    case palletOfBoxes
+    /// Wooden crates, one on top of another.
+    case crateStack
+    case barrel
 }
 
 /// A gap in a wall that leads into a room. While that room is closed a door
@@ -203,7 +238,7 @@ struct FloorPlan: Equatable {
                 HomeDoorway(room: .kitchen, span: wall(split, 58, split, 108)),
                 HomeDoorway(room: .bedroom, span: wall(split, 228, split, 278)),
             ],
-            openRooms: Set(RoomKind.allCases),
+            openRooms: Set(Place.home.rooms),
             furniture: [
                 Furniture(kind: .sofa, footprint: HomeRect(x: 36, y: 14, width: 170, height: 56)),
                 Furniture(kind: .coffeeTable, footprint: HomeRect(x: 66, y: 108, width: 110, height: 60)),
@@ -228,6 +263,73 @@ struct FloorPlan: Equatable {
             ]
         )
     }()
+
+    /// The warehouse: the loading bay down the left side with the dock on its
+    /// left wall, the aisles top right and the racking bottom right. One
+    /// doorway leads from the loading bay into each of the other zones, and
+    /// the aisles and the racking have no way between them.
+    static let warehouse: FloorPlan = {
+        let width = 880.0
+        let height = 520.0
+        let split = 300.0       // the wall between the loading bay and the rest
+        let aislesFloor = 270.0 // the wall between the aisles and the racking
+
+        func wall(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> HomeWall {
+            HomeWall(start: HomePoint(x: x1, y: y1), end: HomePoint(x: x2, y: y2))
+        }
+
+        return FloorPlan(
+            size: HomePoint(x: width, y: height),
+            rooms: [
+                HomeRoom(kind: .loadingBay, frame: HomeRect(x: 0, y: 0, width: split, height: height)),
+                HomeRoom(kind: .aisles, frame: HomeRect(x: split, y: 0, width: width - split, height: aislesFloor)),
+                HomeRoom(kind: .racking, frame: HomeRect(x: split, y: aislesFloor, width: width - split,
+                                                         height: height - aislesFloor)),
+            ],
+            walls: [
+                // The outside of the warehouse.
+                wall(0, 0, width, 0),
+                wall(width, 0, width, height),
+                wall(width, height, 0, height),
+                wall(0, height, 0, 0),
+                // Loading bay to the rest, with a doorway to the aisles
+                // (y 100–170) and one to the racking (y 360–430).
+                wall(split, 0, split, 100),
+                wall(split, 170, split, 360),
+                wall(split, 430, split, height),
+                // Aisles to racking, with no doorway.
+                wall(split, aislesFloor, width, aislesFloor),
+            ],
+            doorways: [
+                HomeDoorway(room: .aisles, span: wall(split, 100, split, 170)),
+                HomeDoorway(room: .racking, span: wall(split, 360, split, 430)),
+            ],
+            openRooms: Set(Place.warehouse.rooms),
+            furniture: [
+                Furniture(kind: .palletOfBoxes, footprint: HomeRect(x: 30, y: 30, width: 110, height: 80)),
+                Furniture(kind: .palletOfBoxes, footprint: HomeRect(x: 190, y: 20, width: 90, height: 60)),
+                Furniture(kind: .crateStack, footprint: HomeRect(x: 40, y: 190, width: 64, height: 64)),
+                Furniture(kind: .crateStack, footprint: HomeRect(x: 196, y: 230, width: 64, height: 64)),
+                Furniture(kind: .barrel, footprint: HomeRect(x: 236, y: 400, width: 40, height: 40)),
+                Furniture(kind: .barrel, footprint: HomeRect(x: 190, y: 410, width: 40, height: 40)),
+            ],
+            dockPosition: HomePoint(x: 24, y: 470),
+            dockHeading: 0,
+            parcelPosition: HomePoint(x: 20, y: 425),
+            messPositions: [
+                // Between the pallets.
+                HomePoint(x: 160, y: 60), HomePoint(x: 165, y: 75),
+                // Beside the crates.
+                HomePoint(x: 24, y: 222), HomePoint(x: 150, y: 170), HomePoint(x: 140, y: 182),
+                HomePoint(x: 270, y: 190),
+                // By the barrels.
+                HomePoint(x: 176, y: 372), HomePoint(x: 186, y: 384), HomePoint(x: 268, y: 480),
+            ]
+        )
+    }()
+
+    /// The place this plan is of, told by its rooms.
+    var place: Place { rooms.first?.kind.place ?? .home }
 
     /// The doorways of closed rooms, each shut by a door.
     var closedDoorways: [HomeDoorway] {
