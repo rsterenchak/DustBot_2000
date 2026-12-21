@@ -10,7 +10,8 @@ import UIKit
 /// The Camera view: the home in 3D from the robot, low on the floor, drawn
 /// from the same `HomeWorld` the Map view reads. The camera moves with the
 /// robot every frame and swings after its heading rather than cutting, and
-/// crumbs the robot catches slide down into it and shrink away.
+/// crumbs the robot catches slide down into it and shrink away. Once the last
+/// mess is caught the reward parcel pops in beside the dock, glowing teal.
 ///
 /// Everything here is made on the device, with no camera feed and no camera
 /// permission. What to draw comes from `CameraScene`; this view only turns
@@ -27,6 +28,7 @@ struct CameraView: View {
         let heading = world.heading
         let remaining = Set(world.messes.map(\.id))
         let flights = world.pickUpFlights
+        let parcel = ParcelShown(spot: world.parcelSpot, scale: world.parcelScale)
 
         // Every frame, so a swing carries on even while the heading holds still.
         TimelineView(.animation) { timeline in
@@ -36,9 +38,11 @@ struct CameraView: View {
                 RealityView { content in
                     content.camera = .virtual
                     content.add(stage.build(plan: world.plan, messes: world.messes))
-                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights)
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
+                                 parcel: parcel)
                 } update: { _ in
-                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights)
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
+                                 parcel: parcel)
                 }
             }
         }
@@ -50,13 +54,23 @@ struct CameraView: View {
     }
 }
 
+/// Where the waiting parcel is and how far it has popped in, or no spot while
+/// mess remains.
+private struct ParcelShown {
+    let spot: HomePoint?
+    let scale: Double
+}
+
 /// The entities behind the Camera view, kept between frames so each frame
-/// only moves the camera, slides caught crumbs and drops cleaned ones.
+/// only moves the camera, slides caught crumbs, drops cleaned ones and pops
+/// the waiting parcel in.
 @MainActor
 private final class CameraStage {
     private let root = Entity()
     private let camera = Entity()
     private var crumbs: [Int: Entity] = [:]
+    /// The waiting parcel, made the first frame it is shown.
+    private var parcel: Entity?
     private var materials: [SceneColour: SimpleMaterial] = [:]
     private var isBuilt = false
     /// The way the camera looks now, swinging after the robot's heading.
@@ -100,10 +114,10 @@ private final class CameraStage {
 
     /// Puts the camera where the robot is now, swings it toward the robot's
     /// heading for the time since the last frame, sets the width of view for
-    /// the screen's shape, moves the crumbs in flight into the robot and
-    /// removes those that have arrived.
+    /// the screen's shape, moves the crumbs in flight into the robot,
+    /// removes those that have arrived and shows the waiting parcel.
     func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, remaining: Set<Int>,
-                flights: [PickUpFlight]) {
+                flights: [PickUpFlight], parcel: ParcelShown) {
         let shown: Double
         if let previous = shownHeading, let last = lastFrame {
             shown = CameraScene.swung(from: previous, toward: heading, elapsed: time.timeIntervalSince(last))
@@ -134,6 +148,31 @@ private final class CameraStage {
                 crumbs[id] = nil
             }
         }
+
+        if let spot = parcel.spot {
+            let group = self.parcel ?? makeParcel(at: spot)
+            // Never quite zero, which would leave the entity with no size.
+            group.scale = SIMD3(repeating: Float(max(parcel.scale, 0.001)))
+        } else if let group = self.parcel {
+            group.removeFromParent()
+            self.parcel = nil
+        }
+    }
+
+    /// Builds the parcel at `spot` as one group standing on that floor point,
+    /// so scaling the group pops the parcel up from the floor.
+    private func makeParcel(at spot: HomePoint) -> Entity {
+        let group = Entity()
+        group.position = Self.vector(ScenePoint(spot, height: 0))
+        for solid in CameraScene.parcel(at: spot) {
+            let part = entity(for: solid)
+            part.position = Self.vector(ScenePoint(x: solid.centre.x - spot.x, y: solid.centre.y,
+                                                   z: solid.centre.z - spot.y))
+            group.addChild(part)
+        }
+        root.addChild(group)
+        parcel = group
+        return group
     }
 
     // MARK: - Building
@@ -145,7 +184,10 @@ private final class CameraStage {
         case .sphere: mesh = sphere
         case .cylinder: mesh = cylinder
         }
-        let model = ModelEntity(mesh: mesh, materials: [material(for: solid.colour)])
+        let surface: any RealityKit.Material = solid.kind == .parcelGlow
+            ? glowMaterial(for: solid.colour) as any RealityKit.Material
+            : material(for: solid.colour) as any RealityKit.Material
+        let model = ModelEntity(mesh: mesh, materials: [surface])
         model.position = Self.vector(solid.centre)
         model.scale = Self.vector(solid.size)
         // A turn about the up axis by θ takes +x to (cos θ, 0, -sin θ), but a
@@ -162,6 +204,13 @@ private final class CameraStage {
             isMetallic: false
         )
         materials[colour] = made
+        return made
+    }
+
+    /// A see-through colour that lights itself, for the glow under the parcel.
+    private func glowMaterial(for colour: SceneColour) -> UnlitMaterial {
+        var made = UnlitMaterial(color: UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1))
+        made.blending = .transparent(opacity: 0.45)
         return made
     }
 

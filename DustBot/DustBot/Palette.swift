@@ -17,5 +17,11 @@ extension Color {
 
     /// The teal accent every screen shares: power lights, glows, highlighted
     /// outlines and the route the robot is sent along.
-    static let accentTeal = Color(hex: 0x19B5A5)
+    static let accentTeal = Color(hex: Palette.accentTealHex)
+}
+
+enum Palette {
+    /// The teal accent as 0xRRGGBB, for colours drawn outside SwiftUI such
+    /// as the Camera view's 3D scene.
+    static let accentTealHex: UInt32 = 0x19B5A5
 }

@@ -66,6 +66,11 @@ struct SceneSolid: Equatable {
         case furniture(FurnitureKind)
         case dock
         case crumb
+        /// The reward parcel waiting beside the dock: its box, lid and tape.
+        case parcel
+        /// The soft teal glow on the floor under the waiting parcel, drawn
+        /// see-through.
+        case parcelGlow
     }
 
     enum Shape: Equatable {
@@ -238,6 +243,10 @@ enum CameraScene {
         static let dock = SceneColour(hex: 0x1E2227)
         static let dockTop = SceneColour(hex: 0xFFFFFF)
         static let crumb = SceneColour(hex: 0x5B4634)
+        static let cardboard = SceneColour(hex: ParcelColours.cardboardTop)
+        static let lid = SceneColour(hex: ParcelColours.flapTop)
+        static let tape = SceneColour(hex: ParcelColours.tape)
+        static let glow = SceneColour(hex: Palette.accentTealHex)
     }
 
     // MARK: - The home
@@ -303,6 +312,48 @@ enum CameraScene {
     static func clusterPlacement(for flight: PickUpFlight) -> ClusterPlacement {
         let from = flight.mess.position
         return ClusterPlacement(offset: ScenePoint(flight.position - from * flight.scale, height: 0), scale: flight.scale)
+    }
+
+    // MARK: - The waiting parcel
+
+    /// How wide the waiting parcel is, each way across the floor.
+    static let parcelSide = 30.0
+    /// How tall its box is, lid included.
+    static let parcelHeight = 24.0
+    /// How wide the teal glow under it is.
+    static let parcelGlowDiameter = 54.0
+
+    /// The reward parcel waiting at `spot`, or nothing when `spot` is nil
+    /// because mess remains: Home again's cardboard box with a paler lid and
+    /// a strip of tape over the top and down two sides, standing on a soft
+    /// teal glow. Every solid is placed relative to `spot` on the floor, so
+    /// the whole parcel can pop in by scaling about that point.
+    static func parcel(at spot: HomePoint?) -> [SceneSolid] {
+        guard let spot else { return [] }
+        let side = parcelSide
+        let lid = 2.0
+        let body = parcelHeight - lid
+        let tapeWidth = side * 0.15
+        let tapeThickness = 0.4
+        let tapeDrop = body * 0.45
+        func part(_ kind: SceneSolid.Kind, _ shape: SceneSolid.Shape, offset: HomePoint, width: Double, depth: Double,
+                  from bottom: Double, to top: Double, _ colour: SceneColour) -> SceneSolid {
+            solid(kind, shape, spot + offset, width: width, depth: depth, from: bottom, to: top, colour)
+        }
+        let edge = side / 2 + tapeThickness / 2
+        return [
+            part(.parcelGlow, .cylinder, offset: .zero, width: parcelGlowDiameter, depth: parcelGlowDiameter,
+                 from: 0.05, to: 0.35, Colours.glow),
+            part(.parcel, .box, offset: .zero, width: side, depth: side, from: 0, to: body, Colours.cardboard),
+            part(.parcel, .box, offset: .zero, width: side + 1, depth: side + 1, from: body, to: parcelHeight, Colours.lid),
+            // The tape across the lid and down the two sides it runs to.
+            part(.parcel, .box, offset: .zero, width: side + 1 + 2 * tapeThickness, depth: tapeWidth,
+                 from: parcelHeight, to: parcelHeight + tapeThickness, Colours.tape),
+            part(.parcel, .box, offset: HomePoint(x: -edge - 0.5, y: 0), width: tapeThickness, depth: tapeWidth,
+                 from: body - tapeDrop, to: parcelHeight, Colours.tape),
+            part(.parcel, .box, offset: HomePoint(x: edge + 0.5, y: 0), width: tapeThickness, depth: tapeWidth,
+                 from: body - tapeDrop, to: parcelHeight, Colours.tape),
+        ]
     }
 
     // MARK: Floors

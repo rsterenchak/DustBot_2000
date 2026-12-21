@@ -19,13 +19,15 @@ import SwiftUI
 /// either is showing, and a robot that drives back onto its dock ends the
 /// clean: the home buttons on both screens only send the robot driving back,
 /// and Home again follows once it docks. Cleaning the last mess sends the
-/// robot back by itself. Every docking earns exactly one reward, which Home
+/// robot back by itself and is celebrated: a tune, sparkles across the view
+/// and the success vibration, together and once, and from then on the reward
+/// parcel waits beside the dock in both views. Every docking earns exactly one reward, which Home
 /// again reveals from a parcel. A room earned is open from the next clean on,
 /// and a model or colour earned is picked for the next build once the player
 /// goes on from Home again.
 ///
 /// The motor hum started on the Dock plays on through both views. Each mess
-/// cleaned gives a pick-up sound over it, the last one a chime as well,
+/// cleaned gives a pick-up sound over it, the last one the tune as well,
 /// docking winds it down, and a clean that ends any other way silences it at
 /// once. Pick-ups, the last mess, fresh bumps and docking are felt as well as
 /// heard, each through `GameHaptics`.
@@ -59,6 +61,7 @@ struct ContentView: View {
             case .camera:
                 ZStack {
                     CameraView(world: world)
+                    CelebrationSparkles(elapsed: world.timeSinceAllClean)
                     CameraControls(world: world, colour: collection.state.selectedColour, onShowMap: flow.showMap)
                 }
             case .map:
@@ -94,7 +97,7 @@ struct ContentView: View {
         .onChange(of: world.messes.count) { before, after in
             guard isCleaning && after < before else { return }
             GameAudio.shared.playPickUp(times: before - after)
-            if after == 0 { GameAudio.shared.playChime() }
+            if after == 0 { GameAudio.shared.playTune() }
             // One tap however many went at once; the last gets the success
             // pattern instead.
             GameHaptics.shared.play(after == 0 ? .lastMess : .messCleaned)

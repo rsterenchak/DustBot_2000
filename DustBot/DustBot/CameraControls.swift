@@ -171,7 +171,8 @@ private struct ThumbStickControl: View {
 /// walls, closed rooms in flat grey behind their oak doors, the cleaned floor
 /// in teal, each mess left as a small dark dot, and the robot as a dot with
 /// its heading. While the hint shows, a teal ring pulses around each mess
-/// left. It is placed with the same `MapLayout` the Map view uses, so the
+/// left. Once no mess is left the reward parcel waits beside the dock in a
+/// teal ring. It is placed with the same `MapLayout` the Map view uses, so the
 /// robot sits where it does there and faces the same way. Tapping it opens
 /// the Map view.
 private struct MiniMap: View {
@@ -187,6 +188,8 @@ private struct MiniMap: View {
         let pickUps = world.pickUpFlights
         let hint = world.isHintShowing
         let plan = world.plan
+        let parcel = world.parcelSpot
+        let parcelScale = world.parcelScale
 
         Button(action: action) {
             TimelineView(.animation(paused: !hint)) { timeline in
@@ -194,6 +197,7 @@ private struct MiniMap: View {
                 Canvas { context, size in
                     let layout = MapLayout(planSize: plan.size, fitting: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
                     MiniMapArt.draw(plan: plan, cleaned: cleaned, messes: messes, pickUps: pickUps, pulse: pulse,
+                                    parcel: parcel, parcelScale: parcelScale,
                                     robot: robot, heading: heading, layout: layout, in: context)
                 }
             }
@@ -220,7 +224,7 @@ private enum MiniMapArt {
     /// Draws the card. `pulse` is how far through its pulse the hint ring
     /// is, or nil when the hint is not showing.
     static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [HomePoint], pickUps: [PickUpFlight],
-                     pulse: Double?,
+                     pulse: Double?, parcel: HomePoint?, parcelScale: Double,
                      robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
         context.fill(Path(roundedRect: home, cornerRadius: 4), with: .color(Color(hex: 0xF2F3F5)))
@@ -277,6 +281,9 @@ private enum MiniMapArt {
         let dock = layout.screenPoint(for: plan.dockPosition)
         context.fill(Path(roundedRect: CGRect(x: dock.x - 6, y: dock.y - 4, width: 8, height: 8), cornerRadius: 2),
                      with: .color(ink))
+        if let parcel {
+            ParcelMarkArt.draw(at: layout.screenPoint(for: parcel), side: 7 * parcelScale, lineWidth: 1.5, in: context)
+        }
 
         let centre = layout.screenPoint(for: robot)
         let ahead = HomePoint(angle: heading)

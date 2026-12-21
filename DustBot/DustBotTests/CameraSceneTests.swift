@@ -347,3 +347,51 @@ struct CameraSceneTests {
         }
     }
 }
+
+@MainActor
+struct WaitingParcelSceneTests {
+
+    private func world(withMessAt messes: [HomePoint]) -> HomeWorld {
+        let standard = FloorPlan.standard
+        return HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
+            openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: messes
+        ))
+    }
+
+    @Test func theSceneHasNoParcelWhileMessRemains() {
+        let world = HomeWorld()
+        #expect(CameraScene.parcel(at: world.parcelSpot).isEmpty)
+        #expect(!CameraScene.solids(for: world.plan).contains { $0.kind == .parcel || $0.kind == .parcelGlow })
+    }
+
+    @Test func theSceneHasAParcelBesideTheDockOnceTheHomeIsAllClean() {
+        let world = world(withMessAt: [HomePoint(x: 150, y: 250)])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.tick(dt: 1.0 / 60)
+        #expect(world.isAllClean)
+
+        let solids = CameraScene.parcel(at: world.parcelSpot)
+        #expect(solids.contains { $0.kind == .parcel })
+        #expect(solids.filter { $0.kind == .parcelGlow }.count == 1)
+        let spot = world.plan.parcelPosition
+        for solid in solids {
+            #expect(solid.bottom >= 0)
+            #expect(solid.centre.onMap.distance(to: spot) <= CameraScene.parcelGlowDiameter / 2)
+        }
+        let box = solids.filter { $0.kind == .parcel }.max { $0.size.x * $0.size.z < $1.size.x * $1.size.z }!
+        #expect(abs(box.size.x - 30) <= 2)
+        #expect(abs(box.size.z - 30) <= 2)
+    }
+
+    @Test func theParcelInTheRoomUsesHomeAgainsColours() {
+        let solids = CameraScene.parcel(at: FloorPlan.standard.parcelPosition)
+        let colours = Set(solids.filter { $0.kind == .parcel }.map(\.colour))
+        #expect(colours.contains(SceneColour(hex: ParcelColours.cardboardTop)))
+        #expect(colours.contains(SceneColour(hex: ParcelColours.tape)))
+        #expect(solids.first { $0.kind == .parcelGlow }?.colour == SceneColour(hex: Palette.accentTealHex))
+    }
+}
+

@@ -15,7 +15,7 @@ import AVFoundation
 /// Two players feed the engine. The motor player carries the rev-up, the
 /// running hum that follows it and the wind-down at the dock, so the motor is
 /// one unbroken sound. The effects player carries the snap click, the pick-up,
-/// the chime for a finished clean and the pop of a parcel opening, so a short
+/// the tune for a finished clean and the pop of a parcel opening, so a short
 /// effect never cuts the hum off.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
@@ -36,7 +36,7 @@ final class GameAudio {
     private let motor = AVAudioPlayerNode()
     private let click = GameAudio.makeClick()
     private let pickUp = GameAudio.makePickUp()
-    private let chime = GameAudio.makeChime()
+    private let tune = GameAudio.makeTune()
     private let pop = GameAudio.makePop()
     private let revUp = GameAudio.makeRevUp()
     private let running = GameAudio.makeRunning()
@@ -197,14 +197,27 @@ final class GameAudio {
         return buffer
     }
 
-    /// A happy rising chime for a finished clean: three bell-like notes
-    /// climbing a major chord, each ringing on under the next, all gone
-    /// within a second. Mono, at the given sample rate.
-    static func makeChime(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
-        let duration = 0.75
-        let notes = [1_046.5, 1_318.5, 1_568.0] // C6, E6, G6
-        let spacing = 0.14
-        let decay = 7.0
+    /// The notes of the tune for a finished clean, as (pitch in hertz, when
+    /// it starts in seconds). The first three are a bright chime climbing a
+    /// major chord; the phrase then keeps rising to the high C, which is held.
+    static let tuneNotes: [(frequency: Double, start: Double)] = [
+        (1_046.5, 0.0),  // C6
+        (1_318.5, 0.14), // E6
+        (1_568.0, 0.28), // G6
+        (1_760.0, 0.5),  // A6
+        (1_975.5, 0.7),  // B6
+        (2_093.0, 0.95), // C7
+    ]
+
+    /// A happy tune for catching the last mess: bell-like notes rising one
+    /// after another, each ringing on under the next, the last one held and
+    /// dying away by about two and a half seconds. It plays once and never
+    /// loops. Mono, at the given sample rate.
+    static func makeTune(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        let duration = 2.5
+        let decay = 5.0
+        // The last note rings on much longer than the rest.
+        let lastDecay = 2.2
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
         let frames = AVAudioFrameCount(duration * sampleRate)
         guard frames > 0,
@@ -212,17 +225,18 @@ final class GameAudio {
               let samples = buffer.floatChannelData?[0] else { return nil }
         buffer.frameLength = frames
         let count = Int(frames)
+        let last = tuneNotes.count - 1
         for frame in 0..<count {
             let time = Double(frame) / sampleRate
             // Fade the very end to silence so the last note never clicks off.
-            let tail = min(1, Double(count - frame) / (0.05 * sampleRate))
+            let tail = min(1, Double(count - frame) / (0.2 * sampleRate))
             var value = 0.0
-            for (index, frequency) in notes.enumerated() {
-                let local = time - Double(index) * spacing
+            for (index, note) in tuneNotes.enumerated() {
+                let local = time - note.start
                 guard local >= 0 else { continue }
                 let attack = min(1, local / 0.005)
-                let bell = sin(2 * .pi * frequency * local) + 0.3 * sin(2 * .pi * 2 * frequency * local)
-                value += 0.2 * attack * exp(-decay * local) * bell
+                let bell = sin(2 * .pi * note.frequency * local) + 0.3 * sin(2 * .pi * 2 * note.frequency * local)
+                value += 0.17 * attack * exp(-(index == last ? lastDecay : decay) * local) * bell
             }
             samples[frame] = Float(tail * value)
         }
@@ -314,11 +328,12 @@ final class GameAudio {
         if !effects.isPlaying { effects.play() }
     }
 
-    /// Plays the chime for a finished clean, after any pick-up still
-    /// sounding. Does nothing if audio is unavailable.
-    func playChime() {
-        guard let chime, startEngine(format: chime.format) else { return }
-        effects.scheduleBuffer(chime, at: nil)
+    /// Plays the tune for catching the last mess once, after any pick-up
+    /// still sounding, over the running hum. Does nothing if audio is
+    /// unavailable.
+    func playTune() {
+        guard let tune, startEngine(format: tune.format) else { return }
+        effects.scheduleBuffer(tune, at: nil)
         if !effects.isPlaying { effects.play() }
     }
 

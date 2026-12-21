@@ -760,6 +760,7 @@ struct HomeWorldTests {
             furniture: standard.furniture,
             dockPosition: standard.dockPosition,
             dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition,
             messPositions: messes
         ))
     }
@@ -934,6 +935,7 @@ struct HomeWorldTests {
             size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
             openRooms: [.livingRoom, .bedroom], furniture: standard.furniture,
             dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition,
             messPositions: [spot, HomePoint(x: 366, y: 278)]
         ))
         world.place(at: HomePoint(x: 270, y: 83), heading: 0)
@@ -995,5 +997,148 @@ struct HomeWorldTests {
         #expect(world.isAllClean)
         #expect(!world.isHintShowing)
         #expect(isHeadingHome(world))
+    }
+}
+
+@MainActor
+struct ParcelSpotTests {
+
+    private let frame = 1.0 / 60
+
+    private func run(_ world: HomeWorld, for seconds: Double) {
+        for _ in 0..<Int((seconds / frame).rounded()) {
+            world.tick(dt: frame)
+        }
+    }
+
+    /// The standard home with mess only at `messes`.
+    private func home(withMessAt messes: [HomePoint]) -> HomeWorld {
+        let standard = FloorPlan.standard
+        return HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
+            openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: messes
+        ))
+    }
+
+    // MARK: - Where it waits
+
+    @Test func theParcelSpotIsInTheLivingRoomBesideTheDock() {
+        let plan = FloorPlan.standard
+        let spot = plan.parcelPosition
+        #expect(plan.room(containing: spot)?.kind == .livingRoom)
+        let fromDock = spot.distance(to: plan.dockPosition)
+        #expect(fromDock >= 30)
+        #expect(fromDock <= 60)
+        // Against the same wall as the dock.
+        #expect(abs(spot.x - plan.dockPosition.x) < CameraScene.parcelSide)
+    }
+
+    @Test func theParcelSpotIsInsideNoFurniture() {
+        let plan = FloorPlan.standard
+        let half = CameraScene.parcelSide / 2
+        let box = HomeRect(x: plan.parcelPosition.x - half, y: plan.parcelPosition.y - half,
+                           width: 2 * half, height: 2 * half)
+        for piece in plan.furniture {
+            let f = piece.footprint
+            let overlaps = box.minX < f.maxX && f.minX < box.maxX && box.minY < f.maxY && f.minY < box.maxY
+            #expect(!overlaps, "the parcel overlaps the \(piece.kind)")
+        }
+    }
+
+    @Test(arguments: [Set<RoomKind>(), [.livingRoom], [.livingRoom, .kitchen], [.livingRoom, .bedroom],
+                      Set(RoomKind.allCases)])
+    func closingRoomsKeepsTheParcelSpot(open: Set<RoomKind>) {
+        #expect(FloorPlan.standard.opening(only: open).parcelPosition == FloorPlan.standard.parcelPosition)
+    }
+
+    // MARK: - When it shows
+
+    @Test func noParcelWaitsWhileMessRemains() {
+        let world = HomeWorld()
+        world.driveOff()
+        run(world, for: 1)
+        #expect(!world.isAllClean)
+        #expect(world.parcelSpot == nil)
+        #expect(world.parcelScale == 0)
+        #expect(world.timeSinceAllClean == nil)
+    }
+
+    @Test func catchingTheLastMessPutsTheParcelBesideTheDockAndPopsItIn() {
+        let world = home(withMessAt: [HomePoint(x: 150, y: 250)])
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        for _ in 0..<120 where !world.isAllClean {
+            world.tick(dt: frame)
+        }
+        #expect(world.isAllClean)
+        #expect(world.parcelSpot == world.plan.parcelPosition)
+        #expect(world.timeSinceAllClean == 0)
+        #expect(abs(world.parcelScale) < 1e-9)
+
+        world.tick(dt: 0.1)
+        #expect(world.parcelScale > 0)
+        world.tick(dt: 0.2)
+        #expect(abs(world.parcelScale - 1) < 1e-9)
+        world.tick(dt: 5)
+        #expect(abs(world.parcelScale - 1) < 1e-9)
+    }
+
+    @Test func pressingHomeEarlyLeavesNoParcelAndNothingToCelebrate() {
+        let world = home(withMessAt: [HomePoint(x: 526, y: 174)])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(world.sendHome())
+        for _ in 0..<(60 * 30) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(world.parcelSpot == nil)
+        }
+        #expect(world.isDocked)
+        #expect(world.parcelSpot == nil)
+        #expect(world.timeSinceAllClean == nil)
+    }
+
+    @Test func aHomeWithNoMessHasItsParcelWaitingAndNoCelebration() {
+        let world = home(withMessAt: [])
+        #expect(world.parcelSpot == world.plan.parcelPosition)
+        #expect(world.parcelScale == 1)
+        #expect(!SparkleSweep.isShowing(at: world.timeSinceAllClean ?? 0))
+    }
+
+    // MARK: - It is only a picture
+
+    @Test func theParcelDoesNotBlockTheRobot() {
+        let world = home(withMessAt: [])
+        #expect(!world.isBlocked(at: world.plan.parcelPosition))
+    }
+
+    @Test(arguments: [HomePoint(x: 60, y: 200), HomePoint(x: 250, y: 300), HomePoint(x: 400, y: 260)])
+    func theRouteHomeIsTheSameBeforeAndAfterTheLastMessIsCaught(start: HomePoint) {
+        let mess = HomePoint(x: 150, y: 250)
+        let world = home(withMessAt: [mess])
+        world.place(at: start, heading: 0)
+        let before = world.route(to: world.plan.dockPosition)
+        #expect(before != nil)
+        #expect(world.parcelSpot == nil)
+
+        world.place(at: mess, heading: 0)
+        world.tick(dt: frame)
+        #expect(world.parcelSpot != nil)
+
+        world.place(at: start, heading: 0)
+        #expect(world.route(to: world.plan.dockPosition) == before)
+    }
+
+    @Test func theTripHomeWithTheParcelWaitingDocksExactlyOnTheDock() {
+        let world = home(withMessAt: [HomePoint(x: 150, y: 250)])
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        run(world, for: 1)
+        #expect(world.parcelSpot != nil)
+        for _ in 0..<(60 * 30) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(!world.isBlocked(at: world.robotPosition))
+        }
+        #expect(world.isDocked)
+        #expect(world.robotPosition == world.plan.dockPosition)
+        #expect(world.heading == world.plan.dockHeading)
     }
 }

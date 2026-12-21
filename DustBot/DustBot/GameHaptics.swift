@@ -15,7 +15,7 @@ enum HapticMoment: CaseIterable, Equatable {
     case start
     /// One or more messes picked up in the same moment, with mess still left.
     case messCleaned
-    /// The last mess picked up, with the chime.
+    /// The last mess picked up, with the tune.
     case lastMess
     /// The robot bumped into something it was not already running along.
     case bump

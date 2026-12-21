@@ -3,6 +3,7 @@
 //  DustBotTests
 //
 
+import Foundation
 import Testing
 @testable import DustBot
 
@@ -119,3 +120,45 @@ struct HomeAgainTests {
         #expect(Set(symbols).count == Sticker.allCases.count)
     }
 }
+
+struct SparkleSweepTests {
+
+    @Test func theSparklesLastAboutASecondAndAHalf() {
+        #expect(SparkleSweep.isShowing(at: 0))
+        #expect(SparkleSweep.isShowing(at: 1.4))
+        #expect(!SparkleSweep.isShowing(at: 1.5))
+        #expect(!SparkleSweep.isShowing(at: 10))
+    }
+
+    @Test(arguments: [false, true])
+    func everySparkleShowsThenFadesAway(reduceMotion: Bool) {
+        for index in SparkleSweep.spots.indices {
+            #expect(SparkleSweep.opacity(of: index, at: 0.8, reduceMotion: reduceMotion) > 0.5)
+            #expect(SparkleSweep.opacity(of: index, at: SparkleSweep.duration, reduceMotion: reduceMotion) == 0)
+        }
+    }
+
+    @Test func theSparklesSweepInFromTheLeft() {
+        let leftmost = SparkleSweep.spots.indices.min { SparkleSweep.spots[$0].x < SparkleSweep.spots[$1].x }!
+        let rightmost = SparkleSweep.spots.indices.max { SparkleSweep.spots[$0].x < SparkleSweep.spots[$1].x }!
+        #expect(SparkleSweep.opacity(of: leftmost, at: 0.15, reduceMotion: false)
+                > SparkleSweep.opacity(of: rightmost, at: 0.15, reduceMotion: false))
+    }
+
+    @Test func withReduceMotionTheSparklesNeverMove() {
+        for index in SparkleSweep.spots.indices {
+            let start = SparkleSweep.position(of: index, at: 0, reduceMotion: true)
+            #expect(SparkleSweep.position(of: index, at: 1.2, reduceMotion: true) == start)
+        }
+    }
+
+    @Test func theSparklesStayOnTheScreenAsTheyDrift() {
+        for index in SparkleSweep.spots.indices {
+            for elapsed in stride(from: 0.0, through: SparkleSweep.duration, by: 0.1) {
+                let spot = SparkleSweep.position(of: index, at: elapsed, reduceMotion: false)
+                #expect(spot.x > 0 && spot.x < 1 && spot.y > 0 && spot.y < 1)
+            }
+        }
+    }
+}
+

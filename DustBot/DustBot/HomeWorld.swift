@@ -158,6 +158,10 @@ struct FloorPlan: Equatable {
     let dockPosition: HomePoint
     /// The way the robot faces when it sits on its dock.
     let dockHeading: Double
+    /// Where the parcel waits once the last mess is caught: on the floor
+    /// beside the dock, against the same wall, clear of the robot's way onto
+    /// the dock. It is only a picture; the robot never bumps into it.
+    let parcelPosition: HomePoint
     let messPositions: [HomePoint]
 
     /// The home in docs/mockups/map-view.html, moved so its top-left corner is
@@ -210,6 +214,8 @@ struct FloorPlan: Equatable {
             ],
             dockPosition: HomePoint(x: 24, y: 301),
             dockHeading: 0,
+            // 45 cm along the left wall from the dock, toward the room.
+            parcelPosition: HomePoint(x: 20, y: 256),
             messPositions: [
                 // Living room, by the coffee table and the bedroom doorway.
                 HomePoint(x: 196, y: 90), HomePoint(x: 208, y: 100), HomePoint(x: 188, y: 102),
@@ -252,6 +258,7 @@ struct FloorPlan: Equatable {
             furniture: furniture,
             dockPosition: dockPosition,
             dockHeading: dockHeading,
+            parcelPosition: parcelPosition,
             messPositions: messPositions.filter { spot in
                 room(containing: spot).map { open.contains($0.kind) } ?? true
             }
@@ -272,7 +279,8 @@ struct FloorPlan: Equatable {
 ///
 /// The robot catches mess under it and, with nothing solid in between, mess
 /// just ahead of it, which then slides into its front and shrinks away.
-/// Cleaning the last mess ends the clean: the robot sets off home by itself.
+/// Cleaning the last mess ends the clean: the robot sets off home by itself,
+/// and from then on a parcel waits beside the dock.
 /// The player can still take the stick and drive on, and once the stick has
 /// been left alone for a few seconds it sets off home again. While mess
 /// remains but none has been picked up for a while, the leftovers are hinted.
@@ -385,6 +393,12 @@ final class HomeWorld {
     /// How long the robot has driven freely with the stick alone and no mess
     /// left. Reaching `restBeforeHome` sends it home.
     private var restTime: TimeInterval = 0
+    /// How long it has been since the last mess was caught, or nil while
+    /// mess remains.
+    private(set) var timeSinceAllClean: TimeInterval?
+
+    /// How long the waiting parcel takes to pop in beside the dock.
+    static let parcelPopDuration: TimeInterval = 0.25
 
     init(plan: FloorPlan = .standard) {
         self.plan = plan
@@ -395,6 +409,9 @@ final class HomeWorld {
         self.robotPosition = plan.dockPosition
         self.heading = plan.dockHeading
         self.messes = plan.messPositions.enumerated().map { Mess(id: $0.offset, position: $0.element) }
+        // A home with no mess at all has its parcel already waiting, and
+        // nothing was caught there to celebrate.
+        self.timeSinceAllClean = messes.isEmpty ? .infinity : nil
     }
 
     /// The robot's speed right now: the drive speed whenever it is off its dock.
@@ -408,6 +425,22 @@ final class HomeWorld {
     /// Whether the leftover mess should be pointed out: some remains and none
     /// has been picked up for `hintDelay`.
     var isHintShowing: Bool { !isAllClean && timeSinceLastPickUp >= Self.hintDelay }
+
+    /// Where the parcel waits beside the dock, or nil while mess remains.
+    /// Nothing drives around it or bumps into it.
+    var parcelSpot: HomePoint? { isAllClean ? plan.parcelPosition : nil }
+
+    /// How large the waiting parcel is drawn, as a share of its full size: 0
+    /// while mess remains, then popping up over `parcelPopDuration` with a
+    /// small overshoot and settling at 1.
+    var parcelScale: Double {
+        guard let elapsed = timeSinceAllClean else { return 0 }
+        let progress = min(max(elapsed / Self.parcelPopDuration, 0), 1)
+        // Ease out with a little overshoot, landing exactly on 1.
+        let overshoot = 1.7
+        let t = progress - 1
+        return 1 + (overshoot + 1) * t * t * t + overshoot * t * t
+    }
 
     /// The points the robot is still to pass on its way, empty when driving freely.
     var plannedRoute: [HomePoint] {
@@ -497,6 +530,7 @@ final class HomeWorld {
     func tick(dt: TimeInterval) {
         guard dt > 0 else { return }
         advancePickUps(by: dt)
+        if let elapsed = timeSinceAllClean { timeSinceAllClean = elapsed + dt }
         guard driving != .docked else { return }
         let messesBefore = messes.count
         timeSinceLastPickUp += dt
@@ -511,7 +545,10 @@ final class HomeWorld {
         if messes.count < messesBefore {
             timeSinceLastPickUp = 0
             restTime = 0
-            if isAllClean { sendHome() }
+            if isAllClean {
+                timeSinceAllClean = 0
+                sendHome()
+            }
         } else {
             headHomeIfLeftAlone(for: dt)
         }

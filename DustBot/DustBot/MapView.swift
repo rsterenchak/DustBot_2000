@@ -72,7 +72,9 @@ enum MapTouch {
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
 /// cleaned floor as a pale band, with the robot at the end of it. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
-/// left the home button glows teal.
+/// left the home button glows teal. Catching the last mess sweeps sparkles
+/// across the view, under the controls, and pops the reward parcel in beside
+/// the dock, ringed in teal.
 ///
 /// Touching a floor spot rings it in teal and the robot drives a dotted route
 /// there. Top left, the home button sends the robot back to its dock; top
@@ -107,6 +109,8 @@ struct MapView: View {
                     .accessibilityLabel("Map of the home")
                     .accessibilityAddTraits(.isImage)
 
+                CelebrationSparkles(elapsed: world.timeSinceAllClean)
+
                 HStack(alignment: .top) {
                     homeButton
                     Spacer()
@@ -135,7 +139,9 @@ struct MapView: View {
             pickUps: world.pickUpFlights,
             cleaned: world.cleanedCells,
             route: world.plannedRoute,
-            destination: MapTouch.destination(in: world)
+            destination: MapTouch.destination(in: world),
+            parcel: world.parcelSpot,
+            parcelScale: world.parcelScale
         )
         return TimelineView(.animation(paused: !hint)) { timeline in
             let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
@@ -203,11 +209,15 @@ private struct MapScene {
     let cleaned: Set<FloorCell>
     let route: [HomePoint]
     let destination: HomePoint?
+    /// Where the reward parcel waits, or nil while mess remains.
+    let parcel: HomePoint?
+    /// How far the parcel has popped in, from 0 to 1.
+    let parcelScale: Double
 }
 
 /// Draws the home from above in home points, as in docs/mockups/map-view.html:
 /// floors, the rug, mess, the cleaned band, furniture, walls, the dock, the
-/// route and its ring, and the robot on top. Closed rooms are drawn as
+/// waiting parcel, the route and its ring, and the robot on top. Closed rooms are drawn as
 /// `ClosedRoomArt` describes. Home again borrows it to draw one room on its
 /// own.
 enum MapArt {
@@ -229,6 +239,10 @@ enum MapArt {
             ClosedRoomArt.drawDoor(from: point(doorway.span.start), to: point(doorway.span.end), width: 6, in: context)
         }
         drawDock(at: scene.plan.dockPosition, in: context)
+        if let parcel = scene.parcel {
+            ParcelMarkArt.draw(at: point(parcel), side: CameraScene.parcelSide * scene.parcelScale,
+                               lineWidth: 3, in: context)
+        }
         drawRoute(from: scene.robot, through: scene.route, in: context)
         if let destination = scene.destination {
             drawRing(at: destination, in: context)
@@ -513,6 +527,32 @@ enum MapArt {
     private static func vertical(_ gradient: Gradient, _ frame: CGRect) -> GraphicsContext.Shading {
         .linearGradient(gradient, startPoint: CGPoint(x: frame.midX, y: frame.minY),
                         endPoint: CGPoint(x: frame.midX, y: frame.maxY))
+    }
+}
+
+/// How the Map view and the mini map draw the reward parcel waiting beside the
+/// dock: a small square of Home again's cardboard with its pale tape strip,
+/// inside a teal ring.
+enum ParcelMarkArt {
+    /// Draws the parcel centred on `centre`, `side` across, with lines
+    /// `lineWidth` thick. Draws nothing at no size.
+    static func draw(at centre: CGPoint, side: Double, lineWidth: Double, in context: GraphicsContext) {
+        guard side > 0 else { return }
+        let box = CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side)
+        let ringRadius = side * 0.8
+        let ring = Path(ellipseIn: CGRect(x: centre.x - ringRadius, y: centre.y - ringRadius,
+                                          width: 2 * ringRadius, height: 2 * ringRadius))
+        context.fill(ring, with: .color(Color.accentTeal.opacity(0.2)))
+        context.stroke(ring, with: .color(.accentTeal), lineWidth: lineWidth)
+        let corner = side * 0.12
+        context.fill(Path(roundedRect: box, cornerRadius: corner), with: .linearGradient(
+            Gradient(colors: [Color(hex: ParcelColours.cardboardTop), Color(hex: ParcelColours.cardboardBottom)]),
+            startPoint: CGPoint(x: box.midX, y: box.minY), endPoint: CGPoint(x: box.midX, y: box.maxY)
+        ))
+        context.fill(Path(CGRect(x: box.midX - side * 0.08, y: box.minY, width: side * 0.16, height: side)),
+                     with: .color(Color(hex: ParcelColours.tape)))
+        context.stroke(Path(roundedRect: box, cornerRadius: corner),
+                       with: .color(Color(hex: ParcelColours.edge)), lineWidth: lineWidth * 0.5)
     }
 }
 
