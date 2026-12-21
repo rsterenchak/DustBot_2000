@@ -4,6 +4,7 @@
 //
 
 import CoreGraphics
+import Foundation
 import Testing
 @testable import DustBot
 
@@ -160,5 +161,28 @@ struct MapTests {
         MapTouch.send(world, to: second)
 
         #expect(MapTouch.destination(in: world) == second)
+    }
+
+    // MARK: - The dock's pulse
+
+    @Test func theDockRingStartsJustOutsideTheDockAndGrowsAndFadesLikeTheMessHint() {
+        let corner = DockPulse.mapDockSize.length / 2
+        #expect(DockPulse.mapRadius(at: 0) > corner)
+        #expect(abs(DockPulse.mapRadius(at: 1) - DockPulse.mapRadius(at: 0) - 18) < 1e-9)
+        #expect(DockPulse.miniMapRadius(at: 1) > DockPulse.miniMapRadius(at: 0))
+        #expect(DockPulse.opacity(at: 0) == 1)
+        #expect(DockPulse.opacity(at: 1) == 0)
+    }
+
+    @Test func theDockRingIsCentredOnTheDockTheMapDraws() {
+        let centre = DockPulse.mapCentre(of: plan)
+        #expect(centre.y == plan.dockPosition.y)
+        #expect(abs(centre.x - (plan.dockPosition.x - 5)) < 1e-9)
+    }
+
+    @Test func theDockRingKeepsTimeWithTheButtonAndHoldsStillWithReduceMotion() {
+        let time = Date(timeIntervalSinceReferenceDate: MessPulse.period * 3.3)
+        #expect(DockPulse.progress(at: time, still: false) == MessPulse.progress(at: time))
+        #expect(DockPulse.progress(at: time, still: true) == 0)
     }
 }

@@ -528,6 +528,17 @@ final class HomeWorld {
     /// has been picked up for `hintDelay`.
     var isHintShowing: Bool { !isAllClean && timeSinceLastPickUp >= Self.hintDelay }
 
+    /// Whether the way home should be pointed out: no mess is left, but the
+    /// robot is neither on its dock nor already on a trip home. While it is,
+    /// the home button and the dock pulse together.
+    var isShowingWayHome: Bool {
+        guard isAllClean else { return false }
+        switch driving {
+        case .free, .route: return true
+        case .home, .docked: return false
+        }
+    }
+
     /// Where the parcel waits beside the dock, or nil while mess remains.
     /// Nothing drives around it or bumps into it.
     var parcelSpot: HomePoint? { isAllClean ? plan.parcelPosition : nil }

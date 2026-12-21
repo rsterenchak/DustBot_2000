@@ -76,6 +76,9 @@ struct SceneSolid: Equatable {
         /// The soft teal glow on the floor under the waiting parcel, drawn
         /// see-through.
         case parcelGlow
+        /// The soft teal glow on the floor under the dock while the way home
+        /// is shown, drawn see-through.
+        case dockGlow
     }
 
     enum Shape: Equatable {
@@ -648,11 +651,45 @@ enum CameraScene {
 
     // MARK: The dock
 
+    /// The dock's length along its heading and its width across it.
+    private static let dockLength = 22.0
+    private static let dockWidth = 46.0
+
+    /// How much wider than the dock the glow under it is.
+    static let dockGlowMargin = 14.0
+    /// How strongly the dock's glow shows with Reduce Motion on, and the
+    /// most it shows at the height of a pulse: as strongly as the parcel's.
+    static let dockGlowStillStrength = 0.45
+    /// The least the dock's glow shows, at the start and end of a pulse.
+    static let dockGlowFaintStrength = 0.12
+
+    /// The middle of the dock on the floor, just behind where the robot parks.
+    private static func dockCentre(of plan: FloorPlan) -> HomePoint {
+        plan.dockPosition - HomePoint(angle: plan.dockHeading) * 5
+    }
+
+    /// The soft teal glow lying on the floor under the dock while the way home
+    /// is shown: a flat round patch centred on the dock and a little wider
+    /// than it, drawn like the glow under the waiting parcel.
+    static func dockGlow(for plan: FloorPlan) -> SceneSolid {
+        let diameter = max(dockLength, dockWidth) + dockGlowMargin
+        return solid(.dockGlow, .cylinder, dockCentre(of: plan), width: diameter, depth: diameter,
+                     from: 0.05, to: 0.35, Colours.glow)
+    }
+
+    /// How strongly the dock's glow shows at `progress` through its pulse:
+    /// faint at the start, swelling to `dockGlowStillStrength` halfway and
+    /// fading back by the end, so one pulse runs smoothly into the next.
+    static func dockGlowStrength(at progress: Double) -> Double {
+        let swell = sin(Double.pi * min(max(progress, 0), 1))
+        return dockGlowFaintStrength + (dockGlowStillStrength - dockGlowFaintStrength) * swell
+    }
+
     /// A low graphite block with a white top, set just behind where the robot
     /// parks as the Map view draws it, so the robot sits over its front.
     private static func dock(for plan: FloorPlan) -> [SceneSolid] {
-        let centre = plan.dockPosition - HomePoint(angle: plan.dockHeading) * 5
-        let length = 22.0, width = 46.0, body = 8.0, top = 1.0
+        let centre = dockCentre(of: plan)
+        let length = dockLength, width = dockWidth, body = 8.0, top = 1.0
         return [
             SceneSolid(kind: .dock, shape: .box, centre: ScenePoint(centre, height: body / 2),
                        size: ScenePoint(x: length, y: body, z: width), yaw: plan.dockHeading, colour: Colours.dock),
