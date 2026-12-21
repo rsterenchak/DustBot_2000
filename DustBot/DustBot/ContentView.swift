@@ -22,7 +22,7 @@ import SwiftUI
 /// robot back by itself and is celebrated: a tune, sparkles across the view
 /// and the success vibration, together and once, and from then on the reward
 /// parcel waits beside the dock in both views. Every docking earns exactly one reward, which Home
-/// again reveals from a parcel. A room earned is open from the next clean on,
+/// again reveals from a parcel and shows changing the home or the robot. A room earned is open from the next clean on,
 /// and a model or colour earned is picked for the next build once the player
 /// goes on from Home again.
 ///
@@ -37,6 +37,9 @@ struct ContentView: View {
     @State private var world = HomeWorld()
     /// What the last clean earned, shown on Home again.
     @State private var reward: Reward?
+    /// What that reward changes on Home again, from the collection before it
+    /// was awarded.
+    @State private var rewardChange = RewardChange.nothing
 
     var body: some View {
         ZStack {
@@ -70,6 +73,7 @@ struct ContentView: View {
                 if let reward {
                     HomeAgainView(
                         reward: reward,
+                        change: rewardChange,
                         model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
                         colour: collection.state.selectedColour,
                         onGoOn: finishClean
@@ -88,7 +92,10 @@ struct ContentView: View {
             guard docked && isCleaning else { return }
             GameAudio.shared.windDownMotor()
             GameHaptics.shared.play(.docking)
-            reward = collection.awardNext()
+            let before = collection.state
+            let earned = collection.awardNext()
+            rewardChange = RewardChange.of(earned, before: before)
+            reward = earned
             flow.returnHome()
         }
         .onChange(of: isCleaning) { _, cleaning in

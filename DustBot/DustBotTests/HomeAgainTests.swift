@@ -3,10 +3,12 @@
 //  DustBotTests
 //
 
+import CoreGraphics
 import Foundation
 import Testing
 @testable import DustBot
 
+@MainActor
 struct HomeAgainTests {
 
     /// Every reward the game can hand out, including every sticker.
@@ -56,6 +58,167 @@ struct HomeAgainTests {
         reveal.timePassed(.seconds(6))
         let lateTap = reveal.tap()
         #expect(!lateTap)
+    }
+
+    // MARK: After the opening
+
+    private var kitchenJoins: RewardChange { .roomJoins(.kitchen, ownedBefore: [.livingRoom]) }
+
+    @Test(arguments: [false, true])
+    func aRewardThatChangesSomethingLiftsFliesChangesThenIsInPlace(byTap: Bool) {
+        var reveal = ParcelReveal(change: kitchenJoins)
+        if byTap { reveal.tap() } else { reveal.timePassed(.seconds(6)) }
+        var steps = [reveal.step]
+        while reveal.advance() { steps.append(reveal.step) }
+        #expect(steps == [.lifted, .flying, .changing, .inPlace])
+    }
+
+    @Test func theStepsOnlyGoForward() {
+        var reveal = ParcelReveal(change: .recolour(shape: .round, from: .charcoal, to: .white))
+        let movedWhileClosed = reveal.advance()
+        #expect(!movedWhileClosed)
+        #expect(reveal.step == .closed)
+        reveal.tap()
+        var last = reveal.step
+        for _ in 0..<10 {
+            reveal.advance()
+            reveal.tap()
+            reveal.timePassed(.seconds(60))
+            #expect(reveal.step >= last)
+            last = reveal.step
+        }
+        #expect(reveal.step == .inPlace)
+    }
+
+    @Test func theArrowWaitsUntilTheRewardIsInPlace() {
+        var reveal = ParcelReveal(change: .newModel(from: .round, to: .squareFront, colour: .charcoal))
+        reveal.tap()
+        #expect(reveal.isOpen)
+        while reveal.step != .inPlace {
+            #expect(!reveal.canGoOn, "the arrow showed at \(reveal.step)")
+            reveal.advance()
+        }
+        #expect(reveal.canGoOn)
+    }
+
+    @Test func theRewardIsInPlaceAboutTwoSecondsAfterTheParcelOpens() {
+        #expect(ParcelReveal.holdDuration == .seconds(1))
+        #expect(ParcelReveal.flightDuration == .milliseconds(600))
+        #expect(ParcelReveal.changeDuration == .milliseconds(500))
+        var reveal = ParcelReveal(change: kitchenJoins)
+        reveal.tap()
+        var total = Duration.zero
+        while let pause = ParcelReveal.pause(in: reveal.step) {
+            total += pause
+            reveal.advance()
+        }
+        #expect(reveal.canGoOn)
+        #expect(total >= .milliseconds(1800) && total <= .milliseconds(2400))
+        #expect(ParcelReveal.pause(in: .closed) == nil)
+    }
+
+    @Test func theCardShowsWhileLiftedAndLeavesWhenItFlies() {
+        var reveal = ParcelReveal(change: kitchenJoins)
+        #expect(!reveal.isCardShowing)
+        reveal.tap()
+        #expect(reveal.isCardShowing)
+        reveal.advance()
+        #expect(!reveal.isCardShowing)
+        reveal.advance()
+        reveal.advance()
+        #expect(!reveal.isCardShowing)
+    }
+
+    @Test func aStickerRevealsAsBeforeWithTheArrowAtOnce() {
+        var reveal = ParcelReveal(change: .nothing)
+        reveal.tap()
+        #expect(reveal.step == .inPlace)
+        #expect(reveal.canGoOn)
+        #expect(reveal.isCardShowing)
+        let movedOn = reveal.advance()
+        #expect(!movedOn)
+    }
+
+    // MARK: What each reward changes
+
+    @Test func earningTheKitchenJoinsItToTheLivingRoom() {
+        let change = RewardChange.of(.room(.kitchen), before: .starting)
+        #expect(change == .roomJoins(.kitchen, ownedBefore: [.livingRoom]))
+    }
+
+    @Test func earningTheBedroomJoinsItToEveryRoomOwnedBefore() {
+        var before = CollectionState.starting
+        before.rooms = [.livingRoom, .kitchen]
+        #expect(RewardChange.of(.room(.bedroom), before: before)
+                == .roomJoins(.bedroom, ownedBefore: [.livingRoom, .kitchen]))
+    }
+
+    @Test func earningAColourRepaintsTheRobotUsedInTheClean() {
+        var before = CollectionState.starting
+        before.models.append(RobotCatalog.compact.id)
+        before.selectedModel = RobotCatalog.compact.id
+        let change = RewardChange.of(.colour(.teal), before: before)
+        #expect(change == .recolour(shape: .compact, from: .charcoal, to: .teal))
+        #expect(change.robotBefore(shape: .round, colour: .red) == (.compact, .charcoal))
+        #expect(change.robotAfter(shape: .round, colour: .red) == (.compact, .teal))
+    }
+
+    @Test func earningAModelSwapsTheRobotInTheCurrentColour() {
+        var before = CollectionState.starting
+        before.colours.append(.red)
+        before.selectedColour = .red
+        let change = RewardChange.of(.model(RobotCatalog.squareFront.id), before: before)
+        #expect(change == .newModel(from: .round, to: .squareFront, colour: .red))
+        #expect(change.robotBefore(shape: .compact, colour: .white) == (.round, .red))
+        #expect(change.robotAfter(shape: .compact, colour: .white) == (.squareFront, .red))
+    }
+
+    @Test func aStickerChangesNothing() {
+        for sticker in Sticker.allCases {
+            let change = RewardChange.of(.sticker(sticker), before: .starting)
+            #expect(change == .nothing)
+            #expect(change.robotAfter(shape: .round, colour: .blue) == (.round, .blue))
+        }
+    }
+
+    @Test func everyRewardMapsToTheChangeOfItsKind() {
+        for reward in everyReward {
+            let change = RewardChange.of(reward, before: .starting)
+            switch (reward, change) {
+            case (.room(let room), .roomJoins(let kind, let owned)):
+                #expect(kind == room.kind)
+                #expect(!owned.contains(kind))
+            case (.colour(let colour), .recolour(_, _, let to)):
+                #expect(to == colour)
+            case (.model(let id), .newModel(_, let to, _)):
+                #expect(to == RobotCatalog.model(id: id)?.bodyShape)
+            case (.sticker, .nothing):
+                break
+            default:
+                Issue.record("\(reward) maps to \(change)")
+            }
+        }
+    }
+
+    @Test func theRobotOnTheDockIsUnchangedUntilTheChangePlays() {
+        // The view is handed the model and colour from before the award, and
+        // the before-picture always matches what cleaned.
+        let collection = PlayerCollection(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("collection.json"))
+        while true {
+            let before = collection.state
+            let model = RobotCatalog.model(id: before.selectedModel) ?? RobotCatalog.round
+            let reward = collection.awardNext()
+            let change = RewardChange.of(reward, before: before)
+            let shown = change.robotBefore(shape: model.bodyShape, colour: before.selectedColour)
+            #expect(shown == (model.bodyShape, before.selectedColour))
+            collection.selectEarned(reward)
+            let picked = RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round
+            let after = change.robotAfter(shape: model.bodyShape, colour: before.selectedColour)
+            #expect(after == (picked.bodyShape, collection.state.selectedColour),
+                    "going on after \(reward) builds a different robot than was shown")
+            if case .sticker = reward { break }
+        }
     }
 
     // MARK: Spoken names
@@ -118,6 +281,98 @@ struct HomeAgainTests {
         }
         #expect(!symbols.contains(""))
         #expect(Set(symbols).count == Sticker.allCases.count)
+    }
+}
+
+@MainActor
+struct HomeAgainLayoutTests {
+
+    private static let screens: [CGSize] = [
+        CGSize(width: 568, height: 320), CGSize(width: 667, height: 375), CGSize(width: 844, height: 390),
+        CGSize(width: 932, height: 430), CGSize(width: 1194, height: 834),
+    ]
+
+    @Test(arguments: screens)
+    func thePlanSitsUpperRightClearOfTheCardAndTheArrow(size: CGSize) {
+        let layout = HomeAgainLayout(size: size)
+        let plan = layout.planCardFrame
+        #expect(plan.width > 0 && plan.height > 0)
+        #expect(plan.minY >= 0 && plan.maxX <= size.width)
+        #expect(plan.midX > size.width / 2 && plan.midY < size.height / 2)
+        #expect(!plan.intersects(layout.cardFrame))
+        #expect(!plan.intersects(layout.arrowFrame))
+        #expect(plan.contains(layout.planFrame))
+    }
+
+    @Test(arguments: screens)
+    func everyRoomLiesInsideThePlan(size: CGSize) {
+        let layout = HomeAgainLayout(size: size)
+        for kind in RoomKind.allCases {
+            let room = layout.roomFrame(kind)
+            #expect(room.width > 0)
+            #expect(layout.planFrame.insetBy(dx: -0.5, dy: -0.5).contains(room))
+        }
+    }
+
+    @Test func eachChangeLandsWhereItBelongs() {
+        let layout = HomeAgainLayout(size: CGSize(width: 844, height: 390))
+        let kitchen = layout.roomFrame(.kitchen)
+        let room = layout.landing(for: .roomJoins(.kitchen, ownedBefore: [.livingRoom]))!
+        #expect(kitchen.contains(CGPoint(x: room.midX, y: room.midY)))
+        #expect(room.width < layout.cardSide)
+        let colour = layout.landing(for: .recolour(shape: .round, from: .charcoal, to: .white))!
+        #expect(CGPoint(x: colour.midX, y: colour.midY) == layout.robotCentre)
+        let model = layout.landing(for: .newModel(from: .round, to: .compact, colour: .charcoal))!
+        #expect(layout.dockFrame.contains(CGPoint(x: model.midX, y: model.midY)))
+        #expect(layout.landing(for: .nothing) == nil)
+    }
+
+    @Test func theCardFliesAlongAGentleArcFromTheParcelToItsLanding() {
+        let start = CGPoint(x: 500, y: 200)
+        let end = CGPoint(x: 150, y: 195)
+        #expect(HomeAgainLayout.flightPoint(from: start, to: end, progress: 0) == start)
+        let arrived = HomeAgainLayout.flightPoint(from: start, to: end, progress: 1)
+        #expect(abs(arrived.x - end.x) < 0.001 && abs(arrived.y - end.y) < 0.001)
+        let middle = HomeAgainLayout.flightPoint(from: start, to: end, progress: 0.5)
+        #expect(middle.y < min(start.y, end.y), "the arc rises above the straight line")
+        #expect(middle.y > min(start.y, end.y) - 0.3 * 350, "the arc is gentle")
+        var lastX = start.x
+        for step in 1...20 {
+            let x = HomeAgainLayout.flightPoint(from: start, to: end, progress: Double(step) / 20).x
+            #expect(x <= lastX)
+            lastX = x
+        }
+    }
+
+    @Test func theNewRobotSettlesWithASmallBounce() {
+        #expect(HomeAgainLayout.settleScale(0) < 1)
+        let peak = (0...20).map { HomeAgainLayout.settleScale(Double($0) / 20) }.max()!
+        #expect(peak > 1 && peak < 1.1)
+        #expect(HomeAgainLayout.settleScale(1) == 1)
+    }
+
+    @Test func theJoinedRoomFlashesThenFades() {
+        #expect(HomeAgainLayout.flash(at: -0.1) == 0)
+        #expect(HomeAgainLayout.flash(at: 0.15) == 1)
+        #expect(HomeAgainLayout.flash(at: 0.6) > 0)
+        #expect(HomeAgainLayout.flash(at: HomeAgainLayout.flashDuration) == 0)
+    }
+}
+
+struct DoorSwingTests {
+
+    @Test func aDoorSwingsIntoTheRoomItLeadsTo() {
+        // The kitchen doorway: a vertical gap on the wall at x 300, the
+        // kitchen to its right.
+        let hinge = CGPoint(x: 300, y: 58)
+        let end = CGPoint(x: 300, y: 108)
+        let kitchen = CGPoint(x: 432, y: 79)
+        let open = ClosedRoomArt.swing(from: hinge, to: end, by: .pi / 2, toward: kitchen)
+        #expect(abs(open.x - 350) < 0.001 && abs(open.y - 58) < 0.001)
+        let shut = ClosedRoomArt.swing(from: hinge, to: end, by: 0, toward: kitchen)
+        #expect(abs(shut.x - end.x) < 0.001 && abs(shut.y - end.y) < 0.001)
+        let living = CGPoint(x: 150, y: 173)
+        #expect(ClosedRoomArt.swing(from: hinge, to: end, by: .pi / 2, toward: living).x < 300)
     }
 }
 

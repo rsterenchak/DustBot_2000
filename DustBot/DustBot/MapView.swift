@@ -219,7 +219,7 @@ private struct MapScene {
 /// floors, the rug, mess, the cleaned band, furniture, walls, the dock, the
 /// waiting parcel, the route and its ring, and the robot on top. Closed rooms are drawn as
 /// `ClosedRoomArt` describes. Home again borrows it to draw one room on its
-/// own.
+/// own, and the whole home with a room joining it.
 enum MapArt {
     /// Draws one frame. `pulse` is how far through its pulse the hint ring
     /// around leftover mess is, or nil when the hint is not showing.
@@ -264,6 +264,56 @@ enum MapArt {
             drawFurniture(piece, in: context)
         }
         context.stroke(Path(frame), with: .color(Color(hex: 0x2A2F36)), lineWidth: 18)
+    }
+
+    /// Draws the whole home with nothing in it but its rooms, furniture, walls,
+    /// closed doors and dock, as Home again's small plan shows it. `joining`
+    /// is a closed room that is opening: `progress` from 0 to 1 brings in its
+    /// floor and furniture over the grey and opens its door, swinging it into
+    /// the room when `swingsDoor` is set and fading it otherwise. `flash`
+    /// from 0 to 1 is how strongly the joining room's edge glows teal.
+    static func drawHome(_ plan: FloorPlan, joining: RoomKind?, progress: Double, swingsDoor: Bool,
+                         flash: Double, in context: GraphicsContext) {
+        drawFloors(plan, in: context)
+        for piece in plan.furniture where !ClosedRoomArt.isHidden(piece, in: plan) {
+            drawFurniture(piece, in: context)
+        }
+        let room = joining.flatMap { kind in plan.rooms.first { $0.kind == kind } }
+        if let room, progress > 0 {
+            var layer = context
+            layer.opacity = min(1, progress)
+            layer.clip(to: Path(rect(room.frame)))
+            drawFloor(of: room, in: layer)
+            for piece in plan.furniture where plan.room(containing: piece.footprint.center)?.kind == room.kind {
+                drawFurniture(piece, in: layer)
+            }
+        }
+        drawWalls(plan, in: context)
+        for doorway in plan.closedDoorways {
+            let start = point(doorway.span.start)
+            let end = point(doorway.span.end)
+            guard let room, doorway.room == room.kind else {
+                ClosedRoomArt.drawDoor(from: start, to: end, width: 6, in: context)
+                continue
+            }
+            var door = context
+            if swingsDoor {
+                // The door turns on its hinge at `start` until it stands a
+                // quarter turn into the room, then fades.
+                door.opacity = 1 - max(0, (progress - 0.6) / 0.4)
+                let swung = ClosedRoomArt.swing(from: start, to: end, by: .pi / 2 * min(1, progress),
+                                                toward: point(room.frame.center))
+                ClosedRoomArt.drawDoor(from: start, to: swung, width: 6, in: door)
+            } else {
+                door.opacity = 1 - min(1, progress)
+                ClosedRoomArt.drawDoor(from: start, to: end, width: 6, in: door)
+            }
+        }
+        drawDock(at: plan.dockPosition, in: context)
+        if let room, flash > 0 {
+            context.stroke(Path(rect(room.frame).insetBy(dx: 5, dy: 5)),
+                           with: .color(Color.accentTeal.opacity(min(1, flash))), lineWidth: 10)
+        }
     }
 
     // MARK: Floors
@@ -574,6 +624,21 @@ enum ClosedRoomArt {
         bar.move(to: start)
         bar.addLine(to: end)
         context.stroke(bar, with: .color(door), style: StrokeStyle(lineWidth: width, lineCap: .butt))
+    }
+
+    /// Where the free end of a door hinged at `hinge`, shut with its end at
+    /// `end`, is once it has turned `angle` radians, turning whichever way
+    /// brings it toward `inside`.
+    static func swing(from hinge: CGPoint, to end: CGPoint, by angle: Double, toward inside: CGPoint) -> CGPoint {
+        func turned(_ angle: Double) -> CGPoint {
+            let dx = end.x - hinge.x, dy = end.y - hinge.y
+            return CGPoint(x: hinge.x + dx * cos(angle) - dy * sin(angle),
+                           y: hinge.y + dx * sin(angle) + dy * cos(angle))
+        }
+        let distance = { (p: CGPoint) in hypot(p.x - inside.x, p.y - inside.y) }
+        // Which way is toward the room is told by a full quarter turn.
+        let clockwise = distance(turned(.pi / 2)) < distance(turned(-.pi / 2))
+        return turned(clockwise ? angle : -angle)
     }
 }
 
