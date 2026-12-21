@@ -160,4 +160,148 @@ struct BuildBenchTests {
         #expect(bench.hintSlot(at: start + 61 + BuildBench.hintDelay - 0.1) == nil)
         #expect(bench.hintSlot(at: start + 61 + BuildBench.hintDelay) == 0)
     }
+
+    @Test func theBodyCanBeChangedOnANewBench() {
+        #expect(BuildBench(model: RobotCatalog.round, now: start).canChangeBody)
+    }
+
+    @Test func theBodyCannotBeChangedWhileAPartIsHeld() {
+        let bench = BuildBench(model: RobotCatalog.round, now: start)
+        bench.pickUp(loose(.wheel, in: bench), at: start + 1)
+        #expect(!bench.canChangeBody)
+    }
+
+    @Test func theBodyCannotBeChangedAfterAPartHasSnapped() {
+        let model = RobotCatalog.round
+        let bench = BuildBench(model: model, now: start)
+        let roller = loose(.rollerBrush, in: bench)
+        bench.pickUp(roller, at: start + 1)
+        bench.drop(roller, at: outline(1, of: model), now: start + 2)
+        #expect(!bench.canChangeBody)
+    }
+
+    @Test func theBodyStaysFixedOnceAPartHasBeenPickedUpEvenIfItGoesBack() {
+        let bench = BuildBench(model: RobotCatalog.round, now: start)
+        let wheel = loose(.wheel, in: bench)
+        bench.pickUp(wheel, at: start + 1)
+        #expect(bench.drop(wheel, at: CGPoint(x: 520, y: 150), now: start + 2) == .returned)
+        #expect(!bench.canChangeBody)
+    }
+}
+
+@MainActor
+struct BenchChoicesTests {
+
+    private func state(models: [Int], selected: Int) -> CollectionState {
+        var state = CollectionState.starting
+        state.models = models
+        state.selectedModel = selected
+        return state
+    }
+
+    @Test func aStartingCollectionOffersNoChoices() {
+        #expect(BenchChoices(.starting).models.isEmpty)
+    }
+
+    @Test func theChoicesAreExactlyTheOwnedModelsInCatalogOrderWithThePickedOneMarked() {
+        // Owned out of catalog order, as after a save edited by hand.
+        let choices = BenchChoices(state(models: [1, 3], selected: 3))
+        #expect(choices.models.map(\.model.id) == [RobotCatalog.round.id, RobotCatalog.compact.id])
+        #expect(choices.models.filter(\.isSelected).map(\.model.id) == [RobotCatalog.compact.id])
+        #expect(choices.models.map(\.spokenName) == ["Round robot", "Compact robot"])
+
+        let all = BenchChoices(state(models: [3, 1, 2], selected: 2))
+        #expect(all.models.map(\.model) == RobotCatalog.models)
+        #expect(all.models.filter(\.isSelected).map(\.model.id) == [RobotCatalog.squareFront.id])
+    }
+
+    @Test func aSecondModelEarnedShowsBothWithTheNewOnePicked() {
+        let collection = PlayerCollection(fileURL: FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString).appending(path: "collection.json"))
+        while collection.state.models.count < 2 { collection.selectEarned(collection.awardNext()) }
+        let choices = BenchChoices(collection.state)
+        #expect(choices.models.map(\.model.id) == [RobotCatalog.round.id, RobotCatalog.squareFront.id])
+        #expect(choices.models.filter(\.isSelected).map(\.model.id) == [RobotCatalog.squareFront.id])
+    }
+}
+
+@MainActor
+struct BenchLayoutTests {
+
+    static let screens = [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390),
+                          CGSize(width: 932, height: 430)]
+
+    @Test(arguments: screens)
+    func withNoChoicesTheMatAndTraySitWhereTheyAlwaysHave(size: CGSize) {
+        let layout = BenchLayout(size: size, choiceCount: 0)
+        let trayWidth = min(280, size.width * 0.34)
+        let diameter = min(size.height - 48, size.width - trayWidth - 72)
+        let matCentreX = 24 + (size.width - trayWidth - 72) / 2
+
+        #expect(layout.choiceFrames.isEmpty)
+        #expect(abs(layout.matFrame.width - diameter) < 0.001)
+        #expect(abs(layout.matFrame.height - diameter) < 0.001)
+        #expect(abs(layout.matFrame.midX - matCentreX) < 0.001)
+        #expect(abs(layout.matFrame.midY - size.height / 2) < 0.001)
+        #expect(abs(layout.benchScale - diameter / 342) < 0.001)
+        #expect(layout.trayFrame == CGRect(x: size.width - 24 - trayWidth, y: 24,
+                                           width: trayWidth, height: size.height - 48))
+    }
+
+    @Test(arguments: screens)
+    func threeChoicesFitInAColumnWithoutOverlappingTheMatOrTray(size: CGSize) {
+        let layout = BenchLayout(size: size, choiceCount: 3)
+        let screen = CGRect(origin: .zero, size: size)
+        #expect(layout.choiceFrames.count == 3)
+
+        for frame in layout.choiceFrames {
+            #expect(screen.contains(frame), "\(frame) leaves \(size)")
+            #expect(frame.width >= BenchLayout.minimumTouch && frame.height >= BenchLayout.minimumTouch)
+            #expect(!frame.intersects(layout.matFrame), "\(frame) overlaps the mat on \(size)")
+            #expect(!frame.intersects(layout.trayFrame), "\(frame) overlaps the tray on \(size)")
+        }
+        for i in layout.choiceFrames.indices {
+            for j in layout.choiceFrames.indices where j > i {
+                #expect(!layout.choiceFrames[i].intersects(layout.choiceFrames[j]))
+            }
+        }
+        #expect(!layout.matFrame.intersects(layout.trayFrame))
+        #expect(screen.contains(layout.matFrame))
+        #expect(layout.matFrame.width > 0)
+
+        // One column at the left edge, centred on the screen's height.
+        #expect(Set(layout.choiceFrames.map(\.midX)).count == 1)
+        let column = layout.choiceFrames[0].union(layout.choiceFrames[2])
+        #expect(abs(column.midY - size.height / 2) < 0.001)
+        #expect(column.maxX < layout.matFrame.minX)
+
+        // The tray does not move for the column.
+        #expect(layout.trayFrame == BenchLayout(size: size, choiceCount: 0).trayFrame)
+    }
+
+    @Test(arguments: screens)
+    func partsStillSnapToTheirOutlinesWithTheColumnShowing(size: CGSize) {
+        for choiceCount in [0, 2, 3] {
+            let layout = BenchLayout(size: size, choiceCount: choiceCount)
+            for model in RobotCatalog.models {
+                let bench = BuildBench(model: model)
+                for (slot, part) in model.parts.enumerated() {
+                    let onScreen = layout.screenPoint(part.outlinePosition)
+                    let id = bench.tray.first { $0.kind == part.kind }!.id
+                    #expect(bench.drop(id, at: layout.benchPoint(onScreen)) == .snapped(slot: slot),
+                            "\(model.bodyShape) slot \(slot) on \(size) with \(choiceCount) choices")
+                }
+                #expect(bench.isComplete)
+            }
+        }
+    }
+
+    @Test(arguments: screens)
+    func theRobotPictureSitsInTheMiddleOfTheMat(size: CGSize) {
+        let layout = BenchLayout(size: size, choiceCount: 3)
+        #expect(abs(layout.robotFrame.midX - layout.matFrame.midX) < 0.001)
+        #expect(abs(layout.robotFrame.midY - layout.matFrame.midY) < 0.001)
+        let centre = layout.benchPoint(CGPoint(x: layout.matFrame.midX, y: layout.matFrame.midY))
+        #expect(abs(centre.x - 150) < 0.001 && abs(centre.y - 150) < 0.001)
+    }
 }

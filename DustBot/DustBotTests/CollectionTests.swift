@@ -221,6 +221,19 @@ struct CollectionTests {
         #expect(collection.state.selectedPlace == .warehouse)
     }
 
+    @Test func aPickedModelIsSavedAndSurvivesAReload() {
+        let url = temporaryFile()
+        let collection = PlayerCollection(fileURL: url)
+        while collection.state.models.count < 2 { collection.selectEarned(collection.awardNext()) }
+        #expect(collection.state.selectedModel == RobotCatalog.squareFront.id)
+
+        collection.selectModel(RobotCatalog.round.id)
+        #expect(PlayerCollection(fileURL: url).state.selectedModel == RobotCatalog.round.id)
+
+        collection.selectModel(RobotCatalog.squareFront.id)
+        #expect(PlayerCollection(fileURL: url).state.selectedModel == RobotCatalog.squareFront.id)
+    }
+
     @Test func aPickedColourAndPlaceAreSavedAndSurviveAReload() {
         let url = temporaryFile()
         let collection = PlayerCollection(fileURL: url)
