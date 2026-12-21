@@ -54,6 +54,9 @@ struct ContentView: View {
             case .buildBench:
                 BuildBenchView(
                     model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                    colour: collection.state.selectedColour,
+                    choices: BenchChoices(collection.state),
+                    onPickModel: collection.selectModel,
                     onComplete: flow.finishBuild
                 )
             case .dock:

@@ -49,6 +49,9 @@ final class BuildBench {
     /// When the player last picked up or let go of a part.
     private(set) var lastActivity: Date
 
+    /// Whether the player has picked up or let go of any part on this bench.
+    private var hasStarted = false
+
     init(model: RobotModel, now: Date = .now) {
         self.model = model
         self.tray = model.parts.enumerated().map { LoosePart(id: $0.offset, kind: $0.element.kind) }
@@ -59,9 +62,16 @@ final class BuildBench {
 
     func isFilled(_ slot: Int) -> Bool { filledSlots.contains(slot) }
 
+    /// Whether another robot's body can still be put on the mat: only before
+    /// the first part is picked up. Once the build has started it stays
+    /// false, even if that part goes back to the tray, so a stray tap can
+    /// never undo the player's work.
+    var canChangeBody: Bool { !hasStarted && filledSlots.isEmpty && heldKind == nil }
+
     /// The player has picked up a part from the tray.
     func pickUp(_ partID: LoosePart.ID, at now: Date = .now) {
         heldKind = tray.first { $0.id == partID }?.kind
+        hasStarted = true
         lastActivity = now
     }
 
@@ -73,6 +83,7 @@ final class BuildBench {
     @discardableResult
     func drop(_ partID: LoosePart.ID, at point: CGPoint, now: Date = .now) -> DropOutcome {
         heldKind = nil
+        hasStarted = true
         lastActivity = now
         guard let index = tray.firstIndex(where: { $0.id == partID }),
               let slot = nearestEmptySlot(of: tray[index].kind, to: point) else {
@@ -106,5 +117,121 @@ final class BuildBench {
 
     private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
         hypot(a.x - b.x, a.y - b.y)
+    }
+}
+
+/// The robots the Build bench offers to build, worked out from the
+/// collection: one for each owned model, in `RobotCatalog.models` order.
+///
+/// With only one model owned there is nothing to choose between, so the list
+/// is empty. Nothing locked or unowned is ever listed.
+struct BenchChoices: Equatable {
+    struct ModelChoice: Equatable {
+        let model: RobotModel
+        let isSelected: Bool
+
+        /// The model's name as Home again says it, the picture's only label.
+        var spokenName: String { ParcelReveal.spokenName(for: .model(model.id)) }
+    }
+
+    let models: [ModelChoice]
+
+    init(_ state: CollectionState) {
+        let models = RobotCatalog.models
+            .filter { state.models.contains($0.id) }
+            .map { ModelChoice(model: $0, isSelected: $0.id == state.selectedModel) }
+        self.models = models.count > 1 ? models : []
+    }
+}
+
+/// Where everything on the Build bench sits for a screen size: the column of
+/// robots to choose from at the left edge, the round mat, and the tray of
+/// loose parts on the right.
+///
+/// With no choices the mat and the tray sit exactly where they always have.
+/// With a column, the tray stays put and the mat gives up only the room the
+/// column needs. Every choice gives a touch area of at least `minimumTouch`
+/// points.
+struct BenchLayout: Equatable {
+    static let minimumTouch: CGFloat = 44
+    /// The space around the edge of the screen and between the mat and tray.
+    static let padding: CGFloat = 24
+    /// The space between neighbouring choices.
+    static let choiceSpacing: CGFloat = 12
+    /// The space between the column and the mat.
+    static let columnGap: CGFloat = 16
+    /// The widest a choice's card grows.
+    static let largestChoice: CGFloat = 64
+    /// The width of the robot picture the parts' positions are given in.
+    static let benchSize: CGFloat = 300
+    /// The mat is 342 points across around a 300-point robot.
+    static let matToRobot: CGFloat = 342 / 300
+
+    let size: CGSize
+    /// The round mat.
+    let matFrame: CGRect
+    /// The area the tray stands in, centred on the screen's height.
+    let trayFrame: CGRect
+    /// The touch area of each choice, top to bottom.
+    let choiceFrames: [CGRect]
+
+    init(size: CGSize, choiceCount: Int) {
+        self.size = size
+        let width = size.width, height = size.height
+        let padding = Self.padding
+        let innerHeight = max(0, height - 2 * padding)
+
+        let trayWidth = min(280, width * 0.34)
+        trayFrame = CGRect(x: width - padding - trayWidth, y: padding, width: trayWidth, height: innerHeight)
+
+        // The mat fills the room left of the tray, centred in it.
+        let matAreaMinX = padding
+        let matAreaMaxX = trayFrame.minX - padding
+        var diameter = max(0, min(innerHeight, matAreaMaxX - matAreaMinX))
+        var matCentreX = (matAreaMinX + matAreaMaxX) / 2
+
+        var choices: [CGRect] = []
+        if choiceCount > 0 {
+            let count = CGFloat(choiceCount)
+            let fit = (innerHeight - (count - 1) * Self.choiceSpacing) / count
+            let side = min(Self.largestChoice, max(Self.minimumTouch, fit))
+            let columnHeight = count * side + (count - 1) * Self.choiceSpacing
+            let top = (height - columnHeight) / 2
+            choices = (0..<choiceCount).map { index in
+                CGRect(x: padding, y: top + CGFloat(index) * (side + Self.choiceSpacing), width: side, height: side)
+            }
+            // Shrink and move the mat only as far as it has to.
+            let freeMinX = padding + side + Self.columnGap
+            diameter = max(0, min(diameter, matAreaMaxX - freeMinX))
+            matCentreX = max(matCentreX, freeMinX + diameter / 2)
+        }
+        choiceFrames = choices
+        matFrame = CGRect(x: matCentreX - diameter / 2, y: height / 2 - diameter / 2,
+                          width: diameter, height: diameter)
+    }
+
+    /// Screen points per bench point.
+    var benchScale: CGFloat { matFrame.width / (Self.benchSize * Self.matToRobot) }
+
+    /// Where the 300 × 300 robot picture sits on screen, in the middle of the mat.
+    var robotFrame: CGRect {
+        let side = Self.benchSize * benchScale
+        return CGRect(x: matFrame.midX - side / 2, y: matFrame.midY - side / 2, width: side, height: side)
+    }
+
+    /// A point on screen, in the robot picture's 300 × 300 coordinates. Off
+    /// the bench altogether when the screen has no room for a mat.
+    func benchPoint(_ location: CGPoint) -> CGPoint {
+        let robot = robotFrame
+        guard robot.width > 0 else { return CGPoint(x: -.infinity, y: -.infinity) }
+        let unit = Self.benchSize / robot.width
+        return CGPoint(x: (location.x - robot.minX) * unit, y: (location.y - robot.minY) * unit)
+    }
+
+    /// A point in the robot picture's 300 × 300 coordinates, on screen.
+    func screenPoint(_ benchPoint: CGPoint) -> CGPoint {
+        let robot = robotFrame
+        let scale = robot.width / Self.benchSize
+        return CGPoint(x: robot.minX + benchPoint.x * scale, y: robot.minY + benchPoint.y * scale)
     }
 }

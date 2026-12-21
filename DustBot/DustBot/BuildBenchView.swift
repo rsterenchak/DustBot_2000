@@ -6,14 +6,24 @@
 import AVFoundation
 import SwiftUI
 
-/// The Build bench: the robot turned over on a round mat on the left, with a
-/// dashed outline for every missing part, and a frosted tray of loose parts on
-/// the right. The player drags each part onto its outline; once every part is
-/// in, `onComplete` runs.
+/// The Build bench: the robot turned over on a round mat, with a dashed
+/// outline for every missing part, and a frosted tray of loose parts on the
+/// right. The player drags each part onto its outline; once every part is in,
+/// `onComplete` runs.
+///
+/// Once more than one model is owned, a column of the owned robots seen from
+/// above stands at the left edge. Tapping one picks it with a click and a
+/// light tap, the teal ring moves to it, and its body and parts replace the
+/// ones on the bench. The column is only for before the build: it fades away
+/// and takes no touches from the moment the first part is picked up.
 ///
 /// Everything on the bench is drawn from the robot's catalog entry, so any
 /// model works here without a view of its own.
 struct BuildBenchView: View {
+    let model: RobotModel
+    var colour: RobotColour = .charcoal
+    var choices = BenchChoices(.starting)
+    var onPickModel: (Int) -> Void = { _ in }
     let onComplete: () -> Void
 
     @State private var bench: BuildBench
@@ -23,42 +33,53 @@ struct BuildBenchView: View {
     @State private var heldID: BuildBench.LoosePart.ID?
     @State private var dragOffset: CGSize = .zero
 
-    /// Where the 300 × 300 robot picture sits on screen, so a drop point can
-    /// be turned into bench coordinates.
-    @State private var robotFrame: CGRect = .zero
-
     private static let space = "buildBench"
-    private static let padding: CGFloat = 24
     private static let traySpacing: CGFloat = 12
     private static let trayInset: CGFloat = 16
 
-    init(model: RobotModel, onComplete: @escaping () -> Void) {
+    init(
+        model: RobotModel,
+        colour: RobotColour = .charcoal,
+        choices: BenchChoices = BenchChoices(.starting),
+        onPickModel: @escaping (Int) -> Void = { _ in },
+        onComplete: @escaping () -> Void
+    ) {
+        self.model = model
+        self.colour = colour
+        self.choices = choices
+        self.onPickModel = onPickModel
         self.onComplete = onComplete
         _bench = State(initialValue: BuildBench(model: model))
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let trayWidth = min(280, geometry.size.width * 0.34)
-            let matDiameter = max(0, min(
-                geometry.size.height - 2 * Self.padding,
-                geometry.size.width - trayWidth - 3 * Self.padding
-            ))
-            // The mockup's mat is 342 points across around a 300-point robot.
-            let scale = matDiameter / 342
+            let layout = BenchLayout(size: geometry.size, choiceCount: choices.models.count)
+            let scale = layout.benchScale
 
-            HStack(spacing: Self.padding) {
-                mat(diameter: matDiameter, scale: scale)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                tray(width: trayWidth, height: geometry.size.height - 2 * Self.padding, benchScale: scale)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(Array(choices.models.enumerated()), id: \.element.model.id) { index, choice in
+                    modelChoice(choice, frame: layout.choiceFrames[index])
+                }
+                mat(diameter: layout.matFrame.width, scale: scale)
+                    .position(x: layout.matFrame.midX, y: layout.matFrame.midY)
+                tray(width: layout.trayFrame.width, height: layout.trayFrame.height, benchScale: scale, layout: layout)
+                    .frame(width: layout.trayFrame.width, height: layout.trayFrame.height)
+                    .position(x: layout.trayFrame.midX, y: layout.trayFrame.midY)
                     .zIndex(1)
             }
-            .padding(Self.padding)
         }
         .coordinateSpace(name: Self.space)
         .background {
             LinearGradient(colors: [Color(hex: 0xF2F3F5), Color(hex: 0xD2D5DA)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
+        }
+        .onChange(of: model.id) {
+            // A new body on the mat: every outline empty, its parts in the
+            // tray, and the hint's wait started again.
+            guard bench.canChangeBody else { return }
+            bench = BuildBench(model: model)
         }
         .task(id: bench.isComplete) {
             guard bench.isComplete else { return }
@@ -66,6 +87,52 @@ struct BuildBenchView: View {
             try? await Task.sleep(for: .seconds(1.5))
             if !Task.isCancelled { onComplete() }
         }
+    }
+
+    // MARK: - The robots to choose from
+
+    /// The robot seen from above, front up, in the picked colour, on a small
+    /// frosted round card, with a teal ring when it is the one picked.
+    private func modelChoice(_ choice: BenchChoices.ModelChoice, frame: CGRect) -> some View {
+        Button {
+            pick(choice)
+        } label: {
+            let side = frame.width
+            ZStack {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Circle().fill(.white.opacity(0.6)))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
+                Canvas { context, canvasSize in
+                    context.scaleBy(x: canvasSize.width / 300, y: canvasSize.height / 300)
+                    RobotTopArt.draw(choice.model.bodyShape, colour: colour, glowing: false, in: context)
+                }
+                .frame(width: side * 0.68, height: side * 0.68)
+                Circle()
+                    .strokeBorder(Color.accentTeal, lineWidth: 3)
+                    .opacity(choice.isSelected ? 1 : 0)
+            }
+            .frame(width: side, height: frame.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(bench.canChangeBody ? 1 : 0)
+        .allowsHitTesting(bench.canChangeBody)
+        .animation(.easeOut(duration: 0.3), value: bench.canChangeBody)
+        .position(x: frame.midX, y: frame.midY)
+        .accessibilityLabel(choice.spokenName)
+        .accessibilityAddTraits(choice.isSelected ? .isSelected : [])
+        .accessibilityHidden(!bench.canChangeBody)
+    }
+
+    /// Picks a robot with a click and a light tap, the ring sliding to it.
+    /// The one already picked, or any once the build has started, does nothing.
+    private func pick(_ choice: BenchChoices.ModelChoice) {
+        guard bench.canChangeBody, !choice.isSelected else { return }
+        GameAudio.shared.playClick()
+        GameHaptics.shared.play(.choicePicked)
+        withAnimation(.easeOut(duration: 0.2)) { onPickModel(choice.model.id) }
     }
 
     // MARK: - The robot on its mat
@@ -101,11 +168,6 @@ struct BuildBenchView: View {
                 }
             }
             .frame(width: 300 * scale, height: 300 * scale)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named(Self.space))
-            } action: { frame in
-                robotFrame = frame
-            }
             .accessibilityElement()
             .accessibilityLabel("Robot turned over, showing where its parts go")
         }
@@ -128,7 +190,7 @@ struct BuildBenchView: View {
 
     // MARK: - The tray of loose parts
 
-    private func tray(width: CGFloat, height: CGFloat, benchScale: CGFloat) -> some View {
+    private func tray(width: CGFloat, height: CGFloat, benchScale: CGFloat, layout: BenchLayout) -> some View {
         // Cells are sized for the model's full set of parts, so they keep
         // their size as parts leave the tray.
         let rowCount = CGFloat(max(1, (bench.model.parts.count + 1) / 2))
@@ -145,7 +207,7 @@ struct BuildBenchView: View {
             ForEach(rows, id: \.first?.id) { row in
                 HStack(spacing: Self.traySpacing) {
                     ForEach(row) { part in
-                        trayCell(part, width: cellWidth, height: cellHeight, benchScale: benchScale)
+                        trayCell(part, width: cellWidth, height: cellHeight, benchScale: benchScale, layout: layout)
                             .zIndex(heldID == part.id ? 1 : 0)
                     }
                     if row.count == 1 {
@@ -170,7 +232,8 @@ struct BuildBenchView: View {
         _ part: BuildBench.LoosePart,
         width: CGFloat,
         height: CGFloat,
-        benchScale: CGFloat
+        benchScale: CGFloat,
+        layout: BenchLayout
     ) -> some View {
         let size = PartArt.size(of: part.kind)
         let fit = min((width - 12) / size.width, (height - 12) / size.height, 1.2 * benchScale)
@@ -190,14 +253,14 @@ struct BuildBenchView: View {
             .shadow(color: .black.opacity(isHeld ? 0.3 : 0), radius: 8, y: 12)
             .offset(isHeld ? dragOffset : .zero)
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isHeld)
-            .gesture(dragGesture(for: part))
+            .gesture(dragGesture(for: part, layout: layout))
         }
         .frame(width: width, height: height)
         .accessibilityElement()
         .accessibilityLabel(part.kind.spokenName)
     }
 
-    private func dragGesture(for part: BuildBench.LoosePart) -> some Gesture {
+    private func dragGesture(for part: BuildBench.LoosePart, layout: BenchLayout) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
             .onChanged { value in
                 if heldID == nil {
@@ -209,7 +272,7 @@ struct BuildBenchView: View {
             }
             .onEnded { value in
                 guard heldID == part.id else { return }
-                switch bench.drop(part.id, at: benchPoint(value.location)) {
+                switch bench.drop(part.id, at: layout.benchPoint(value.location)) {
                 case .snapped:
                     audio.partSnapped(part.kind)
                     heldID = nil
@@ -222,16 +285,6 @@ struct BuildBenchView: View {
                     }
                 }
             }
-    }
-
-    /// A point on screen, in the robot picture's 300 × 300 coordinates.
-    private func benchPoint(_ location: CGPoint) -> CGPoint {
-        guard robotFrame.width > 0 else { return CGPoint(x: -.infinity, y: -.infinity) }
-        let unit = 300 / robotFrame.width
-        return CGPoint(
-            x: (location.x - robotFrame.minX) * unit,
-            y: (location.y - robotFrame.minY) * unit
-        )
     }
 }
 
