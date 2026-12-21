@@ -20,15 +20,176 @@ struct DockLaunch: Equatable {
     }
 }
 
+/// The picture choices the Dock offers, worked out from the collection: a dot
+/// for each owned colour and a small plan for each place with an owned room.
+///
+/// A row with only one thing in it is left empty, since there is nothing to
+/// choose between, so a first play shows neither row. Nothing locked or
+/// unowned is ever listed.
+struct DockChoices: Equatable {
+    struct ColourChoice: Equatable {
+        let colour: RobotColour
+        let isSelected: Bool
+
+        /// The colour's name, the dot's only label.
+        var spokenName: String { ParcelReveal.spokenName(for: .colour(colour)) }
+    }
+
+    struct PlaceChoice: Equatable {
+        let place: Place
+        let isSelected: Bool
+        /// The place's plan with only the rooms owned open, as its tile shows it.
+        let plan: FloorPlan
+
+        /// The place's name, the tile's only label.
+        var spokenName: String {
+            switch place {
+            case .home: "Home"
+            case .warehouse: "Warehouse"
+            }
+        }
+    }
+
+    /// The owned colours in `RobotColour.allCases` order, or none when only
+    /// one is owned.
+    let colours: [ColourChoice]
+    /// The places with an owned room in `Place.allCases` order, or none when
+    /// there is only one.
+    let places: [PlaceChoice]
+
+    init(_ state: CollectionState) {
+        let colours = RobotColour.allCases
+            .filter(state.colours.contains)
+            .map { ColourChoice(colour: $0, isSelected: $0 == state.selectedColour) }
+        self.colours = colours.count > 1 ? colours : []
+
+        let owned = Set(state.rooms.map(\.kind))
+        let places = Place.allCases
+            .filter { place in owned.contains { $0.place == place } }
+            .map { PlaceChoice(place: $0, isSelected: $0 == state.selectedPlace, plan: $0.plan.opening(only: owned)) }
+        self.places = places.count > 1 ? places : []
+    }
+}
+
+/// Where everything on the Dock sits for a screen size: the robot against its
+/// dock on the left, the start button on the right, the colour dots in one
+/// row under the robot and the place tiles side by side above the start
+/// button.
+///
+/// With no dots and no tiles the robot and the start button sit exactly as
+/// they always have. Dots and tiles each give a touch area of at least
+/// `minimumTouch` points.
+struct DockLayout: Equatable {
+    static let minimumTouch: CGFloat = 44
+    /// The space between neighbouring dots.
+    static let dotSpacing: CGFloat = 6
+
+    let size: CGSize
+    /// The robot's square picture.
+    let robotFrame: CGRect
+    /// The charging dock, against the robot's left side.
+    let dockFrame: CGRect
+    let startFrame: CGRect
+    /// The touch area of each colour dot, left to right.
+    let colourFrames: [CGRect]
+    /// Each place tile, left to right.
+    let placeFrames: [CGRect]
+
+    init(size: CGSize, colourCount: Int, placeCount: Int) {
+        self.size = size
+        let width = size.width, height = size.height
+        let margin = max(10, height * 0.04)
+        let gap = max(8, height * 0.03)
+
+        let buttonSize = min(140, height * 0.36)
+        let buttonCentreX = width * 0.9 - buttonSize / 2
+        // The robot and its dock are centred in what the start button leaves.
+        let leftCentreX = (width * 0.9 - buttonSize) / 2
+
+        // The robot shrinks and moves up only when there is a row of dots to
+        // make room for.
+        var robotSize = min(height * 0.62, width * 0.36)
+        var robotCentreY = height / 2
+        var dotsCentreY: CGFloat = 0
+        if colourCount > 0 {
+            dotsCentreY = height - margin - Self.minimumTouch / 2
+            let above = dotsCentreY - Self.minimumTouch / 2 - gap - margin
+            // The dock stands a little taller than the robot.
+            robotSize = min(robotSize, above / 1.1)
+            robotCentreY = margin + above / 2
+        }
+        let robotCentreX = leftCentreX + robotSize * 0.12
+        robotFrame = CGRect(x: robotCentreX - robotSize / 2, y: robotCentreY - robotSize / 2,
+                            width: robotSize, height: robotSize)
+        dockFrame = CGRect(x: robotCentreX - robotSize * 0.74, y: robotCentreY - robotSize * 0.55,
+                           width: robotSize * 0.3, height: robotSize * 1.1)
+
+        // The tiles sit above the button, the two together centred on the
+        // screen's height, and kept off the screen's right edge.
+        var buttonCentreY = height / 2
+        var tiles: [CGRect] = []
+        if placeCount > 0 {
+            let count = CGFloat(placeCount)
+            var tileHeight = min(90, max(Self.minimumTouch, height * 0.22))
+            var tileWidth = tileHeight * 1.4
+            let widest = width - margin - (robotFrame.maxX + gap)
+            if count * tileWidth + (count - 1) * gap > widest {
+                tileWidth = max(Self.minimumTouch, (widest - (count - 1) * gap) / count)
+                tileHeight = max(Self.minimumTouch, tileWidth / 1.4)
+            }
+            let rowWidth = count * tileWidth + (count - 1) * gap
+            let rowMinX = min(buttonCentreX - rowWidth / 2, width - margin - rowWidth)
+            let top = (height - (tileHeight + gap + buttonSize)) / 2
+            tiles = (0..<placeCount).map { index in
+                CGRect(x: rowMinX + CGFloat(index) * (tileWidth + gap), y: top,
+                       width: tileWidth, height: tileHeight)
+            }
+            buttonCentreY = top + tileHeight + gap + buttonSize / 2
+        }
+        placeFrames = tiles
+        startFrame = CGRect(x: buttonCentreX - buttonSize / 2, y: buttonCentreY - buttonSize / 2,
+                            width: buttonSize, height: buttonSize)
+
+        // The dots are centred under the robot, kept on the screen and clear
+        // of the start button.
+        let rowWidth = CGFloat(colourCount) * Self.minimumTouch + CGFloat(max(0, colourCount - 1)) * Self.dotSpacing
+        var rowMinX = robotCentreX - rowWidth / 2
+        rowMinX = min(rowMinX, startFrame.minX - gap - rowWidth)
+        rowMinX = max(rowMinX, margin)
+        colourFrames = (0..<colourCount).map { index in
+            CGRect(x: rowMinX + CGFloat(index) * (Self.minimumTouch + Self.dotSpacing),
+                   y: dotsCentreY - Self.minimumTouch / 2,
+                   width: Self.minimumTouch, height: Self.minimumTouch)
+        }
+    }
+
+    /// How wide the painted dot is inside its touch area.
+    var dotDiameter: CGFloat { Self.minimumTouch * 0.68 }
+
+    /// The robot with its dock: the area the two are drawn in together.
+    var dockedRobotFrame: CGRect { robotFrame.union(dockFrame) }
+}
+
 /// The Dock: the finished robot seen from above, sitting against its charging
 /// dock, and one large frosted start button with a power picture and no text.
+///
+/// Once more than one colour is owned, a row of colour dots sits under the
+/// robot; once more than one place is, a small plan of each sits above the
+/// start button. Tapping one picks it with a click and a light tap, and the
+/// teal ring moves to it; the robot is repainted at once, and the place is
+/// where the next clean happens.
 ///
 /// Pressing start plays the rev-up while the robot shakes and glows teal, then
 /// the robot drives off the right of the screen and `onStart` runs. The
 /// running hum takes over from the rev-up before the robot leaves the dock.
+/// While it revs the dots and plans fade with the start button and take no
+/// touches.
 struct DockView: View {
     let model: RobotModel
     let colour: RobotColour
+    var choices = DockChoices(.starting)
+    var onPickColour: (RobotColour) -> Void = { _ in }
+    var onPickPlace: (Place) -> Void = { _ in }
     let onStart: () -> Void
 
     @State private var launch = DockLaunch()
@@ -42,14 +203,23 @@ struct DockView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let robotSize = min(geometry.size.height * 0.62, geometry.size.width * 0.36)
-            let buttonSize = min(140, geometry.size.height * 0.36)
+            let layout = DockLayout(size: geometry.size, colourCount: choices.colours.count,
+                                    placeCount: choices.places.count)
+            let docked = layout.dockedRobotFrame
 
-            HStack(spacing: 0) {
-                dockedRobot(size: robotSize, screenWidth: geometry.size.width)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                startButton(size: buttonSize)
-                    .padding(.trailing, geometry.size.width * 0.1)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(Array(choices.places.enumerated()), id: \.element.place) { index, choice in
+                    placeTile(choice, frame: layout.placeFrames[index])
+                }
+                ForEach(Array(choices.colours.enumerated()), id: \.element.colour) { index, choice in
+                    colourDot(choice, frame: layout.colourFrames[index], diameter: layout.dotDiameter)
+                }
+                dockedRobot(size: layout.robotFrame.width, screenWidth: geometry.size.width)
+                    .frame(width: docked.width, height: docked.height)
+                    .position(x: docked.midX, y: docked.midY)
+                startButton(size: layout.startFrame.width)
+                    .position(x: layout.startFrame.midX, y: layout.startFrame.midY)
             }
         }
         .background {
@@ -126,6 +296,82 @@ struct DockView: View {
         .opacity(launch.isRevving ? 0.45 : 1)
         .animation(.easeOut(duration: 0.2), value: launch.isRevving)
         .accessibilityLabel("Start")
+    }
+
+    // MARK: - The choices
+
+    /// A round dot in the colour's shell, with a thin dark edge so white
+    /// shows on the pale background, and a teal ring when it is the one picked.
+    private func colourDot(_ choice: DockChoices.ColourChoice, frame: CGRect, diameter: CGFloat) -> some View {
+        Button {
+            pick { onPickColour(choice.colour) }
+        } label: {
+            let shell = choice.colour.shell
+            Circle()
+                .fill(RadialGradient(colors: [shell.light, shell.dark], center: UnitPoint(x: 0.38, y: 0.32),
+                                     startRadius: 0, endRadius: diameter * 0.8))
+                .overlay(Circle().strokeBorder(Color(hex: 0x2A2F36).opacity(0.45), lineWidth: 1))
+                .frame(width: diameter, height: diameter)
+                .shadow(color: .black.opacity(0.18), radius: 3, y: 2)
+                .padding(5)
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.accentTeal, lineWidth: 3)
+                        .opacity(choice.isSelected ? 1 : 0)
+                }
+                .frame(width: frame.width, height: frame.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .choiceFade(launch.isRevving)
+        .position(x: frame.midX, y: frame.midY)
+        .accessibilityLabel(choice.spokenName)
+        .accessibilityAddTraits(choice.isSelected ? .isSelected : [])
+    }
+
+    /// A small frosted card holding the place's plan as Home again's small
+    /// plan draws it, with a teal ring when it is the place picked.
+    private func placeTile(_ choice: DockChoices.PlaceChoice, frame: CGRect) -> some View {
+        Button {
+            pick { onPickPlace(choice.place) }
+        } label: {
+            let padding = max(4, frame.height * 0.08)
+            let corner = padding * 1.6
+            let plan = choice.plan
+            ZStack {
+                RoundedRectangle(cornerRadius: corner)
+                    .fill(.ultraThinMaterial)
+                    .overlay(RoundedRectangle(cornerRadius: corner).fill(.white.opacity(0.6)))
+                    .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(.white.opacity(0.9), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+                Canvas { context, canvasSize in
+                    let scale = min(canvasSize.width / plan.size.x, canvasSize.height / plan.size.y)
+                    context.translateBy(x: (canvasSize.width - plan.size.x * scale) / 2,
+                                        y: (canvasSize.height - plan.size.y * scale) / 2)
+                    context.scaleBy(x: scale, y: scale)
+                    MapArt.drawHome(plan, joining: nil, progress: 0, swingsDoor: false, flash: 0, in: context)
+                }
+                .padding(padding)
+                RoundedRectangle(cornerRadius: corner)
+                    .strokeBorder(Color.accentTeal, lineWidth: 3)
+                    .opacity(choice.isSelected ? 1 : 0)
+            }
+            .frame(width: frame.width, height: frame.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .choiceFade(launch.isRevving)
+        .position(x: frame.midX, y: frame.midY)
+        .accessibilityLabel(choice.spokenName)
+        .accessibilityAddTraits(choice.isSelected ? .isSelected : [])
+    }
+
+    /// Picks a dot or tile with a click and a light tap, the ring sliding to it.
+    private func pick(_ choose: () -> Void) {
+        guard !launch.isRevving else { return }
+        GameAudio.shared.playClick()
+        GameHaptics.shared.play(.choicePicked)
+        withAnimation(.easeOut(duration: 0.2)) { choose() }
     }
 
     private func press() {
@@ -244,6 +490,16 @@ extension RobotColour {
         case .red: (Color(hex: 0xE0675D), Color(hex: 0x9E2F27))
         case .blue: (Color(hex: 0x6C95E0), Color(hex: 0x2C4F99))
         }
+    }
+}
+
+private extension View {
+    /// Fades a dot or tile and stops its touches while the robot revs, as the
+    /// start button fades.
+    func choiceFade(_ isRevving: Bool) -> some View {
+        opacity(isRevving ? 0.45 : 1)
+            .allowsHitTesting(!isRevving)
+            .animation(.easeOut(duration: 0.2), value: isRevving)
     }
 }
 

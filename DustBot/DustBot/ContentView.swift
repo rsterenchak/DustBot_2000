@@ -60,6 +60,9 @@ struct ContentView: View {
                 DockView(
                     model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
                     colour: collection.state.selectedColour,
+                    choices: DockChoices(collection.state),
+                    onPickColour: collection.selectColour,
+                    onPickPlace: collection.selectPlace,
                     onStart: startClean
                 )
             case .camera:
@@ -69,7 +72,7 @@ struct ContentView: View {
                     CameraControls(world: world, colour: collection.state.selectedColour, onShowMap: flow.showMap)
                 }
             case .map:
-                MapView(world: world, onShowCamera: flow.showCamera)
+                MapView(world: world, colour: collection.state.selectedColour, onShowCamera: flow.showCamera)
             case .homeAgain:
                 if let reward {
                     HomeAgainView(

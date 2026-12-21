@@ -10,8 +10,12 @@ import Testing
 @MainActor
 struct GameHapticsTests {
 
-    @Test func thereAreEightMoments() {
-        #expect(HapticMoment.allCases.count == 8)
+    @Test func thereAreNineMoments() {
+        #expect(HapticMoment.allCases.count == 9)
+    }
+
+    @Test func pickingAChoiceOnTheDockIsALightTap() {
+        #expect(HapticStyle.of(.choicePicked) == .impact(.light, intensity: 0.6))
     }
 
     @Test(arguments: HapticMoment.allCases)

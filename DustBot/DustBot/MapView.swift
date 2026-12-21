@@ -82,6 +82,8 @@ enum MapTouch {
 /// right, a small picture of the camera view goes back to steering. No text.
 struct MapView: View {
     let world: HomeWorld
+    /// The robot's colour, its shell painted as every picture of it is.
+    var colour: RobotColour = .white
     let onShowCamera: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -147,7 +149,8 @@ struct MapView: View {
             destination: MapTouch.destination(in: world),
             parcel: world.parcelSpot,
             parcelScale: world.parcelScale,
-            trail: world.trailHome
+            trail: world.trailHome,
+            colour: colour
         )
         return TimelineView(.animation(paused: !hint && !(wayHome && !still))) { timeline in
             let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
@@ -293,6 +296,7 @@ private struct MapScene {
     let parcelScale: Double
     /// The dots leading to the dock, empty unless the way home is shown.
     let trail: [HomePoint]
+    let colour: RobotColour
 }
 
 /// Draws the home from above in home points, as in docs/mockups/map-view.html:
@@ -337,7 +341,7 @@ enum MapArt {
         if let destination = scene.destination {
             drawRing(at: destination, in: context)
         }
-        drawRobot(at: scene.robot, heading: scene.heading, in: context)
+        drawRobot(at: scene.robot, heading: scene.heading, colour: scene.colour, in: context)
     }
 
     /// Draws one room of `plan` by itself, open, with its furniture and a
@@ -718,15 +722,16 @@ enum MapArt {
         context.stroke(inner, with: .color(.accentTeal), lineWidth: 5)
     }
 
-    /// The round white robot from above, its bumper on the side it is driving
-    /// toward.
-    private static func drawRobot(at position: HomePoint, heading: Double, in context: GraphicsContext) {
+    /// The round robot from above in its colour, its bumper on the side it is
+    /// driving toward.
+    private static func drawRobot(at position: HomePoint, heading: Double, colour: RobotColour,
+                                  in context: GraphicsContext) {
         let centre = point(position)
         context.fill(circle(CGPoint(x: centre.x, y: centre.y + 4), 20),
                      with: .color(Color(red: 32 / 255, green: 38 / 255, blue: 46 / 255).opacity(0.25)))
         let body = circle(centre, 19)
         context.fill(body, with: .linearGradient(
-            Gradient(colors: [Color(hex: 0xFCFCFD), Color(hex: 0xD6DAE0)]),
+            Gradient(colors: [colour.shell.light, colour.shell.dark]),
             startPoint: CGPoint(x: centre.x, y: centre.y - 19), endPoint: CGPoint(x: centre.x, y: centre.y + 19)
         ))
         context.stroke(body, with: .color(Color(hex: 0x9AA5B1)), lineWidth: 2.5)
