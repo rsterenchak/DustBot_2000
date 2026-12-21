@@ -176,27 +176,49 @@ struct PickUpSoundTests {
 }
 
 @MainActor
-struct ChimeSoundTests {
+struct TuneSoundTests {
 
     @Test
-    func theChimeIsNonEmptyAndUnderOneSecond() throws {
-        let chime = try #require(GameAudio.makeChime())
-        #expect(chime.frameLength > 0)
-        let seconds = Double(chime.frameLength) / chime.format.sampleRate
-        #expect(seconds < 1)
+    func theTuneIsNonEmptyAndBetweenTwoAndThreeSecondsLong() throws {
+        let tune = try #require(GameAudio.makeTune())
+        #expect(tune.frameLength > 0)
+        let seconds = Double(tune.frameLength) / tune.format.sampleRate
+        #expect(seconds >= 2)
+        #expect(seconds <= 3)
     }
 
     @Test
-    func theChimeIsAudibleAndNeverClips() throws {
-        let peak = try samples(of: try #require(GameAudio.makeChime())).map(abs).max() ?? 0
+    func theTuneIsAPhraseOfFiveOrSixRisingNotes() {
+        let notes = GameAudio.tuneNotes
+        #expect((5...6).contains(notes.count))
+        for (earlier, later) in zip(notes, notes.dropFirst()) {
+            #expect(later.frequency > earlier.frequency)
+            #expect(later.start > earlier.start)
+        }
+    }
+
+    @Test
+    func theTuneIsAudibleAndNeverClips() throws {
+        let peak = try samples(of: try #require(GameAudio.makeTune())).map(abs).max() ?? 0
         #expect(peak > 0.1)
         #expect(peak <= 1)
     }
 
     @Test
-    func theChimePlaysThroughTheSameFormatAsTheClick() throws {
-        let chime = try #require(GameAudio.makeChime())
-        #expect(chime.format == (try #require(GameAudio.makeClick())).format)
+    func theTuneIsStillSoundingNearItsEndAndEndsInSilence() throws {
+        let tune = try #require(GameAudio.makeTune())
+        let values = try samples(of: tune)
+        let rate = Int(tune.format.sampleRate)
+        // The held last note still rings two seconds in.
+        let late = values[(2 * rate)..<(2 * rate + rate / 10)].map(abs).max() ?? 0
+        #expect(late > 0.005)
+        #expect(abs(values.last ?? 1) < 0.001)
+    }
+
+    @Test
+    func theTunePlaysThroughTheSameFormatAsTheClick() throws {
+        let tune = try #require(GameAudio.makeTune())
+        #expect(tune.format == (try #require(GameAudio.makeClick())).format)
     }
 }
 

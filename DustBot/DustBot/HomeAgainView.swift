@@ -275,6 +275,22 @@ final class RevealAudio {
 
 // MARK: - Drawing
 
+/// The parcel's colours as 0xRRGGBB, shared by Home again's parcel and the one
+/// that waits beside the dock in the Camera view, the Map view and the mini
+/// map, so the parcel he drives to is the parcel he opens.
+enum ParcelColours {
+    /// The box, lighter at the top and darker at the bottom.
+    static let cardboardTop: UInt32 = 0xD6AE78
+    static let cardboardBottom: UInt32 = 0xB48650
+    /// The lid flaps, a little paler than the box.
+    static let flapTop: UInt32 = 0xE2BE8C
+    static let flapBottom: UInt32 = 0xC4975F
+    /// The strip of tape over the seam.
+    static let tape: UInt32 = 0xE9D3AE
+    /// The darker cardboard along the edges.
+    static let edge: UInt32 = 0x8F6638
+}
+
 /// A cardboard parcel seen from the front: the box, a strip of tape down its
 /// middle and two lid flaps on top. Closed, it glows teal to invite a tap;
 /// open, the flaps have folded out to either side.
@@ -282,9 +298,11 @@ private struct ParcelArt: View {
     let isOpen: Bool
     let isGlowBright: Bool
 
-    private static let cardboard = Gradient(colors: [Color(hex: 0xD6AE78), Color(hex: 0xB48650)])
-    private static let flapCardboard = Gradient(colors: [Color(hex: 0xE2BE8C), Color(hex: 0xC4975F)])
-    private static let tape = Color(hex: 0xE9D3AE)
+    private static let cardboard = Gradient(colors: [Color(hex: ParcelColours.cardboardTop),
+                                                     Color(hex: ParcelColours.cardboardBottom)])
+    private static let flapCardboard = Gradient(colors: [Color(hex: ParcelColours.flapTop),
+                                                         Color(hex: ParcelColours.flapBottom)])
+    private static let tape = Color(hex: ParcelColours.tape)
 
     var body: some View {
         GeometryReader { geometry in
@@ -320,7 +338,7 @@ private struct ParcelArt: View {
                             .padding(.bottom, bodyHeight * 0.45)
                     }
                     RoundedRectangle(cornerRadius: width * 0.05)
-                        .strokeBorder(Color(hex: 0x8F6638).opacity(0.5), lineWidth: 2)
+                        .strokeBorder(Color(hex: ParcelColours.edge).opacity(0.5), lineWidth: 2)
                 }
                 .frame(width: width, height: bodyHeight)
             }
@@ -343,7 +361,7 @@ private struct ParcelArt: View {
     private var flap: some View {
         Rectangle()
             .fill(LinearGradient(gradient: Self.flapCardboard, startPoint: .top, endPoint: .bottom))
-            .overlay(Rectangle().strokeBorder(Color(hex: 0x8F6638).opacity(0.5), lineWidth: 2))
+            .overlay(Rectangle().strokeBorder(Color(hex: ParcelColours.edge).opacity(0.5), lineWidth: 2))
     }
 }
 
@@ -455,6 +473,94 @@ private struct Sparkles: View {
         }
         .animation(.spring(response: 0.6, dampingFraction: 0.6).delay(0.15), value: isShowing)
         .allowsHitTesting(false)
+    }
+}
+
+/// The rules of the white sparkles that sweep across the Camera or Map view
+/// when the last mess is caught: where each one is, and how strongly it shows,
+/// a given time after the catch. Kept apart from the drawing so they can be
+/// checked without a screen.
+///
+/// The sparkles come in as a wave from left to right, drift a little up and
+/// to the right as they twinkle, and are all gone by `duration`. With Reduce
+/// Motion on they appear together, stay where they are and fade.
+enum SparkleSweep {
+    /// How long the sparkles last, in seconds.
+    static let duration: TimeInterval = 1.5
+    /// How long one sparkle takes to fade in, and the whole sweep to fade out.
+    static let fadeIn: TimeInterval = 0.15
+    static let fadeOut: TimeInterval = 0.5
+    /// How long the wave takes to cross from the left edge to the right.
+    static let crossing: TimeInterval = 0.45
+    /// How far a sparkle drifts over the sweep, as a share of the view.
+    static let drift = CGSize(width: 0.06, height: -0.05)
+
+    /// Where each sparkle starts, as a share of the view's width and height
+    /// from its top-left corner, and how large it is as a share of the
+    /// view's height. Kept clear of the edges so a drifting sparkle stays on
+    /// the screen.
+    static let spots: [(x: CGFloat, y: CGFloat, size: CGFloat)] = [
+        (0.08, 0.3, 0.07), (0.14, 0.72, 0.05), (0.22, 0.18, 0.05), (0.27, 0.52, 0.08),
+        (0.35, 0.82, 0.06), (0.4, 0.3, 0.05), (0.47, 0.62, 0.07), (0.53, 0.16, 0.06),
+        (0.6, 0.44, 0.05), (0.66, 0.78, 0.07), (0.72, 0.26, 0.08), (0.78, 0.58, 0.05),
+        (0.85, 0.14, 0.05), (0.9, 0.42, 0.07), (0.88, 0.76, 0.06),
+    ]
+
+    /// Whether anything still shows `elapsed` seconds after the catch.
+    static func isShowing(at elapsed: TimeInterval) -> Bool {
+        elapsed >= 0 && elapsed < duration
+    }
+
+    /// How strongly sparkle `index` shows `elapsed` seconds after the catch,
+    /// from 0 (gone) to 1.
+    static func opacity(of index: Int, at elapsed: TimeInterval, reduceMotion: Bool) -> Double {
+        guard isShowing(at: elapsed), spots.indices.contains(index) else { return 0 }
+        let delay = reduceMotion ? 0 : Double(spots[index].x) * crossing
+        let local = elapsed - delay
+        guard local > 0 else { return 0 }
+        return min(1, local / fadeIn) * min(1, (duration - elapsed) / fadeOut)
+    }
+
+    /// Where sparkle `index` is `elapsed` seconds after the catch, as a share
+    /// of the view's width and height. Still with Reduce Motion on.
+    static func position(of index: Int, at elapsed: TimeInterval, reduceMotion: Bool) -> CGPoint {
+        guard spots.indices.contains(index) else { return .zero }
+        let spot = spots[index]
+        guard !reduceMotion else { return CGPoint(x: spot.x, y: spot.y) }
+        let progress = CGFloat(min(max(elapsed / duration, 0), 1))
+        return CGPoint(x: spot.x + drift.width * progress, y: spot.y + drift.height * progress)
+    }
+}
+
+/// The white sparkles that sweep across the whole Camera or Map view when the
+/// last mess is caught, drawn with Home again's sparkle. `elapsed` is the time
+/// since the catch, or nil while mess remains. They take no touches.
+struct CelebrationSparkles: View {
+    let elapsed: TimeInterval?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let elapsed, SparkleSweep.isShowing(at: elapsed) {
+                let size = geometry.size
+                ZStack(alignment: .topLeading) {
+                    ForEach(SparkleSweep.spots.indices, id: \.self) { index in
+                        let side = size.height * SparkleSweep.spots[index].size
+                        let spot = SparkleSweep.position(of: index, at: elapsed, reduceMotion: reduceMotion)
+                        SparkleGlyph(isTeal: false)
+                            .frame(width: side, height: side)
+                            .scaleEffect(reduceMotion ? 1 : SparkleGlyph.twinkle(at: elapsed, index: index))
+                            .opacity(SparkleSweep.opacity(of: index, at: elapsed, reduceMotion: reduceMotion))
+                            .position(x: size.width * spot.x, y: size.height * spot.y)
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
