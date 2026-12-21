@@ -79,6 +79,9 @@ struct SceneSolid: Equatable {
         /// The soft teal glow on the floor under the dock while the way home
         /// is shown, drawn see-through.
         case dockGlow
+        /// One faint teal dot of the trail home, lying on the floor, drawn
+        /// see-through.
+        case trailDot
     }
 
     enum Shape: Equatable {
@@ -683,6 +686,21 @@ enum CameraScene {
     static func dockGlowStrength(at progress: Double) -> Double {
         let swell = sin(Double.pi * min(max(progress, 0), 1))
         return dockGlowFaintStrength + (dockGlowStillStrength - dockGlowFaintStrength) * swell
+    }
+
+    // MARK: The trail home
+
+    /// How wide each dot of the trail home is.
+    static let trailDotDiameter = 6.0
+    /// How strongly the trail's dots show: faint, so they never hide the
+    /// floor or a mess.
+    static let trailDotStrength = 0.35
+
+    /// The dot of the trail home at `point`: a flat teal disc lying on the
+    /// floor, just above the dock's glow so the two never fight.
+    static func trailDot(at point: HomePoint) -> SceneSolid {
+        solid(.trailDot, .cylinder, point, width: trailDotDiameter, depth: trailDotDiameter,
+              from: 0.4, to: 0.6, Colours.glow)
     }
 
     /// A low graphite block with a white top, set just behind where the robot
