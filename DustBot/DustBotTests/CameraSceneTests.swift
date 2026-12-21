@@ -489,5 +489,37 @@ struct WaitingParcelSceneTests {
         #expect(colours.contains(SceneColour(hex: ParcelColours.tape)))
         #expect(solids.first { $0.kind == .parcelGlow }?.colour == SceneColour(hex: Palette.accentTealHex))
     }
+
+    // MARK: - The dock's glow
+
+    @Test(arguments: Place.allCases)
+    func theDockGlowLiesOnTheFloorCentredOnTheDockAndWiderThanIt(place: Place) {
+        let plan = place.plan
+        let glow = CameraScene.dockGlow(for: plan)
+        let dock = CameraScene.solids(for: plan).filter { $0.kind == .dock }
+        #expect(!dock.isEmpty)
+        let body = dock.max { $0.size.x * $0.size.z < $1.size.x * $1.size.z }!
+
+        #expect(glow.kind == .dockGlow)
+        #expect(glow.centre.onMap.distance(to: body.centre.onMap) < 1e-9)
+        #expect(glow.bottom >= 0)
+        #expect(glow.top < 1)
+        #expect(glow.size.x > max(body.size.x, body.size.z))
+        #expect(glow.size.z > max(body.size.x, body.size.z))
+        #expect(glow.colour == SceneColour(hex: Palette.accentTealHex))
+        #expect(!CameraScene.solids(for: plan).contains { $0.kind == .dockGlow })
+    }
+
+    @Test func theDockGlowSwellsAndFadesOncePerPulse() {
+        let start = CameraScene.dockGlowStrength(at: 0)
+        let middle = CameraScene.dockGlowStrength(at: 0.5)
+        let end = CameraScene.dockGlowStrength(at: 1)
+        #expect(start > 0)
+        #expect(middle > start)
+        #expect(abs(start - end) < 1e-9)
+        #expect(abs(middle - CameraScene.dockGlowStillStrength) < 1e-9)
+        #expect(CameraScene.dockGlowStrength(at: 0.25) < middle)
+        #expect(CameraScene.dockGlowStrength(at: 0.75) < middle)
+    }
 }
 

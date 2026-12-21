@@ -999,6 +999,49 @@ struct HomeWorldTests {
         #expect(!world.isDocked)
     }
 
+    // MARK: - Showing the way home
+
+    @Test func theWayHomeIsShownOnlyWithNoMessLeftAndTheRobotOffTheDockAndNotHeadingHome() {
+        let world = home(withMessAt: [HomePoint(x: 150, y: 250)])
+        world.driveOff()
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        #expect(!world.isAllClean)
+        #expect(!world.isShowingWayHome)
+
+        run(world, for: 1)
+        #expect(world.isAllClean)
+        // Catching the last mess sends the robot home by itself.
+        #expect(isHeadingHome(world))
+        #expect(!world.isShowingWayHome)
+
+        world.turn(0.3)
+        #expect(world.isShowingWayHome)
+
+        #expect(world.sendHome())
+        #expect(!world.isShowingWayHome)
+
+        world.turn(-0.3)
+        #expect(world.isShowingWayHome)
+
+        world.letGo()
+        #expect(world.sendHome())
+        for _ in 0..<(60 * 30) where !world.isDocked {
+            world.tick(dt: frame)
+        }
+        #expect(world.isDocked)
+        #expect(!world.isShowingWayHome)
+    }
+
+    @Test func theWayHomeIsShownOnARouteToATappedSpot() {
+        let world = home(withMessAt: [HomePoint(x: 150, y: 250)])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.tick(dt: frame)
+        #expect(world.isAllClean)
+
+        #expect(world.go(to: HomePoint(x: 250, y: 300)))
+        #expect(world.isShowingWayHome)
+    }
+
     // MARK: - The robot's mouth
 
     /// The standard home with one mess at `spot` and another far off in the

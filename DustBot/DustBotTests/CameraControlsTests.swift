@@ -4,6 +4,7 @@
 //
 
 import CoreGraphics
+import Foundation
 import Testing
 @testable import DustBot
 
@@ -75,5 +76,43 @@ struct CameraControlsTests {
         #expect(ThumbStick.travel == (ThumbStick.ringDiameter - ThumbStick.knobDiameter) / 2)
         #expect(ThumbStick.ringDiameter == 128)
         #expect(ThumbStick.knobDiameter == 64)
+    }
+
+    // MARK: - The home button's rings
+
+    @Test func aRingStartsAtTheButtonsEdgeFullySeen() {
+        #expect(HomeButtonPulse.scale(at: 0) == 1)
+        #expect(HomeButtonPulse.opacity(at: 0) == 1)
+    }
+
+    @Test func aRingEndsAtOnePointSevenTimesTheButtonFullyFaded() {
+        #expect(abs(HomeButtonPulse.scale(at: 1) - 1.7) < 1e-9)
+        #expect(HomeButtonPulse.opacity(at: 1) == 0)
+    }
+
+    @Test func aRingGrowsAndFadesAsItGoes() {
+        let steps = stride(from: 0.0, through: 1.0, by: 0.1).map { $0 }
+        for (a, b) in zip(steps, steps.dropFirst()) {
+            #expect(HomeButtonPulse.scale(at: b) > HomeButtonPulse.scale(at: a))
+            #expect(HomeButtonPulse.opacity(at: b) < HomeButtonPulse.opacity(at: a))
+        }
+    }
+
+    @Test(arguments: [0.0, 0.2, 0.5, 0.75, 0.99])
+    func theSecondRingIsHalfAPulseBehindTheFirst(progress: Double) {
+        #expect(HomeButtonPulse.ringCount == 2)
+        let first = HomeButtonPulse.progress(ofRing: 0, at: progress)
+        let second = HomeButtonPulse.progress(ofRing: 1, at: progress)
+        #expect(abs(first - progress) < 1e-9)
+        let behind = (first - second + 1).truncatingRemainder(dividingBy: 1)
+        #expect(abs(behind - 0.5) < 1e-9)
+        #expect((0..<1).contains(second))
+    }
+
+    @Test func theRingsKeepTimeWithTheLeftoverMessPulse() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        #expect(MessPulse.progress(at: start) == 0)
+        let half = Date(timeIntervalSinceReferenceDate: MessPulse.period / 2)
+        #expect(abs(HomeButtonPulse.progress(ofRing: 0, at: MessPulse.progress(at: half)) - 0.5) < 1e-9)
     }
 }

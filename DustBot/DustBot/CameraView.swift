@@ -11,7 +11,9 @@ import UIKit
 /// from the same `HomeWorld` the Map view reads. The camera moves with the
 /// robot every frame and swings after its heading rather than cutting, and
 /// crumbs the robot catches slide down into it and shrink away. Once the last
-/// mess is caught the reward parcel pops in beside the dock, glowing teal.
+/// mess is caught the reward parcel pops in beside the dock, glowing teal,
+/// and while the way home is shown a teal glow under the dock swells and
+/// fades in time with the home button's rings.
 ///
 /// Everything here is made on the device, with no camera feed and no camera
 /// permission. What to draw comes from `CameraScene`; this view only turns
@@ -21,6 +23,8 @@ struct CameraView: View {
 
     @State private var stage = CameraStage()
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         // Read here, in the body, so the view updates whenever the robot
         // moves or a crumb is cleaned.
@@ -29,20 +33,26 @@ struct CameraView: View {
         let remaining = Set(world.messes.map(\.id))
         let flights = world.pickUpFlights
         let parcel = ParcelShown(spot: world.parcelSpot, scale: world.parcelScale)
+        let wayHome = world.isShowingWayHome
+        let still = reduceMotion
 
         // Every frame, so a swing carries on even while the heading holds still.
         TimelineView(.animation) { timeline in
             let time = timeline.date
+            let dockGlow: Double? = wayHome
+                ? (still ? CameraScene.dockGlowStillStrength
+                         : CameraScene.dockGlowStrength(at: MessPulse.progress(at: time)))
+                : nil
             GeometryReader { geometry in
                 let aspect = geometry.size.height > 0 ? geometry.size.width / geometry.size.height : 1
                 RealityView { content in
                     content.camera = .virtual
                     content.add(stage.build(plan: world.plan, messes: world.messes))
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
-                                 parcel: parcel)
+                                 parcel: parcel, dockGlow: dockGlow)
                 } update: { _ in
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
-                                 parcel: parcel)
+                                 parcel: parcel, dockGlow: dockGlow)
                 }
             }
         }
@@ -71,6 +81,10 @@ private final class CameraStage {
     private var crumbs: [Int: Entity] = [:]
     /// The waiting parcel, made the first frame it is shown.
     private var parcel: Entity?
+    /// The glow under the dock, made with the home and hidden until the way
+    /// home is shown.
+    private var dockGlow: ModelEntity?
+    private var dockGlowColour: SceneColour?
     private var materials: [SceneColour: SimpleMaterial] = [:]
     private var isBuilt = false
     /// The way the camera looks now, swinging after the robot's heading.
@@ -102,6 +116,12 @@ private final class CameraStage {
             crumbs[cluster.messID] = group
             root.addChild(group)
         }
+        let glowSolid = CameraScene.dockGlow(for: plan)
+        let glow = entity(for: glowSolid)
+        glow.isEnabled = false
+        dockGlowColour = glowSolid.colour
+        root.addChild(glow)
+        dockGlow = glow
         addLights(centre: ScenePoint(plan.size * 0.5, height: 0))
         camera.components.set(PerspectiveCameraComponent(
             near: Float(CameraScene.nearDistance * Self.metres),
@@ -115,9 +135,10 @@ private final class CameraStage {
     /// Puts the camera where the robot is now, swings it toward the robot's
     /// heading for the time since the last frame, sets the width of view for
     /// the screen's shape, moves the crumbs in flight into the robot,
-    /// removes those that have arrived and shows the waiting parcel.
+    /// removes those that have arrived, shows the waiting parcel and lights
+    /// the dock's glow at `dockGlow` strength, or hides it when nil.
     func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, remaining: Set<Int>,
-                flights: [PickUpFlight], parcel: ParcelShown) {
+                flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?) {
         let shown: Double
         if let previous = shownHeading, let last = lastFrame {
             shown = CameraScene.swung(from: previous, toward: heading, elapsed: time.timeIntervalSince(last))
@@ -157,6 +178,15 @@ private final class CameraStage {
             group.removeFromParent()
             self.parcel = nil
         }
+
+        if let glow = dockGlow, let colour = dockGlowColour {
+            if let strength {
+                glow.model?.materials = [glowMaterial(for: colour, opacity: strength)]
+                glow.isEnabled = true
+            } else {
+                glow.isEnabled = false
+            }
+        }
     }
 
     /// Builds the parcel at `spot` as one group standing on that floor point,
@@ -184,7 +214,8 @@ private final class CameraStage {
         case .sphere: mesh = sphere
         case .cylinder: mesh = cylinder
         }
-        let surface: any RealityKit.Material = solid.kind == .parcelGlow
+        let isGlow = solid.kind == .parcelGlow || solid.kind == .dockGlow
+        let surface: any RealityKit.Material = isGlow
             ? glowMaterial(for: solid.colour) as any RealityKit.Material
             : material(for: solid.colour) as any RealityKit.Material
         let model = ModelEntity(mesh: mesh, materials: [surface])
@@ -207,10 +238,11 @@ private final class CameraStage {
         return made
     }
 
-    /// A see-through colour that lights itself, for the glow under the parcel.
-    private func glowMaterial(for colour: SceneColour) -> UnlitMaterial {
+    /// A see-through colour that lights itself, for the glows under the
+    /// parcel and the dock.
+    private func glowMaterial(for colour: SceneColour, opacity: Double = 0.45) -> UnlitMaterial {
         var made = UnlitMaterial(color: UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1))
-        made.blending = .transparent(opacity: 0.45)
+        made.blending = .transparent(opacity: .init(scale: Float(opacity)))
         return made
     }
 

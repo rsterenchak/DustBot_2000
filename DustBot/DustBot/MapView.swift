@@ -72,7 +72,8 @@ enum MapTouch {
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
 /// cleaned floor as a pale band, with the robot at the end of it. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
-/// left the home button glows teal. Catching the last mess sweeps sparkles
+/// left the home button glows teal. While the way home is shown, the
+/// button's rings and a teal ring around the dock pulse together. Catching the last mess sweeps sparkles
 /// across the view, under the controls, and pops the reward parcel in beside
 /// the dock, ringed in teal.
 ///
@@ -82,6 +83,8 @@ enum MapTouch {
 struct MapView: View {
     let world: HomeWorld
     let onShowCamera: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Room the controls need beside the home so they never cover it.
     private static let leftClearance: CGFloat = 104
@@ -131,6 +134,8 @@ struct MapView: View {
         // Everything the drawing needs is read here, in the body, so the map
         // redraws whenever the world changes.
         let hint = world.isHintShowing
+        let wayHome = world.isShowingWayHome
+        let still = reduceMotion
         let scene = MapScene(
             plan: world.plan,
             robot: world.robotPosition,
@@ -143,12 +148,13 @@ struct MapView: View {
             parcel: world.parcelSpot,
             parcelScale: world.parcelScale
         )
-        return TimelineView(.animation(paused: !hint)) { timeline in
+        return TimelineView(.animation(paused: !hint && !(wayHome && !still))) { timeline in
             let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
+            let dockPulse = wayHome ? DockPulse.progress(at: timeline.date, still: still) : nil
             Canvas { context, _ in
                 context.translateBy(x: layout.origin.x, y: layout.origin.y)
                 context.scaleBy(x: layout.scale, y: layout.scale)
-                MapArt.draw(scene, pulse: pulse, in: context)
+                MapArt.draw(scene, pulse: pulse, dockPulse: dockPulse, in: context)
             }
         }
     }
@@ -170,7 +176,7 @@ struct MapView: View {
                         .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1))
                         .shadow(color: .black.opacity(0.28), radius: 14, y: 4)
                 }
-                .homeHintGlow(world.isAllClean)
+                .homeHintGlow(world.isAllClean, pulsing: world.isShowingWayHome)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Send the robot home to its dock")
@@ -199,6 +205,54 @@ struct MapView: View {
 
 // MARK: - Drawing
 
+/// The teal ring that pulses around the dock in the Map view and the mini map
+/// while the way home is shown, in time with the home button's rings. It
+/// grows from just outside the dock and fades as it goes, as the hint ring
+/// does around leftover mess. With Reduce Motion on it holds still at its
+/// start, fully seen.
+enum DockPulse {
+    /// The dock's size as the Map view draws it, in home points.
+    static let mapDockSize = HomePoint(x: 22, y: 46)
+    /// How far the Map view's ring grows over one pulse, in home points: as
+    /// far as the hint ring round a crumb.
+    static let mapGrowth = 18.0
+    /// How far the mini map's ring grows over one pulse, in screen points.
+    static let miniMapGrowth = 7.0
+    /// The mini map's ring at the start of a pulse, in screen points: just
+    /// outside its small dock square.
+    static let miniMapStartRadius = 7.0
+
+    /// How far through its pulse the ring is at `time`, keeping time with
+    /// the home button; always 0 when `still`.
+    static func progress(at time: Date, still: Bool) -> Double {
+        still ? 0 : MessPulse.progress(at: time)
+    }
+
+    /// The middle of the dock as the Map view draws it, in home points.
+    static func mapCentre(of plan: FloorPlan) -> HomePoint {
+        HomePoint(x: plan.dockPosition.x - 16 + mapDockSize.x / 2, y: plan.dockPosition.y)
+    }
+
+    /// The Map view's ring at the start of a pulse, in home points: just
+    /// clear of the dock's corners.
+    static var mapStartRadius: Double { mapDockSize.length / 2 + 3 }
+
+    /// The Map view's ring at `progress` through its pulse, in home points.
+    static func mapRadius(at progress: Double) -> Double {
+        mapStartRadius + mapGrowth * progress
+    }
+
+    /// The mini map's ring at `progress` through its pulse, in screen points.
+    static func miniMapRadius(at progress: Double) -> Double {
+        miniMapStartRadius + miniMapGrowth * progress
+    }
+
+    /// How strongly the ring shows at `progress` through its pulse.
+    static func opacity(at progress: Double) -> Double {
+        1 - progress
+    }
+}
+
 /// One frame's worth of the world, as the map draws it.
 private struct MapScene {
     let plan: FloorPlan
@@ -222,8 +276,10 @@ private struct MapScene {
 /// own, and the whole home with a room joining it.
 enum MapArt {
     /// Draws one frame. `pulse` is how far through its pulse the hint ring
-    /// around leftover mess is, or nil when the hint is not showing.
-    fileprivate static func draw(_ scene: MapScene, pulse: Double?, in context: GraphicsContext) {
+    /// around leftover mess is, or nil when the hint is not showing, and
+    /// `dockPulse` the same for the ring around the dock while the way home
+    /// is shown.
+    fileprivate static func draw(_ scene: MapScene, pulse: Double?, dockPulse: Double?, in context: GraphicsContext) {
         drawFloors(scene.plan, in: context)
         drawMess(scene.messes, in: context)
         if let pulse {
@@ -240,6 +296,11 @@ enum MapArt {
                                    of: scene.plan.place, in: context)
         }
         drawDock(at: scene.plan.dockPosition, in: context)
+        if let dockPulse {
+            let radius = DockPulse.mapRadius(at: dockPulse)
+            context.stroke(circle(DockPulse.mapCentre(of: scene.plan), radius),
+                           with: .color(Color.accentTeal.opacity(DockPulse.opacity(at: dockPulse))), lineWidth: 3)
+        }
         if let parcel = scene.parcel {
             ParcelMarkArt.draw(at: point(parcel), side: CameraScene.parcelSide * scene.parcelScale,
                                lineWidth: 3, in: context)
@@ -602,7 +663,8 @@ enum MapArt {
     /// The graphite dock against the wall behind where the robot parks, with
     /// its teal power light.
     private static func drawDock(at position: HomePoint, in context: GraphicsContext) {
-        let dock = CGRect(x: position.x - 16, y: position.y - 23, width: 22, height: 46)
+        let dock = CGRect(x: position.x - 16, y: position.y - 23, width: DockPulse.mapDockSize.x,
+                          height: DockPulse.mapDockSize.y)
         context.fill(Path(roundedRect: dock, cornerRadius: 6), with: .color(Color(hex: 0x1E2227)))
         context.fill(circle(CGPoint(x: dock.midX, y: dock.midY), 4), with: .color(Color(hex: 0x7FD1C4)))
     }

@@ -86,7 +86,7 @@ struct CameraControls: View {
                         .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1))
                         .shadow(color: .black.opacity(0.28), radius: 14, y: 4)
                 }
-                .homeHintGlow(world.isAllClean)
+                .homeHintGlow(world.isAllClean, pulsing: world.isShowingWayHome)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Send the robot home to its dock")
@@ -95,18 +95,83 @@ struct CameraControls: View {
 
 extension View {
     /// The teal hint glow on a round home button: a tinted face, a teal ring
-    /// and a soft teal halo, shown while `isOn`.
-    func homeHintGlow(_ isOn: Bool) -> some View {
-        overlay {
-            if isOn {
-                Circle()
-                    .fill(Color.accentTeal.opacity(0.25))
-                    .overlay(Circle().strokeBorder(Color.accentTeal, lineWidth: 4))
-                    .shadow(color: Color.accentTeal.opacity(0.8), radius: 12)
-                    .allowsHitTesting(false)
+    /// and a soft teal halo, shown while `isOn`. While `isPulsing` two teal
+    /// rings also spread out from the button's edge and fade, keeping time
+    /// with the dock's pulse; with Reduce Motion on they stay away and the
+    /// still ring is all that shows.
+    func homeHintGlow(_ isOn: Bool, pulsing isPulsing: Bool = false) -> some View {
+        modifier(HomeHintGlow(isOn: isOn, isPulsing: isPulsing))
+    }
+}
+
+private struct HomeHintGlow: ViewModifier {
+    let isOn: Bool
+    let isPulsing: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let spreading = isOn && isPulsing && !reduceMotion
+        content
+            .overlay {
+                if isOn {
+                    Circle()
+                        .fill(Color.accentTeal.opacity(0.25))
+                        .overlay(Circle().strokeBorder(Color.accentTeal, lineWidth: 4))
+                        .shadow(color: Color.accentTeal.opacity(0.8), radius: 12)
+                        .allowsHitTesting(false)
+                }
             }
-        }
-        .animation(.easeOut(duration: 0.3), value: isOn)
+            .overlay {
+                if spreading {
+                    TimelineView(.animation) { timeline in
+                        let progress = MessPulse.progress(at: timeline.date)
+                        ZStack {
+                            ForEach(0..<HomeButtonPulse.ringCount, id: \.self) { ring in
+                                let ringProgress = HomeButtonPulse.progress(ofRing: ring, at: progress)
+                                Circle()
+                                    .strokeBorder(Color.accentTeal, lineWidth: 3)
+                                    .scaleEffect(HomeButtonPulse.scale(at: ringProgress))
+                                    .opacity(HomeButtonPulse.opacity(at: ringProgress))
+                            }
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .animation(.easeOut(duration: 0.3), value: isOn)
+    }
+}
+
+/// The two teal rings that spread from the home button while the way home is
+/// shown. Each starts at the button's edge fully seen and grows to
+/// `maxScale` times its width as it fades away, over one `MessPulse.period`;
+/// the second runs half a pulse behind the first.
+enum HomeButtonPulse {
+    /// How many rings spread at once.
+    static let ringCount = 2
+    /// How wide a ring has grown by the end of its pulse, as a share of the
+    /// button's width.
+    static let maxScale = 1.7
+
+    /// How far through its own pulse ring `ring` is when the pulse is at
+    /// `progress`, from 0 to 1. Each ring after the first is a further share
+    /// of a pulse behind.
+    static func progress(ofRing ring: Int, at progress: Double) -> Double {
+        let behind = progress - Double(ring) / Double(ringCount)
+        let wrapped = behind.truncatingRemainder(dividingBy: 1)
+        return wrapped < 0 ? wrapped + 1 : wrapped
+    }
+
+    /// How large a ring is at `progress` through its pulse.
+    static func scale(at progress: Double) -> Double {
+        1 + (maxScale - 1) * progress
+    }
+
+    /// How strongly a ring shows at `progress` through its pulse.
+    static func opacity(at progress: Double) -> Double {
+        1 - progress
     }
 }
 
@@ -172,12 +237,15 @@ private struct ThumbStickControl: View {
 /// in teal, each mess left as a small dark dot, and the robot as a dot with
 /// its heading. While the hint shows, a teal ring pulses around each mess
 /// left. Once no mess is left the reward parcel waits beside the dock in a
-/// teal ring. It is placed with the same `MapLayout` the Map view uses, so the
+/// teal ring, and while the way home is shown a teal ring pulses around the
+/// dock in time with the home button. It is placed with the same `MapLayout` the Map view uses, so the
 /// robot sits where it does there and faces the same way. Tapping it opens
 /// the Map view.
 private struct MiniMap: View {
     let world: HomeWorld
     let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Read here, in the body, so the card redraws as the robot moves.
@@ -190,13 +258,17 @@ private struct MiniMap: View {
         let plan = world.plan
         let parcel = world.parcelSpot
         let parcelScale = world.parcelScale
+        let wayHome = world.isShowingWayHome
+        let still = reduceMotion
 
         Button(action: action) {
-            TimelineView(.animation(paused: !hint)) { timeline in
+            TimelineView(.animation(paused: !hint && !(wayHome && !still))) { timeline in
                 let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
+                let dockPulse = wayHome ? DockPulse.progress(at: timeline.date, still: still) : nil
                 Canvas { context, size in
                     let layout = MapLayout(planSize: plan.size, fitting: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
                     MiniMapArt.draw(plan: plan, cleaned: cleaned, messes: messes, pickUps: pickUps, pulse: pulse,
+                                    dockPulse: dockPulse,
                                     parcel: parcel, parcelScale: parcelScale,
                                     robot: robot, heading: heading, layout: layout, in: context)
                 }
@@ -222,9 +294,10 @@ private enum MiniMapArt {
     private static let ink = Color(hex: 0x2A2F36)
 
     /// Draws the card. `pulse` is how far through its pulse the hint ring
-    /// is, or nil when the hint is not showing.
+    /// is, or nil when the hint is not showing, and `dockPulse` the same for
+    /// the ring around the dock while the way home is shown.
     static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [HomePoint], pickUps: [PickUpFlight],
-                     pulse: Double?, parcel: HomePoint?, parcelScale: Double,
+                     pulse: Double?, dockPulse: Double?, parcel: HomePoint?, parcelScale: Double,
                      robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
         context.fill(Path(roundedRect: home, cornerRadius: 4), with: .color(Color(hex: 0xF2F3F5)))
@@ -282,6 +355,13 @@ private enum MiniMapArt {
         let dock = layout.screenPoint(for: plan.dockPosition)
         context.fill(Path(roundedRect: CGRect(x: dock.x - 6, y: dock.y - 4, width: 8, height: 8), cornerRadius: 2),
                      with: .color(ink))
+        if let dockPulse {
+            let radius = DockPulse.miniMapRadius(at: dockPulse)
+            let centre = CGPoint(x: dock.x - 2, y: dock.y)
+            context.stroke(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius,
+                                                  width: 2 * radius, height: 2 * radius)),
+                           with: .color(Color.accentTeal.opacity(DockPulse.opacity(at: dockPulse))), lineWidth: 1.5)
+        }
         if let parcel {
             ParcelMarkArt.draw(at: layout.screenPoint(for: parcel), side: 7 * parcelScale, lineWidth: 1.5, in: context)
         }
