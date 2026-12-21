@@ -236,7 +236,8 @@ enum MapArt {
         }
         drawWalls(scene.plan, in: context)
         for doorway in scene.plan.closedDoorways {
-            ClosedRoomArt.drawDoor(from: point(doorway.span.start), to: point(doorway.span.end), width: 6, in: context)
+            ClosedRoomArt.drawDoor(from: point(doorway.span.start), to: point(doorway.span.end), width: 6,
+                                   of: scene.plan.place, in: context)
         }
         drawDock(at: scene.plan.dockPosition, in: context)
         if let parcel = scene.parcel {
@@ -263,14 +264,15 @@ enum MapArt {
         for piece in plan.furniture where plan.room(containing: piece.footprint.center)?.kind == kind {
             drawFurniture(piece, in: context)
         }
-        context.stroke(Path(frame), with: .color(Color(hex: 0x2A2F36)), lineWidth: 18)
+        context.stroke(Path(frame), with: .color(wallInk(of: plan.place)), lineWidth: 18)
     }
 
     /// Draws the whole home with nothing in it but its rooms, furniture, walls,
     /// closed doors and dock, as Home again's small plan shows it. `joining`
     /// is a closed room that is opening: `progress` from 0 to 1 brings in its
     /// floor and furniture over the grey and opens its door, swinging it into
-    /// the room when `swingsDoor` is set and fading it otherwise. `flash`
+    /// the room when `swingsDoor` is set and fading it otherwise. A roller
+    /// door never swings; it fades. `flash`
     /// from 0 to 1 is how strongly the joining room's edge glows teal.
     static func drawHome(_ plan: FloorPlan, joining: RoomKind?, progress: Double, swingsDoor: Bool,
                          flash: Double, in context: GraphicsContext) {
@@ -293,11 +295,11 @@ enum MapArt {
             let start = point(doorway.span.start)
             let end = point(doorway.span.end)
             guard let room, doorway.room == room.kind else {
-                ClosedRoomArt.drawDoor(from: start, to: end, width: 6, in: context)
+                ClosedRoomArt.drawDoor(from: start, to: end, width: 6, of: plan.place, in: context)
                 continue
             }
             var door = context
-            if swingsDoor {
+            if swingsDoor && plan.place == .home {
                 // The door turns on its hinge at `start` until it stands a
                 // quarter turn into the room, then fades.
                 door.opacity = 1 - max(0, (progress - 0.6) / 0.4)
@@ -306,7 +308,7 @@ enum MapArt {
                 ClosedRoomArt.drawDoor(from: start, to: swung, width: 6, in: door)
             } else {
                 door.opacity = 1 - min(1, progress)
-                ClosedRoomArt.drawDoor(from: start, to: end, width: 6, in: door)
+                ClosedRoomArt.drawDoor(from: start, to: end, width: 6, of: plan.place, in: door)
             }
         }
         drawDock(at: plan.dockPosition, in: context)
@@ -329,7 +331,8 @@ enum MapArt {
     }
 
     /// The floor of an open room: boards and the rug in the living room,
-    /// tiles in the kitchen, carpet in the bedroom.
+    /// tiles in the kitchen, carpet in the bedroom, and in the warehouse pale
+    /// concrete slabs with a yellow line painted a little in from the walls.
     private static func drawFloor(of room: HomeRoom, in context: GraphicsContext) {
         let frame = rect(room.frame)
         switch room.kind {
@@ -371,6 +374,25 @@ enum MapArt {
             context.stroke(tiles, with: .color(Color(hex: 0xD6D3CD)), lineWidth: 1.5)
         case .bedroom:
             context.fill(Path(frame), with: .color(Color(hex: 0xD8D4CC)))
+        case .loadingBay, .aisles, .racking:
+            context.fill(Path(frame), with: .color(Color(hex: 0xD6D4CF)))
+            var joints = Path()
+            var x = frame.minX + 100
+            while x < frame.maxX {
+                joints.move(to: CGPoint(x: x, y: frame.minY))
+                joints.addLine(to: CGPoint(x: x, y: frame.maxY))
+                x += 100
+            }
+            var y = frame.minY + 100
+            while y < frame.maxY {
+                joints.move(to: CGPoint(x: frame.minX, y: y))
+                joints.addLine(to: CGPoint(x: frame.maxX, y: y))
+                y += 100
+            }
+            context.stroke(joints, with: .color(Color(hex: 0xC4C2BC)), lineWidth: 1.5)
+            let inset = CameraScene.floorLineInset
+            context.stroke(Path(frame.insetBy(dx: inset, dy: inset)),
+                           with: .color(Color(hex: 0xD2B04E)), lineWidth: CameraScene.floorLineWidth)
         }
     }
 
@@ -497,7 +519,63 @@ enum MapArt {
                               cornerRadius: 10)
             context.fill(pillow, with: .color(Color(hex: 0xF1F5F8)))
             context.stroke(pillow, with: .color(Color(hex: 0xD5DCE3)), lineWidth: 2)
+        case .palletOfBoxes:
+            context.fill(Path(roundedRect: frame.offsetBy(dx: 4, dy: 6), cornerRadius: 3), with: .color(shadow))
+            context.fill(Path(roundedRect: frame, cornerRadius: 3), with: .color(Color(hex: 0xC4A574)))
+            // The pallet's boards show round the edge of the boxes.
+            var boards = Path()
+            var x = frame.minX + 12
+            while x < frame.maxX - 4 {
+                boards.move(to: CGPoint(x: x, y: frame.minY))
+                boards.addLine(to: CGPoint(x: x, y: frame.maxY))
+                x += 16
+            }
+            context.stroke(boards, with: .color(Color(hex: 0xA6875A)), lineWidth: 1.5)
+            for box in boxes(on: frame) {
+                context.fill(Path(roundedRect: box, cornerRadius: 2), with: vertical(cardboard, box))
+                context.stroke(Path(roundedRect: box, cornerRadius: 2), with: .color(Color(hex: 0x9C7C52)), lineWidth: 1)
+                context.fill(Path(CGRect(x: box.midX - 2.5, y: box.minY, width: 5, height: box.height)),
+                             with: .color(Color(hex: 0xE3D3B4)))
+            }
+        case .crateStack:
+            context.fill(Path(frame.offsetBy(dx: 4, dy: 6)), with: .color(shadow))
+            context.fill(Path(frame), with: vertical(crateWood, frame))
+            context.stroke(Path(frame.insetBy(dx: 2, dy: 2)), with: .color(Color(hex: 0x8A6A44)), lineWidth: 3)
+            // The smaller crate on top, with its cross brace.
+            let top = frame.insetBy(dx: frame.width * 0.16, dy: frame.height * 0.16)
+            context.fill(Path(top), with: vertical(crateWood, top))
+            context.stroke(Path(top.insetBy(dx: 1.5, dy: 1.5)), with: .color(Color(hex: 0x8A6A44)), lineWidth: 3)
+            var brace = Path()
+            brace.move(to: CGPoint(x: top.minX + 3, y: top.minY + 3))
+            brace.addLine(to: CGPoint(x: top.maxX - 3, y: top.maxY - 3))
+            brace.move(to: CGPoint(x: top.maxX - 3, y: top.minY + 3))
+            brace.addLine(to: CGPoint(x: top.minX + 3, y: top.maxY - 3))
+            context.stroke(brace, with: .color(Color(hex: 0x9A7850)), lineWidth: 3)
+        case .barrel:
+            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            let radius = min(frame.width, frame.height) / 2
+            context.fill(circle(CGPoint(x: centre.x + 3, y: centre.y + 5), radius), with: .color(shadow))
+            context.fill(circle(centre, radius), with: .linearGradient(
+                Gradient(colors: [Color(hex: 0x8497A4), Color(hex: 0x5F7280)]),
+                startPoint: CGPoint(x: frame.minX, y: frame.minY), endPoint: CGPoint(x: frame.maxX, y: frame.maxY)
+            ))
+            context.stroke(circle(centre, radius - 4), with: .color(Color(hex: 0x52626E)), lineWidth: 2)
+            context.fill(circle(CGPoint(x: centre.x + radius * 0.4, y: centre.y - radius * 0.3), 3),
+                         with: .color(Color(hex: 0x46535D)))
         }
+    }
+
+    private static let cardboard = Gradient(colors: [Color(hex: 0xCFAE7E), Color(hex: 0xB8945F)])
+    private static let crateWood = Gradient(colors: [Color(hex: 0xC9A574), Color(hex: 0xAE8A5C)])
+
+    /// The cardboard boxes stacked on a pallet filling `frame`: two side by
+    /// side, set in from the pallet's edge.
+    private static func boxes(on frame: CGRect) -> [CGRect] {
+        let inner = frame.insetBy(dx: 6, dy: 6)
+        let gap = 4.0
+        let width = (inner.width - gap) / 2
+        return [CGRect(x: inner.minX, y: inner.minY, width: width, height: inner.height),
+                CGRect(x: inner.minX + width + gap, y: inner.minY, width: width, height: inner.height)]
     }
 
     // MARK: Walls and the dock
@@ -508,8 +586,17 @@ enum MapArt {
             walls.move(to: CGPoint(x: wall.start.x, y: wall.start.y))
             walls.addLine(to: CGPoint(x: wall.end.x, y: wall.end.y))
         }
-        context.stroke(walls, with: .color(Color(hex: 0x2A2F36)),
+        context.stroke(walls, with: .color(wallInk(of: plan.place)),
                        style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+    }
+
+    /// The colour walls are drawn in from above: dark in the home, a pale
+    /// grey in the warehouse.
+    private static func wallInk(of place: Place) -> Color {
+        switch place {
+        case .home: Color(hex: 0x2A2F36)
+        case .warehouse: Color(hex: 0x9EA5AD)
+        }
     }
 
     /// The graphite dock against the wall behind where the robot parks, with
@@ -607,23 +694,44 @@ enum ParcelMarkArt {
 }
 
 /// How the Map view and the mini map draw a room that is not open yet: a flat
-/// pale grey floor with no furniture and no mess, and a short oak bar across
-/// each of its doorways for the closed door.
+/// pale grey floor with no furniture and no mess, and across each of its
+/// doorways a short oak bar for the home's closed door, or a grey slatted bar
+/// for the warehouse's roller door.
 enum ClosedRoomArt {
     static let floor = Color(hex: 0xDDE0E4)
     static let door = Color(hex: 0xB98E5E)
+    static let rollerDoor = Color(hex: 0x9AA0A7)
+    static let rollerSlat = Color(hex: 0x737A82)
 
     /// Whether `piece` stands in a room the plan has closed, so it is not drawn.
     static func isHidden(_ piece: Furniture, in plan: FloorPlan) -> Bool {
         plan.room(containing: piece.footprint.center).map { !plan.openRooms.contains($0.kind) } ?? false
     }
 
-    /// One closed door, as a bar `width` thick from `start` to `end`.
-    static func drawDoor(from start: CGPoint, to end: CGPoint, width: Double, in context: GraphicsContext) {
+    /// One closed door of `place`, as a bar `width` thick from `start` to
+    /// `end`. A roller door has thin dark slats across it.
+    static func drawDoor(from start: CGPoint, to end: CGPoint, width: Double, of place: Place = .home,
+                         in context: GraphicsContext) {
         var bar = Path()
         bar.move(to: start)
         bar.addLine(to: end)
-        context.stroke(bar, with: .color(door), style: StrokeStyle(lineWidth: width, lineCap: .butt))
+        let colour = place == .warehouse ? rollerDoor : door
+        context.stroke(bar, with: .color(colour), style: StrokeStyle(lineWidth: width, lineCap: .butt))
+        guard place == .warehouse else { return }
+        let length = hypot(end.x - start.x, end.y - start.y)
+        guard length > 0 else { return }
+        let along = CGPoint(x: (end.x - start.x) / length, y: (end.y - start.y) / length)
+        let across = CGPoint(x: -along.y * width / 2, y: along.x * width / 2)
+        var slats = Path()
+        let spacing = max(width, 2)
+        var distance = spacing / 2
+        while distance < length {
+            let middle = CGPoint(x: start.x + along.x * distance, y: start.y + along.y * distance)
+            slats.move(to: CGPoint(x: middle.x - across.x, y: middle.y - across.y))
+            slats.addLine(to: CGPoint(x: middle.x + across.x, y: middle.y + across.y))
+            distance += spacing
+        }
+        context.stroke(slats, with: .color(rollerSlat), lineWidth: max(0.5, width * 0.15))
     }
 
     /// Where the free end of a door hinged at `hinge`, shut with its end at

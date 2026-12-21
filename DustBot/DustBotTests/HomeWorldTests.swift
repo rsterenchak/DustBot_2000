@@ -44,8 +44,9 @@ struct HomeWorldTests {
 
     @Test func hasThreeRoomsFurnitureAndMess() {
         let world = HomeWorld()
-        #expect(Set(world.plan.rooms.map(\.kind)) == Set(RoomKind.allCases))
-        #expect(Set(world.plan.furniture.map(\.kind)) == Set(FurnitureKind.allCases))
+        #expect(Set(world.plan.rooms.map(\.kind)) == Set(Place.home.rooms))
+        #expect(Set(world.plan.furniture.map(\.kind))
+                == [.sofa, .coffeeTable, .plant, .kitchenCounter, .kitchenTable, .bed])
         #expect(world.messes.count == world.plan.messPositions.count)
         #expect(!world.messes.isEmpty)
         #expect(world.cleanedCells.isEmpty)
@@ -188,6 +189,154 @@ struct HomeWorldTests {
     @Test func withAllRoomsOpenThePlanIsTheStandardHome() {
         #expect(FloorPlan.standard.opening(only: Set(RoomKind.allCases)) == FloorPlan.standard)
         #expect(FloorPlan.standard.opening(only: [.livingRoom]) != FloorPlan.standard)
+    }
+
+    // MARK: - The warehouse
+
+    /// The warehouse as it is once the loading bay is earned.
+    private var loadingBayOnly: FloorPlan { FloorPlan.warehouse.opening(only: [.loadingBay]) }
+
+    @Test func theStandardHomeIsUnchanged() {
+        let plan = FloorPlan.standard
+        #expect(plan.place == .home)
+        #expect(plan.size == HomePoint(x: 564, y: 346))
+        #expect(plan.rooms == [
+            HomeRoom(kind: .livingRoom, frame: HomeRect(x: 0, y: 0, width: 300, height: 346)),
+            HomeRoom(kind: .kitchen, frame: HomeRect(x: 300, y: 0, width: 264, height: 158)),
+            HomeRoom(kind: .bedroom, frame: HomeRect(x: 300, y: 158, width: 264, height: 188)),
+        ])
+        #expect(plan.walls.count == 8)
+        #expect(plan.doorways.map(\.room) == [.kitchen, .bedroom])
+        #expect(plan.doorways.map(\.span) == [
+            HomeWall(start: HomePoint(x: 300, y: 58), end: HomePoint(x: 300, y: 108)),
+            HomeWall(start: HomePoint(x: 300, y: 228), end: HomePoint(x: 300, y: 278)),
+        ])
+        #expect(plan.openRooms == [.livingRoom, .kitchen, .bedroom])
+        #expect(plan.furniture == [
+            Furniture(kind: .sofa, footprint: HomeRect(x: 36, y: 14, width: 170, height: 56)),
+            Furniture(kind: .coffeeTable, footprint: HomeRect(x: 66, y: 108, width: 110, height: 60)),
+            Furniture(kind: .plant, footprint: HomeRect(x: 240, y: 22, width: 36, height: 36)),
+            Furniture(kind: .kitchenCounter, footprint: HomeRect(x: 326, y: 8, width: 228, height: 40)),
+            Furniture(kind: .kitchenTable, footprint: HomeRect(x: 476, y: 82, width: 52, height: 52)),
+            Furniture(kind: .bed, footprint: HomeRect(x: 436, y: 198, width: 118, height: 130)),
+        ])
+        #expect(plan.dockPosition == HomePoint(x: 24, y: 301))
+        #expect(plan.dockHeading == 0)
+        #expect(plan.parcelPosition == HomePoint(x: 20, y: 256))
+        #expect(plan.messPositions.count == 14)
+        #expect(plan.messPositions.first == HomePoint(x: 196, y: 90))
+        #expect(plan.messPositions.last == HomePoint(x: 516, y: 182))
+    }
+
+    @Test func theWarehouseIsLaidOutAsThreeZones() {
+        let plan = FloorPlan.warehouse
+        #expect(plan.place == .warehouse)
+        #expect(plan.size == HomePoint(x: 880, y: 520))
+        #expect(plan.rooms == [
+            HomeRoom(kind: .loadingBay, frame: HomeRect(x: 0, y: 0, width: 300, height: 520)),
+            HomeRoom(kind: .aisles, frame: HomeRect(x: 300, y: 0, width: 580, height: 270)),
+            HomeRoom(kind: .racking, frame: HomeRect(x: 300, y: 270, width: 580, height: 250)),
+        ])
+        #expect(plan.doorways.map(\.room) == [.aisles, .racking])
+        #expect(plan.doorways.map(\.span) == [
+            HomeWall(start: HomePoint(x: 300, y: 100), end: HomePoint(x: 300, y: 170)),
+            HomeWall(start: HomePoint(x: 300, y: 360), end: HomePoint(x: 300, y: 430)),
+        ])
+        #expect(Set(plan.furniture.map(\.kind)) == [.palletOfBoxes, .crateStack, .barrel])
+        #expect(plan.furniture.count == 6)
+        #expect(plan.dockPosition == HomePoint(x: 24, y: 470))
+        #expect(plan.dockHeading == 0)
+        #expect(plan.parcelPosition == HomePoint(x: 20, y: 425))
+        #expect(plan.messPositions.count == 9)
+        #expect(Place.warehouse.plan == plan)
+        #expect(Place.home.plan == FloorPlan.standard)
+        #expect(RoomKind.allCases.allSatisfy { $0.place.rooms.contains($0) })
+    }
+
+    @Test func withOnlyTheLoadingBayOpenTheOtherZonesAreShutAndEveryMessIsInTheBay() {
+        let plan = loadingBayOnly
+        let bay = roomFrame(.loadingBay, in: plan)
+        #expect(Set(plan.closedDoorways.map(\.room)) == [.aisles, .racking])
+        #expect(Set(plan.closedRooms.map(\.kind)) == [.aisles, .racking])
+        #expect(plan.messPositions == FloorPlan.warehouse.messPositions)
+        #expect(plan.messPositions.allSatisfy(bay.contains))
+        let world = HomeWorld(plan: plan)
+        #expect(world.isBlocked(at: HomePoint(x: 300, y: 135)))
+        #expect(world.isBlocked(at: HomePoint(x: 300, y: 395)))
+        #expect(world.isBlocked(at: HomePoint(x: 600, y: 150)))
+    }
+
+    @Test func theRobotDrivesFromTheDockToEveryLoadingBayMessAndHomeAgain() {
+        let plan = loadingBayOnly
+        let bay = roomFrame(.loadingBay, in: plan)
+        #expect(!HomeWorld(plan: plan).isBlocked(at: plan.dockPosition))
+        for (index, spot) in plan.messPositions.enumerated() {
+            let world = HomeWorld(plan: plan)
+            world.driveOff()
+            #expect(world.go(to: spot), "no route to the mess at \(spot.x), \(spot.y)")
+            for _ in 0..<(60 * 30) where world.messes.contains(where: { $0.id == index }) {
+                world.tick(dt: frame)
+                #expect(bay.contains(world.robotPosition))
+            }
+            #expect(!world.messes.contains { $0.id == index }, "the mess at \(spot.x), \(spot.y) was never caught")
+
+            #expect(world.sendHome(), "no way home from the mess at \(spot.x), \(spot.y)")
+            for _ in 0..<(60 * 30) where !world.isDocked {
+                world.tick(dt: frame)
+                #expect(bay.contains(world.robotPosition))
+            }
+            #expect(world.isDocked, "the robot never got home from the mess at \(spot.x), \(spot.y)")
+        }
+    }
+
+    /// An upright rectangle as a `HomeRect`, including a wall's line as one
+    /// with no width.
+    private func rect(_ wall: HomeWall) -> HomeRect {
+        HomeRect(x: min(wall.start.x, wall.end.x), y: min(wall.start.y, wall.end.y),
+                 width: abs(wall.end.x - wall.start.x), height: abs(wall.end.y - wall.start.y))
+    }
+
+    /// The gap between two upright rectangles, 0 when they touch or overlap.
+    private func gap(_ a: HomeRect, _ b: HomeRect) -> Double {
+        let dx = max(0, a.minX - b.maxX, b.minX - a.maxX)
+        let dy = max(0, a.minY - b.maxY, b.minY - a.maxY)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+
+    @Test(arguments: Place.allCases)
+    func noFurnitureOverlapsAWallADoorwayTheDockOrTheParcelSpot(place: Place) {
+        let plan = place.plan
+        // The dock as the Map view draws it, behind where the robot parks.
+        let dock = HomeRect(x: plan.dockPosition.x - 16, y: plan.dockPosition.y - 23, width: 22, height: 46)
+        let side = CameraScene.parcelSide
+        let parcel = HomeRect(x: plan.parcelPosition.x - side / 2, y: plan.parcelPosition.y - side / 2,
+                              width: side, height: side)
+        for piece in plan.furniture {
+            let f = piece.footprint
+            for wall in plan.walls + plan.doorways.map(\.span) {
+                #expect(gap(f, rect(wall)) > 0, "\(piece.kind) at \(f.x), \(f.y) touches a wall or doorway")
+            }
+            #expect(gap(f, dock) > 0, "\(piece.kind) at \(f.x), \(f.y) touches the dock")
+            #expect(gap(f, parcel) > 0, "\(piece.kind) at \(f.x), \(f.y) touches the parcel spot")
+            // The robot sitting on its dock clears it too.
+            #expect(f.closestPoint(to: plan.dockPosition).distance(to: plan.dockPosition) >= HomeWorld.robotRadius)
+        }
+    }
+
+    @Test func everyGapTheRobotPassesInTheLoadingBayIsAtLeast36Wide() {
+        let plan = loadingBayOnly
+        let pieces = plan.furniture.map(\.footprint)
+        let barriers = (plan.walls + plan.closedDoorways.map(\.span)).map(rect)
+        // A gap narrower than the robot is no way through at all; any wider
+        // must leave it room to spare.
+        let robot = 2 * HomeWorld.robotRadius
+        for (i, piece) in pieces.enumerated() {
+            for other in pieces[(i + 1)...] + barriers {
+                let width = gap(piece, other)
+                #expect(width < robot || width >= 36,
+                        "a gap of \(width) by the piece at \(piece.x), \(piece.y) is a squeeze")
+            }
+        }
     }
 
     // MARK: - Fixed speed

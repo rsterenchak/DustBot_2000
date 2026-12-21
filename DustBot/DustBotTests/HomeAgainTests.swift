@@ -153,6 +153,22 @@ struct HomeAgainTests {
                 == .roomJoins(.bedroom, ownedBefore: [.livingRoom, .kitchen]))
     }
 
+    @Test func earningTheLoadingBayJoinsItToTheWarehouseWithNothingElseOpen() {
+        var before = CollectionState.starting
+        before.rooms = [.livingRoom, .kitchen, .bedroom]
+        let change = RewardChange.of(.room(.loadingBay), before: before)
+        #expect(change == .roomJoins(.loadingBay, ownedBefore: [.livingRoom, .kitchen, .bedroom]))
+        #expect(change.place == .warehouse)
+        // The warehouse is drawn with every zone shut until the bay joins.
+        #expect(FloorPlan.warehouse.opening(only: [.livingRoom, .kitchen, .bedroom]).openRooms.isEmpty)
+    }
+
+    @Test func everyChangeButTheLoadingBayShowsTheHome() {
+        #expect(RewardChange.roomJoins(.kitchen, ownedBefore: [.livingRoom]).place == .home)
+        #expect(RewardChange.recolour(shape: .round, from: .charcoal, to: .white).place == .home)
+        #expect(RewardChange.nothing.place == .home)
+    }
+
     @Test func earningAColourRepaintsTheRobotUsedInTheClean() {
         var before = CollectionState.starting
         before.models.append(RobotCatalog.compact.id)
@@ -232,6 +248,7 @@ struct HomeAgainTests {
     @Test func namesMatchTheBenchVoiceStyle() {
         #expect(ParcelReveal.spokenName(for: .room(.kitchen)) == "Kitchen")
         #expect(ParcelReveal.spokenName(for: .room(.bedroom)) == "Bedroom")
+        #expect(ParcelReveal.spokenName(for: .room(.loadingBay)) == "Loading bay")
         #expect(ParcelReveal.spokenName(for: .colour(.white)) == "White")
         #expect(ParcelReveal.spokenName(for: .sticker(.star)) == "Star")
         #expect(ParcelReveal.spokenName(for: .sticker(.house)) == "House")
@@ -258,7 +275,7 @@ struct HomeAgainTests {
         for room in Room.allCases {
             let picture = ParcelReveal.picture(for: .room(room), model: RobotCatalog.round, colour: .charcoal)
             #expect(picture == .room(room.kind))
-            #expect(FloorPlan.standard.rooms.contains { $0.kind == room.kind })
+            #expect(room.kind.place.plan.rooms.contains { $0.kind == room.kind })
         }
     }
 
@@ -292,9 +309,9 @@ struct HomeAgainLayoutTests {
         CGSize(width: 932, height: 430), CGSize(width: 1194, height: 834),
     ]
 
-    @Test(arguments: screens)
-    func thePlanSitsUpperRightClearOfTheCardAndTheArrow(size: CGSize) {
-        let layout = HomeAgainLayout(size: size)
+    @Test(arguments: screens, Place.allCases)
+    func thePlanSitsUpperRightClearOfTheCardAndTheArrow(size: CGSize, place: Place) {
+        let layout = HomeAgainLayout(size: size, plan: place.plan)
         let plan = layout.planCardFrame
         #expect(plan.width > 0 && plan.height > 0)
         #expect(plan.minY >= 0 && plan.maxX <= size.width)
@@ -304,10 +321,12 @@ struct HomeAgainLayoutTests {
         #expect(plan.contains(layout.planFrame))
     }
 
-    @Test(arguments: screens)
-    func everyRoomLiesInsideThePlan(size: CGSize) {
-        let layout = HomeAgainLayout(size: size)
-        for kind in RoomKind.allCases {
+    @Test(arguments: screens, Place.allCases)
+    func everyRoomLiesInsideThePlan(size: CGSize, place: Place) {
+        let layout = HomeAgainLayout(size: size, plan: place.plan)
+        let planAspect = layout.planFrame.width / layout.planFrame.height
+        #expect(abs(planAspect - place.plan.size.x / place.plan.size.y) < 1e-6)
+        for kind in place.rooms {
             let room = layout.roomFrame(kind)
             #expect(room.width > 0)
             #expect(layout.planFrame.insetBy(dx: -0.5, dy: -0.5).contains(room))
@@ -325,6 +344,12 @@ struct HomeAgainLayoutTests {
         let model = layout.landing(for: .newModel(from: .round, to: .compact, colour: .charcoal))!
         #expect(layout.dockFrame.contains(CGPoint(x: model.midX, y: model.midY)))
         #expect(layout.landing(for: .nothing) == nil)
+
+        let warehouse = HomeAgainLayout(size: CGSize(width: 844, height: 390), plan: FloorPlan.warehouse)
+        let bay = warehouse.roomFrame(.loadingBay)
+        let landing = warehouse.landing(for: .roomJoins(.loadingBay, ownedBefore: [.livingRoom]))!
+        #expect(bay.width > 0)
+        #expect(bay.contains(CGPoint(x: landing.midX, y: landing.midY)))
     }
 
     @Test func theCardFliesAlongAGentleArcFromTheParcelToItsLanding() {

@@ -24,7 +24,8 @@ import SwiftUI
 /// parcel waits beside the dock in both views. Every docking earns exactly one reward, which Home
 /// again reveals from a parcel and shows changing the home or the robot. A room earned is open from the next clean on,
 /// and a model or colour earned is picked for the next build once the player
-/// goes on from Home again.
+/// goes on from Home again. A room of another place, such as the warehouse's
+/// loading bay, moves every later clean to that place.
 ///
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
@@ -119,11 +120,11 @@ struct ContentView: View {
         flow.screen == .camera || flow.screen == .map
     }
 
-    /// A fresh home for every clean, with the robot leaving its dock. Only the
-    /// rooms in the collection are open; the rest stay behind closed doors.
+    /// A fresh clean of the place picked in the collection for every play,
+    /// with the robot leaving its dock. Only the rooms of that place in the
+    /// collection are open; the rest stay behind closed doors.
     private func startClean() {
-        let owned = Set(collection.state.rooms.map(\.kind))
-        world = HomeWorld(plan: FloorPlan.standard.opening(only: owned))
+        world = HomeWorld(plan: collection.state.planToClean)
         world.driveOff()
         flow.start()
     }
