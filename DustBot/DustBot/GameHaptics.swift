@@ -23,6 +23,8 @@ enum HapticMoment: CaseIterable, Equatable {
     case docking
     /// The parcel on Home again opened, with its pop.
     case parcelOpen
+    /// The reward on Home again came down where it belongs, with the click.
+    case rewardLands
 }
 
 /// How a vibration feels: a single tap of one of the system's impact weights
@@ -46,6 +48,7 @@ enum HapticStyle: Equatable {
         case .bump: .impact(.soft, intensity: 0.4)
         case .docking: .impact(.medium, intensity: 1)
         case .parcelOpen: .impact(.heavy, intensity: 0.85)
+        case .rewardLands: .impact(.rigid, intensity: 1)
         }
     }
 }

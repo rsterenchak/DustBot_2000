@@ -10,8 +10,8 @@ import Testing
 @MainActor
 struct GameHapticsTests {
 
-    @Test func thereAreSevenMoments() {
-        #expect(HapticMoment.allCases.count == 7)
+    @Test func thereAreEightMoments() {
+        #expect(HapticMoment.allCases.count == 8)
     }
 
     @Test(arguments: HapticMoment.allCases)
@@ -41,6 +41,14 @@ struct GameHapticsTests {
         guard case .impact(.heavy, _) = HapticStyle.of(.parcelOpen) else {
             Issue.record("the parcel opening should be a heavy thump")
             return
+        }
+    }
+
+    @Test func aRewardLandingIsOneFirmTapUnlikeTheFrequentOnes() {
+        let landing = HapticStyle.of(.rewardLands)
+        #expect(landing == .impact(.rigid, intensity: 1))
+        for frequent in [HapticMoment.partSnap, .messCleaned, .bump] {
+            #expect(HapticStyle.of(frequent) != landing)
         }
     }
 
