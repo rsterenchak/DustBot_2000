@@ -5,6 +5,7 @@
 
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import DustBot
 
@@ -184,5 +185,20 @@ struct MapTests {
         let time = Date(timeIntervalSinceReferenceDate: MessPulse.period * 3.3)
         #expect(DockPulse.progress(at: time, still: false) == MessPulse.progress(at: time))
         #expect(DockPulse.progress(at: time, still: true) == 0)
+    }
+
+    // MARK: - The trail home
+
+    @Test func theTrailIsDrawnAsOneSmallDotPerPoint() {
+        let points = [CGPoint(x: 10, y: 20), CGPoint(x: 40, y: 20)]
+        let dots = TrailDots.path(for: points, radius: TrailDots.miniMapRadius)
+        let bounds = dots.boundingRect
+        #expect(abs(bounds.minX - (10 - TrailDots.miniMapRadius)) < 1e-6)
+        #expect(abs(bounds.maxX - (40 + TrailDots.miniMapRadius)) < 1e-6)
+        #expect(abs(bounds.height - 2 * TrailDots.miniMapRadius) < 1e-6)
+        #expect(TrailDots.path(for: [], radius: TrailDots.mapRadius).isEmpty)
+        // Faint, yet at least two points across wherever they are drawn.
+        #expect(TrailDots.opacity == 0.5)
+        #expect(2 * TrailDots.miniMapRadius >= 2)
     }
 }

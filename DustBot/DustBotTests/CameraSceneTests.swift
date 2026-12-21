@@ -521,5 +521,22 @@ struct WaitingParcelSceneTests {
         #expect(CameraScene.dockGlowStrength(at: 0.25) < middle)
         #expect(CameraScene.dockGlowStrength(at: 0.75) < middle)
     }
-}
 
+    // MARK: - The trail home
+
+    @Test func aTrailDotIsAFlatTealDiscLyingOnTheFloor() {
+        let spot = HomePoint(x: 120, y: 200)
+        let dot = CameraScene.trailDot(at: spot)
+        #expect(dot.kind == .trailDot)
+        #expect(dot.shape == .cylinder)
+        #expect(dot.size.x == 6)
+        #expect(dot.size.z == 6)
+        #expect(dot.centre.onMap == spot)
+        #expect(dot.bottom >= 0)
+        #expect(dot.top <= 1)
+        // Above the dock's glow, so the two never fight where they meet.
+        #expect(dot.bottom >= CameraScene.dockGlow(for: .standard).top)
+        #expect(dot.colour == SceneColour(hex: Palette.accentTealHex))
+        #expect(CameraScene.trailDotStrength == 0.35)
+    }
+}

@@ -146,7 +146,8 @@ struct MapView: View {
             route: world.plannedRoute,
             destination: MapTouch.destination(in: world),
             parcel: world.parcelSpot,
-            parcelScale: world.parcelScale
+            parcelScale: world.parcelScale,
+            trail: world.trailHome
         )
         return TimelineView(.animation(paused: !hint && !(wayHome && !still))) { timeline in
             let pulse = hint ? MessPulse.progress(at: timeline.date) : nil
@@ -253,6 +254,29 @@ enum DockPulse {
     }
 }
 
+/// The trail of teal dots leading to the dock while the way home is shown,
+/// as the Map view and the mini map draw it. The dots hold still; only the
+/// home button and the dock pulse.
+enum TrailDots {
+    /// Each dot's radius in the Map view, in home points.
+    static let mapRadius = 4.0
+    /// Each dot's radius on the mini map, in screen points, so the dots stay
+    /// visible however small the home is drawn there.
+    static let miniMapRadius = 1.25
+    /// How strongly the dots show.
+    static let opacity = 0.5
+
+    /// One dot of `radius` around each point of `trail`, already placed on
+    /// the screen.
+    static func path(for trail: [CGPoint], radius: Double) -> Path {
+        var dots = Path()
+        for centre in trail {
+            dots.addEllipse(in: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius))
+        }
+        return dots
+    }
+}
+
 /// One frame's worth of the world, as the map draws it.
 private struct MapScene {
     let plan: FloorPlan
@@ -267,11 +291,13 @@ private struct MapScene {
     let parcel: HomePoint?
     /// How far the parcel has popped in, from 0 to 1.
     let parcelScale: Double
+    /// The dots leading to the dock, empty unless the way home is shown.
+    let trail: [HomePoint]
 }
 
 /// Draws the home from above in home points, as in docs/mockups/map-view.html:
-/// floors, the rug, mess, the cleaned band, furniture, walls, the dock, the
-/// waiting parcel, the route and its ring, and the robot on top. Closed rooms are drawn as
+/// floors, the rug, mess, the cleaned band, furniture, walls, the trail home,
+/// the dock, the waiting parcel, the route and its ring, and the robot on top. Closed rooms are drawn as
 /// `ClosedRoomArt` describes. Home again borrows it to draw one room on its
 /// own, and the whole home with a room joining it.
 enum MapArt {
@@ -295,6 +321,8 @@ enum MapArt {
             ClosedRoomArt.drawDoor(from: point(doorway.span.start), to: point(doorway.span.end), width: 6,
                                    of: scene.plan.place, in: context)
         }
+        context.fill(TrailDots.path(for: scene.trail.map { point($0) }, radius: TrailDots.mapRadius),
+                     with: .color(Color.accentTeal.opacity(TrailDots.opacity)))
         drawDock(at: scene.plan.dockPosition, in: context)
         if let dockPulse {
             let radius = DockPulse.mapRadius(at: dockPulse)

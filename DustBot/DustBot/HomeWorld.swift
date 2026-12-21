@@ -431,6 +431,14 @@ final class HomeWorld {
     /// them; a diagonal step dips at most this much closer.
     private static let routeClearance = 1.0
 
+    /// How far apart the dots of the trail home are along the way, in home
+    /// points, and how far ahead of the robot the first one lies.
+    static let trailSpacing = 24.0
+
+    /// How far the robot moves from where the trail home was last worked out
+    /// before it is worked out again.
+    static let trailRefreshDistance = 16.0
+
     /// A stick pushed less than this far is treated as let go.
     static let stickDeadZone = 0.1
 
@@ -498,6 +506,14 @@ final class HomeWorld {
     /// How long it has been since the last mess was caught, or nil while
     /// mess remains.
     private(set) var timeSinceAllClean: TimeInterval?
+    /// The faint dots on the floor leading from just ahead of the robot to
+    /// its dock: the route the home button would take, a dot every
+    /// `trailSpacing` points. Empty unless the way home is shown and a route
+    /// to the dock exists.
+    private(set) var trailHome: [HomePoint] = []
+    /// Where the robot was when `trailHome` was last worked out, or nil while
+    /// the way home is not shown.
+    private var trailOrigin: HomePoint?
 
     /// How long the waiting parcel takes to pop in beside the dock.
     static let parcelPopDuration: TimeInterval = 0.25
@@ -571,6 +587,7 @@ final class HomeWorld {
         robotPosition = position
         self.heading = heading
         driving = .free
+        refreshTrail()
     }
 
     /// The robot leaves its dock and starts driving straight ahead.
@@ -588,6 +605,7 @@ final class HomeWorld {
         turnAmount = 0
         isSteering = false
         driving = .free
+        refreshTrail()
     }
 
     /// The player is holding the Camera view's stick, which steers like a
@@ -602,6 +620,7 @@ final class HomeWorld {
         isSteering = true
         restTime = 0
         driving = .free
+        refreshTrail()
     }
 
     /// The player let go of the Camera view's stick. The robot drives straight
@@ -620,6 +639,7 @@ final class HomeWorld {
         driving = .route(points)
         turnAmount = 0
         isSteering = false
+        refreshTrail()
         return true
     }
 
@@ -631,6 +651,7 @@ final class HomeWorld {
         driving = .home(points)
         turnAmount = 0
         isSteering = false
+        refreshTrail()
         return true
     }
 
@@ -642,6 +663,7 @@ final class HomeWorld {
     /// the stick alone for `restBeforeHome` once no mess is left.
     func tick(dt: TimeInterval) {
         guard dt > 0 else { return }
+        defer { refreshTrail() }
         advancePickUps(by: dt)
         if let elapsed = timeSinceAllClean { timeSinceAllClean = elapsed + dt }
         guard driving != .docked else { return }
@@ -665,6 +687,50 @@ final class HomeWorld {
         } else {
             headHomeIfLeftAlone(for: dt)
         }
+    }
+
+    // MARK: - The trail home
+
+    /// Brings `trailHome` up to date: cleared when the way home stops being
+    /// shown, and worked out again when it starts or once the robot has moved
+    /// more than `trailRefreshDistance` from where it was last worked out,
+    /// rather than every tick.
+    private func refreshTrail() {
+        guard isShowingWayHome else {
+            trailOrigin = nil
+            if !trailHome.isEmpty { trailHome = [] }
+            return
+        }
+        if let origin = trailOrigin, origin.distance(to: robotPosition) <= Self.trailRefreshDistance { return }
+        trailOrigin = robotPosition
+        trailHome = route(to: plan.dockPosition).map { Self.trail(from: robotPosition, along: $0) } ?? []
+    }
+
+    /// The dots of a trail from `start` through the points of `route`: one
+    /// every `trailSpacing` along the way, the first that far from `start`,
+    /// and the last on the route's end.
+    static func trail(from start: HomePoint, along route: [HomePoint]) -> [HomePoint] {
+        guard let end = route.last else { return [] }
+        var dots: [HomePoint] = []
+        var from = start
+        // How far along the way the next dot lies from `from`.
+        var untilNext = trailSpacing
+        for corner in route {
+            let leg = corner - from
+            let length = leg.length
+            var travelled = 0.0
+            if length > 0 {
+                while length - travelled >= untilNext {
+                    travelled += untilNext
+                    dots.append(from + leg * (travelled / length))
+                    untilNext = trailSpacing
+                }
+            }
+            untilNext -= length - travelled
+            from = corner
+        }
+        if dots.last.map({ $0.distance(to: end) > 1e-6 }) ?? true { dots.append(end) }
+        return dots
     }
 
     /// With no mess left, counts the time the robot drives freely with the

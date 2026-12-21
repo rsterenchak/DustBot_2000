@@ -259,6 +259,7 @@ private struct MiniMap: View {
         let parcel = world.parcelSpot
         let parcelScale = world.parcelScale
         let wayHome = world.isShowingWayHome
+        let trail = world.trailHome
         let still = reduceMotion
 
         Button(action: action) {
@@ -268,7 +269,7 @@ private struct MiniMap: View {
                 Canvas { context, size in
                     let layout = MapLayout(planSize: plan.size, fitting: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
                     MiniMapArt.draw(plan: plan, cleaned: cleaned, messes: messes, pickUps: pickUps, pulse: pulse,
-                                    dockPulse: dockPulse,
+                                    dockPulse: dockPulse, trail: trail,
                                     parcel: parcel, parcelScale: parcelScale,
                                     robot: robot, heading: heading, layout: layout, in: context)
                 }
@@ -295,9 +296,10 @@ private enum MiniMapArt {
 
     /// Draws the card. `pulse` is how far through its pulse the hint ring
     /// is, or nil when the hint is not showing, and `dockPulse` the same for
-    /// the ring around the dock while the way home is shown.
+    /// the ring around the dock while the way home is shown. `trail` is the
+    /// dots leading to the dock, empty unless the way home is shown.
     static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [HomePoint], pickUps: [PickUpFlight],
-                     pulse: Double?, dockPulse: Double?, parcel: HomePoint?, parcelScale: Double,
+                     pulse: Double?, dockPulse: Double?, trail: [HomePoint], parcel: HomePoint?, parcelScale: Double,
                      robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
         context.fill(Path(roundedRect: home, cornerRadius: 4), with: .color(Color(hex: 0xF2F3F5)))
@@ -351,6 +353,9 @@ private enum MiniMapArt {
         if let pulse {
             context.stroke(rings, with: .color(Color.accentTeal.opacity(1 - pulse)), lineWidth: 1.5)
         }
+
+        context.fill(TrailDots.path(for: trail.map(layout.screenPoint(for:)), radius: TrailDots.miniMapRadius),
+                     with: .color(Color.accentTeal.opacity(TrailDots.opacity)))
 
         let dock = layout.screenPoint(for: plan.dockPosition)
         context.fill(Path(roundedRect: CGRect(x: dock.x - 6, y: dock.y - 4, width: 8, height: 8), cornerRadius: 2),

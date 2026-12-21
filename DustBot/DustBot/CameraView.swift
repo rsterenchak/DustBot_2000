@@ -13,7 +13,8 @@ import UIKit
 /// crumbs the robot catches slide down into it and shrink away. Once the last
 /// mess is caught the reward parcel pops in beside the dock, glowing teal,
 /// and while the way home is shown a teal glow under the dock swells and
-/// fades in time with the home button's rings.
+/// fades in time with the home button's rings, with a trail of faint teal
+/// dots on the floor leading to it.
 ///
 /// Everything here is made on the device, with no camera feed and no camera
 /// permission. What to draw comes from `CameraScene`; this view only turns
@@ -34,6 +35,7 @@ struct CameraView: View {
         let flights = world.pickUpFlights
         let parcel = ParcelShown(spot: world.parcelSpot, scale: world.parcelScale)
         let wayHome = world.isShowingWayHome
+        let trail = world.trailHome
         let still = reduceMotion
 
         // Every frame, so a swing carries on even while the heading holds still.
@@ -49,10 +51,10 @@ struct CameraView: View {
                     content.camera = .virtual
                     content.add(stage.build(plan: world.plan, messes: world.messes))
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow)
+                                 parcel: parcel, dockGlow: dockGlow, trail: trail)
                 } update: { _ in
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow)
+                                 parcel: parcel, dockGlow: dockGlow, trail: trail)
                 }
             }
         }
@@ -85,6 +87,10 @@ private final class CameraStage {
     /// home is shown.
     private var dockGlow: ModelEntity?
     private var dockGlowColour: SceneColour?
+    /// The dots of the trail home now shown, and the points they were made
+    /// for, so they are only made again when the trail changes.
+    private var trailDots: [Entity] = []
+    private var trailShown: [HomePoint] = []
     private var materials: [SceneColour: SimpleMaterial] = [:]
     private var isBuilt = false
     /// The way the camera looks now, swinging after the robot's heading.
@@ -136,9 +142,10 @@ private final class CameraStage {
     /// heading for the time since the last frame, sets the width of view for
     /// the screen's shape, moves the crumbs in flight into the robot,
     /// removes those that have arrived, shows the waiting parcel and lights
-    /// the dock's glow at `dockGlow` strength, or hides it when nil.
+    /// the dock's glow at `dockGlow` strength, or hides it when nil, and lays
+    /// a dot on the floor at each point of `trail`.
     func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, remaining: Set<Int>,
-                flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?) {
+                flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?, trail: [HomePoint]) {
         let shown: Double
         if let previous = shownHeading, let last = lastFrame {
             shown = CameraScene.swung(from: previous, toward: heading, elapsed: time.timeIntervalSince(last))
@@ -187,6 +194,18 @@ private final class CameraStage {
                 glow.isEnabled = false
             }
         }
+
+        if trail != trailShown {
+            for dot in trailDots { dot.removeFromParent() }
+            trailDots = trail.map { point in
+                let solid = CameraScene.trailDot(at: point)
+                let dot = entity(for: solid)
+                dot.model?.materials = [glowMaterial(for: solid.colour, opacity: CameraScene.trailDotStrength)]
+                root.addChild(dot)
+                return dot
+            }
+            trailShown = trail
+        }
     }
 
     /// Builds the parcel at `spot` as one group standing on that floor point,
@@ -214,7 +233,7 @@ private final class CameraStage {
         case .sphere: mesh = sphere
         case .cylinder: mesh = cylinder
         }
-        let isGlow = solid.kind == .parcelGlow || solid.kind == .dockGlow
+        let isGlow = solid.kind == .parcelGlow || solid.kind == .dockGlow || solid.kind == .trailDot
         let surface: any RealityKit.Material = isGlow
             ? glowMaterial(for: solid.colour) as any RealityKit.Material
             : material(for: solid.colour) as any RealityKit.Material
@@ -239,7 +258,7 @@ private final class CameraStage {
     }
 
     /// A see-through colour that lights itself, for the glows under the
-    /// parcel and the dock.
+    /// parcel and the dock and the dots of the trail home.
     private func glowMaterial(for colour: SceneColour, opacity: Double = 0.45) -> UnlitMaterial {
         var made = UnlitMaterial(color: UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1))
         made.blending = .transparent(opacity: .init(scale: Float(opacity)))

@@ -1042,6 +1042,121 @@ struct HomeWorldTests {
         #expect(world.isShowingWayHome)
     }
 
+    // MARK: - The trail home
+
+    /// `plan` with mess only at `spot`.
+    private func plan(_ plan: FloorPlan, withMessAt spot: HomePoint) -> FloorPlan {
+        FloorPlan(
+            size: plan.size, rooms: plan.rooms, walls: plan.walls, doorways: plan.doorways,
+            openRooms: plan.openRooms, furniture: plan.furniture,
+            dockPosition: plan.dockPosition, dockHeading: plan.dockHeading,
+            parcelPosition: plan.parcelPosition, messPositions: [spot]
+        )
+    }
+
+    /// A robot and its last mess just ahead of it: in the home's bedroom, and
+    /// in the warehouse with only the loading bay open, far from the dock.
+    private static let trailScenes: [(name: String, robot: HomePoint)] = [
+        ("home", HomePoint(x: 340, y: 280)),
+        ("loading bay", HomePoint(x: 150, y: 340)),
+    ]
+
+    private func trailWorld(_ name: String) -> (world: HomeWorld, robot: HomePoint) {
+        let robot = Self.trailScenes.first { $0.name == name }!.robot
+        let base = name == "home" ? FloorPlan.standard : FloorPlan.warehouse.opening(only: [.loadingBay])
+        let world = HomeWorld(plan: plan(base, withMessAt: robot + HomePoint(x: 30, y: 0)))
+        world.place(at: robot, heading: 0)
+        return (world, robot)
+    }
+
+    /// Catches the last mess, then takes the stick so the way home is shown.
+    private func cleanAndTakeTheStick(_ world: HomeWorld) {
+        world.tick(dt: frame)
+        #expect(world.isAllClean)
+        world.turn(0)
+        #expect(world.isShowingWayHome)
+    }
+
+    @Test(arguments: ["home", "loading bay"])
+    func noTrailShowsWhileMessIsLeft(scene: String) {
+        let world = HomeWorld(plan: scene == "home" ? .standard : FloorPlan.warehouse.opening(only: [.loadingBay]))
+        world.place(at: trailWorld(scene).robot, heading: 0)
+        #expect(world.trailHome.isEmpty)
+        world.turn(0.2)
+        run(world, for: 1)
+        #expect(!world.isAllClean)
+        #expect(world.trailHome.isEmpty)
+    }
+
+    @Test(arguments: ["home", "loading bay"])
+    func theTrailRunsFromJustAheadOfTheRobotToTheDockOverOpenFloor(scene: String) throws {
+        let (world, _) = trailWorld(scene)
+        cleanAndTakeTheStick(world)
+        let trail = world.trailHome
+        #expect(trail.count > 2)
+        let first = try #require(trail.first)
+        #expect(first.distance(to: world.robotPosition) <= HomeWorld.trailSpacing + 1e-9)
+        #expect(first.distance(to: world.robotPosition) > HomeWorld.trailSpacing / 2)
+        #expect(trail.last == world.plan.dockPosition)
+        for dot in trail {
+            #expect(!world.isBlocked(at: dot), "a dot at \(dot.x), \(dot.y) is on blocked floor")
+        }
+        for (a, b) in zip(trail, trail.dropFirst()) {
+            #expect(a.distance(to: b) <= HomeWorld.trailSpacing + 1e-9)
+        }
+    }
+
+    @Test(arguments: ["home", "loading bay"])
+    func theHomeButtonTakesTheWayTheTrailShowedAndRemovesIt(scene: String) {
+        let (world, _) = trailWorld(scene)
+        cleanAndTakeTheStick(world)
+        let trail = world.trailHome
+        #expect(world.sendHome())
+        #expect(HomeWorld.trail(from: world.robotPosition, along: world.plannedRoute) == trail)
+        #expect(world.trailHome.isEmpty)
+
+        for _ in 0..<(60 * 60) where !world.isDocked {
+            world.tick(dt: frame)
+        }
+        #expect(world.isDocked)
+        #expect(world.trailHome.isEmpty)
+    }
+
+    @Test(arguments: ["home", "loading bay"])
+    func theTrailIsWorkedOutAgainOnlyOnceTheRobotHasMovedMoreThan16Points(scene: String) throws {
+        let (world, _) = trailWorld(scene)
+        cleanAndTakeTheStick(world)
+        let trail = world.trailHome
+        let origin = world.robotPosition
+
+        // 12 points on, the trail stays as it was.
+        run(world, for: 12 / HomeWorld.driveSpeed)
+        #expect(world.robotPosition.distance(to: origin) < HomeWorld.trailRefreshDistance)
+        #expect(world.trailHome == trail)
+
+        // The tick that takes it past 16 points starts the trail from the
+        // robot's new spot.
+        while world.robotPosition.distance(to: origin) <= HomeWorld.trailRefreshDistance {
+            world.tick(dt: frame)
+        }
+        #expect(world.trailHome != trail)
+        let first = try #require(world.trailHome.first)
+        #expect(first.distance(to: world.robotPosition) <= HomeWorld.trailSpacing + 1e-9)
+        #expect(world.trailHome.last == world.plan.dockPosition)
+    }
+
+    @Test func theTrailHasADotEvery24PointsAlongTheWayAndEndsOnItsEnd() {
+        let trail = HomeWorld.trail(from: .zero, along: [HomePoint(x: 30, y: 0), HomePoint(x: 30, y: 40)])
+        let expected = [HomePoint(x: 24, y: 0), HomePoint(x: 30, y: 18), HomePoint(x: 30, y: 40)]
+        #expect(trail.count == expected.count)
+        for (dot, want) in zip(trail, expected) {
+            #expect(dot.distance(to: want) < 1e-9)
+        }
+        // A way shorter than one spacing is just its end.
+        #expect(HomeWorld.trail(from: .zero, along: [HomePoint(x: 10, y: 0)]) == [HomePoint(x: 10, y: 0)])
+        #expect(HomeWorld.trail(from: .zero, along: []).isEmpty)
+    }
+
     // MARK: - The robot's mouth
 
     /// The standard home with one mess at `spot` and another far off in the
