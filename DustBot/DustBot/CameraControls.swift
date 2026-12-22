@@ -18,6 +18,8 @@ enum ThumbStick {
     static let ringDiameter: CGFloat = 128
     /// The width of the knob that rides inside it.
     static let knobDiameter: CGFloat = 64
+    /// How far the ring sits in from the left of the screen's safe area.
+    static let leadingInset = CleanButtonsLayout.margin + 12
     /// How far the knob's centre can travel from the ring's centre.
     static var travel: CGFloat { (ringDiameter - knobDiameter) / 2 }
 
@@ -277,7 +279,7 @@ struct CameraControls: View {
 
     var body: some View {
         ZStack {
-            CameraBumper(colour: colour)
+            CameraBumper(world: world, colour: colour)
                 .ignoresSafeArea()
 
             VStack(alignment: .leading) {
@@ -288,7 +290,7 @@ struct CameraControls: View {
                 }
                 Spacer()
                 ThumbStickControl(world: world, pause: pause)
-                    .padding(.leading, 12)
+                    .padding(.leading, ThumbStick.leadingInset - CleanButtonsLayout.margin)
             }
             .padding(CleanButtonsLayout.margin)
         }
@@ -629,23 +631,112 @@ private enum MiniMapArt {
     }
 }
 
+/// Where the robot's bumper and what is on it sit in the Camera view, for the
+/// size of the whole screen.
+struct CameraBumperLayout: Equatable {
+    /// How far the bumper rises from the bottom of the screen.
+    static let rise: CGFloat = 46
+    /// How tall the dust bin's window is.
+    static let binWindowHeight: CGFloat = 24
+    /// The width of the teal light.
+    static let lightDiameter: CGFloat = 8
+
+    /// The whole ellipse the bumper is the top of; the rest of it dips below
+    /// the screen.
+    let arc: CGRect
+    /// The clear window of the dust bin, in the middle of the bumper.
+    let binWindow: CGRect
+    /// The teal light, just above the window.
+    let light: CGRect
+
+    init(size: CGSize) {
+        // As wide as in the mockup, but leaving the stick its corner.
+        let width = max(0, min(500, size.width - 2 * 190))
+        let midX = size.width / 2
+        arc = CGRect(x: midX - width / 2, y: size.height - Self.rise, width: width, height: Self.rise * 4)
+
+        let windowWidth = min(150, width * 0.3)
+        binWindow = CGRect(x: midX - windowWidth / 2, y: size.height - 6 - Self.binWindowHeight,
+                           width: windowWidth, height: Self.binWindowHeight)
+        light = CGRect(x: midX - Self.lightDiameter / 2, y: binWindow.minY - 2 - Self.lightDiameter,
+                       width: Self.lightDiameter, height: Self.lightDiameter)
+    }
+}
+
+/// The robot's dust bin seen through its clear window: a pale glassy face with
+/// a thin dark edge, and behind it the crumbs caught so far. The heap's top is
+/// uneven and there are no marks on the glass, so it reads as a part of the
+/// robot and not as a gauge. The Camera view's bumper and the robot on the map
+/// both draw it.
+enum DustBinArt {
+    /// The furthest the heap's top strays from its level, as a share of the
+    /// window's height.
+    static let maxUnevenness = 0.12
+
+    /// How high the heap stands at `x` across the window when the bin is
+    /// `fill` full, all from 0 to 1. The unevenness fades out toward both
+    /// ends, so an empty bin shows no crumbs and a full one no gap, and the
+    /// heap rises everywhere as the bin fills.
+    static func heapHeight(at x: Double, fill: Double) -> Double {
+        let fill = min(max(fill, 0), 1)
+        let unevenness = maxUnevenness * min(1, 4 * min(fill, 1 - fill))
+        // One broad mound in the middle with smaller lumps on it.
+        let mound = 0.5 * cos(2 * .pi * (x - 0.5))
+        let lumps = 0.3 * sin(2 * .pi * 3 * x + 0.8) + 0.2 * sin(2 * .pi * 7 * x)
+        return min(max(fill + unevenness * (mound + lumps), 0), 1)
+    }
+
+    /// Draws the window over `frame` with the bin `fill` full.
+    static func draw(fill: Double, in frame: CGRect, cornerRadius: CGFloat, edgeWidth: CGFloat,
+                     in context: GraphicsContext) {
+        guard frame.width > 0, frame.height > 0 else { return }
+        let window = Path(roundedRect: frame, cornerRadius: cornerRadius)
+        context.fill(window, with: .linearGradient(
+            Gradient(colors: [Color(hex: 0xF7FAFC), Color(hex: 0xD3DCE3)]),
+            startPoint: CGPoint(x: frame.midX, y: frame.minY), endPoint: CGPoint(x: frame.midX, y: frame.maxY)
+        ))
+
+        var glass = context
+        glass.clip(to: window)
+        if fill > 0 {
+            glass.fill(heap(fill: fill, in: frame), with: .color(Color(hex: CameraScene.crumbHex)))
+        }
+        // Light catching the top of the glass, over the crumbs as well.
+        glass.fill(Path(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height * 0.3)),
+                   with: .color(.white.opacity(0.3)))
+        context.stroke(window, with: .color(Color(hex: 0x1E2227)), lineWidth: edgeWidth)
+    }
+
+    private static func heap(fill: Double, in frame: CGRect) -> Path {
+        let steps = 48
+        var path = Path()
+        path.move(to: CGPoint(x: frame.minX, y: frame.maxY))
+        for step in 0...steps {
+            let x = Double(step) / Double(steps)
+            path.addLine(to: CGPoint(x: frame.minX + frame.width * x,
+                                     y: frame.maxY - frame.height * heapHeight(at: x, fill: fill)))
+        }
+        path.addLine(to: CGPoint(x: frame.maxX, y: frame.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// The front of the robot's own bumper, seen from on top of it: a wide,
-/// shallow arc in the robot's colour rising from the bottom edge, with a dark
-/// sensor bar and a teal light. Drawn flat over the scene; it takes no
-/// touches.
+/// shallow arc in the robot's colour rising from the bottom edge, with the
+/// clear window of its dust bin in the middle and a teal light above that.
+/// Drawn flat over the scene; it takes no touches.
 private struct CameraBumper: View {
+    let world: HomeWorld
     let colour: RobotColour
 
     var body: some View {
+        // Read here, in the body, so the window redraws as the bin fills.
+        let fill = world.binFill
         GeometryReader { geometry in
             let shell = colour.shell
-            // As wide as in the mockup, but never under the stick.
-            let width = max(0, min(500, geometry.size.width - 2 * 190))
-            let rise: CGFloat = 46
-            let bottom = geometry.size.height
-            let midX = geometry.size.width / 2
-            // The ellipse dips below the screen so only its top shows.
-            let arc = CGRect(x: midX - width / 2, y: bottom - rise, width: width, height: rise * 4)
+            let layout = CameraBumperLayout(size: geometry.size)
+            let arc = layout.arc
 
             ZStack {
                 Ellipse()
@@ -654,14 +745,13 @@ private struct CameraBumper: View {
                     .overlay(Ellipse().strokeBorder(.black.opacity(0.18), lineWidth: 2))
                     .frame(width: arc.width, height: arc.height)
                     .position(x: arc.midX, y: arc.midY)
-                Capsule()
-                    .fill(Color(hex: 0x1E2227))
-                    .frame(width: min(120, width * 0.24), height: 14)
-                    .position(x: midX, y: bottom - 27)
+                Canvas { context, _ in
+                    DustBinArt.draw(fill: fill, in: layout.binWindow, cornerRadius: 8, edgeWidth: 1.5, in: context)
+                }
                 Circle()
                     .fill(Color.accentTeal)
-                    .frame(width: 8, height: 8)
-                    .position(x: midX, y: bottom - 27)
+                    .frame(width: layout.light.width, height: layout.light.height)
+                    .position(x: layout.light.midX, y: layout.light.midY)
             }
         }
         .allowsHitTesting(false)

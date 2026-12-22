@@ -83,7 +83,8 @@ enum MapTouch {
 
 /// The Map view: the whole home from above, drawn from the same `HomeWorld`
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
-/// cleaned floor as a pale band, with the robot at the end of it. While the
+/// cleaned floor as a pale band, with the robot at the end of it, the window
+/// of its dust bin on its lid. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
 /// left the home button pops in, glowing teal. While the way home is shown, the
 /// button's rings and a teal ring around the dock pulse together. Catching the last mess sweeps sparkles
@@ -156,6 +157,7 @@ struct MapView: View {
             parcel: world.parcelSpot,
             parcelScale: world.parcelScale,
             trail: world.trailHome,
+            binFill: world.binFill,
             colour: colour
         )
         return TimelineView(.animation(paused: !hint && !(wayHome && !still))) { timeline in
@@ -302,6 +304,8 @@ private struct MapScene {
     let parcelScale: Double
     /// The dots leading to the dock, empty unless the way home is shown.
     let trail: [HomePoint]
+    /// How full the robot's dust bin looks, from 0 to 1.
+    let binFill: Double
     let colour: RobotColour
 }
 
@@ -347,7 +351,8 @@ enum MapArt {
         if let destination = scene.destination {
             drawRing(at: destination, in: context)
         }
-        drawRobot(at: scene.robot, heading: scene.heading, colour: scene.colour, in: context)
+        drawRobot(at: scene.robot, heading: scene.heading, colour: scene.colour, binFill: scene.binFill,
+                  in: context)
     }
 
     /// Draws one room of `plan` by itself, open, with its furniture and a
@@ -728,9 +733,17 @@ enum MapArt {
         context.stroke(inner, with: .color(.accentTeal), lineWidth: 5)
     }
 
+    /// The size of the dust bin's window on the robot's lid, in home points.
+    static let binWindowSize = HomePoint(x: 16, y: 12)
+    /// How far the robot's bumper is drawn from its centre, and how thick.
+    static let bumperRadius = 13.0
+    static let bumperWidth = 4.0
+
     /// The round robot from above in its colour, its bumper on the side it is
-    /// driving toward.
-    private static func drawRobot(at position: HomePoint, heading: Double, colour: RobotColour,
+    /// driving toward. The window of its dust bin sits in the middle of the
+    /// lid and stays upright whichever way the robot faces, so its crumbs
+    /// always lie at the bottom.
+    private static func drawRobot(at position: HomePoint, heading: Double, colour: RobotColour, binFill: Double,
                                   in context: GraphicsContext) {
         let centre = point(position)
         context.fill(circle(CGPoint(x: centre.x, y: centre.y + 4), 20),
@@ -742,10 +755,12 @@ enum MapArt {
         ))
         context.stroke(body, with: .color(Color(hex: 0x9AA5B1)), lineWidth: 2.5)
         var bumper = Path()
-        bumper.addArc(center: centre, radius: 13,
+        bumper.addArc(center: centre, radius: bumperRadius,
                       startAngle: .radians(heading - 0.95), endAngle: .radians(heading + 0.95), clockwise: false)
-        context.stroke(bumper, with: .color(Color(hex: 0x7C8A9C)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-        context.fill(circle(centre, 7), with: .color(Color(hex: 0x2B333E)))
+        context.stroke(bumper, with: .color(Color(hex: 0x7C8A9C)), style: StrokeStyle(lineWidth: bumperWidth, lineCap: .round))
+        let window = CGRect(x: centre.x - binWindowSize.x / 2, y: centre.y - binWindowSize.y / 2,
+                            width: binWindowSize.x, height: binWindowSize.y)
+        DustBinArt.draw(fill: binFill, in: window, cornerRadius: 3, edgeWidth: 1.5, in: context)
     }
 
     // MARK: Helpers

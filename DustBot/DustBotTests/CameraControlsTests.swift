@@ -235,3 +235,72 @@ struct CleanPauseTests {
         #expect(CGRect(origin: .zero, size: size).contains(both))
     }
 }
+
+/// The bumper along the bottom of the Camera view and the dust bin's window.
+struct CameraBumperTests {
+
+    private static let screens = [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390),
+                                  CGSize(width: 932, height: 430)]
+
+    /// Whether `point` lies inside the ellipse filling `frame`.
+    private func isInside(_ point: CGPoint, ellipse frame: CGRect) -> Bool {
+        let x = (point.x - frame.midX) / (frame.width / 2)
+        let y = (point.y - frame.midY) / (frame.height / 2)
+        return x * x + y * y < 1
+    }
+
+    @Test(arguments: screens)
+    func theBinWindowLiesInsideTheBumperWithTheLightAboveIt(size: CGSize) {
+        let layout = CameraBumperLayout(size: size)
+        let window = layout.binWindow
+        #expect(window.height == 24)
+        #expect(abs(window.width - min(150, layout.arc.width * 0.3)) < 1e-9)
+        #expect(abs(window.midX - size.width / 2) < 1e-9)
+        #expect(window.maxY < size.height)
+        for part in [window, layout.light] {
+            for corner in [CGPoint(x: part.minX, y: part.minY), CGPoint(x: part.maxX, y: part.minY),
+                           CGPoint(x: part.minX, y: part.maxY), CGPoint(x: part.maxX, y: part.maxY)] {
+                #expect(isInside(corner, ellipse: layout.arc))
+            }
+        }
+        #expect(layout.light.maxY < window.minY)
+    }
+
+    /// On a screen with nothing cut out of it, and on one that loses 62 points
+    /// to the camera at its side and 21 to the home indicator.
+    @Test(arguments: screens, [CGSize.zero, CGSize(width: 62, height: 21)])
+    func theBinWindowIsClearOfTheThumbStick(size: CGSize, safeArea: CGSize) {
+        let ring = ThumbStick.ringDiameter
+        let stick = CGRect(x: safeArea.width + ThumbStick.leadingInset,
+                           y: size.height - safeArea.height - CleanButtonsLayout.margin - ring, width: ring, height: ring)
+        #expect(!CameraBumperLayout(size: size).binWindow.intersects(stick))
+    }
+
+    // MARK: - The heap in the bin
+
+    private let across = stride(from: 0.0, through: 1.0, by: 0.01).map { $0 }
+
+    @Test func anEmptyBinShowsNoCrumbsAndAFullOneNoGap() {
+        #expect(across.allSatisfy { DustBinArt.heapHeight(at: $0, fill: 0) == 0 })
+        #expect(across.allSatisfy { DustBinArt.heapHeight(at: $0, fill: 1) == 1 })
+    }
+
+    @Test func theHeapsTopIsUnevenButStaysNearItsLevel() {
+        let heights = across.map { DustBinArt.heapHeight(at: $0, fill: 0.5) }
+        #expect(heights.allSatisfy { abs($0 - 0.5) <= DustBinArt.maxUnevenness })
+        #expect(Set(heights).count > 10)
+    }
+
+    @Test func theHeapRisesEverywhereAsTheBinFills() {
+        let fills = stride(from: 0.0, through: 1.0, by: 0.05).map { $0 }
+        for (lower, higher) in zip(fills, fills.dropFirst()) {
+            #expect(across.allSatisfy {
+                DustBinArt.heapHeight(at: $0, fill: higher) > DustBinArt.heapHeight(at: $0, fill: lower)
+            })
+        }
+    }
+
+    @Test func theWindowOnTheMapsRobotStaysInsideItsBumper() {
+        #expect(MapArt.binWindowSize.length / 2 < MapArt.bumperRadius - MapArt.bumperWidth / 2)
+    }
+}
