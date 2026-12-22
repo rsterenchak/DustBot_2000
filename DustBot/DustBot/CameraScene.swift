@@ -231,6 +231,10 @@ enum CameraScene {
 
     // MARK: - Colours
 
+    /// The brown of a crumb of mess as 0xRRGGBB, shared with the dust bin the
+    /// crumbs end up in.
+    static let crumbHex: UInt32 = 0x5B4634
+
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
         static let skirting = SceneColour(hex: 0xF7F6F3)
@@ -253,7 +257,7 @@ enum CameraScene {
         static let doorFrame = SceneColour(hex: 0x9A7651)
         static let dock = SceneColour(hex: 0x1E2227)
         static let dockTop = SceneColour(hex: 0xFFFFFF)
-        static let crumb = SceneColour(hex: 0x5B4634)
+        static let crumb = SceneColour(hex: crumbHex)
         static let cardboard = SceneColour(hex: ParcelColours.cardboardTop)
         static let lid = SceneColour(hex: ParcelColours.flapTop)
         static let tape = SceneColour(hex: ParcelColours.tape)

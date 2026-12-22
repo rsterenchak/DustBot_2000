@@ -108,7 +108,7 @@ App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift 
 `project.md` is the brief and says what the game is and is not. These are the rules a change must honour that the code does not make obvious.
 
 - **No text on any play screen.** Controls are pictures with a spoken (accessibility) label only. The game's name on the entrance is the one piece of visible text.
-- **No way to fail, and nothing he can see is counted or timed.** No scores, timers, stars or lives. Every clean that ends on the dock earns exactly one new thing, and nothing earned is ever lost.
+- **No way to fail.** No numbers, scores, timers, stars or lives. The dust bin is the one thing that shows how a clean is going; it only fills, and it carries no marks or target. Every clean that ends on the dock earns exactly one new thing, and nothing earned is ever lost.
 - **The robot never stops for good and has one speed.** The player chooses direction only. Pausing is the one place it waits, and carrying on resumes exactly where it was.
 - **Rules go in a plain type, drawing goes in a view.** Anything that can be checked without a screen (flow, geometry, layout, reveal rules, sound buffers) lives in a type with no SwiftUI drawing in it and gets unit tests. A change that only adds view code for a new rule is incomplete.
 - **The UI test target is switched off** in the scheme because app launch is unreliable on the build machine's simulator. Do not switch it back on and do not add UI tests; cover behaviour with unit tests.

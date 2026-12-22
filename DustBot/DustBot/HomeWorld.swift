@@ -415,6 +415,9 @@ enum DockingHold {
 /// The player can still take the stick and drive on, and once the stick has
 /// been left alone for a few seconds it sets off home again. While mess
 /// remains but none has been picked up for a while, the leftovers are hinted.
+///
+/// What the robot catches collects in its dust bin, which starts each clean
+/// empty, only ever fills, and is full once the last mess is in.
 @Observable
 final class HomeWorld {
     /// How the robot is choosing where to go.
@@ -448,6 +451,9 @@ final class HomeWorld {
 
     /// How long a caught mess takes to slide into the robot.
     static let pickUpDuration: TimeInterval = 0.3
+
+    /// How long the dust bin's fill takes to rise once mess has arrived in it.
+    static let binRiseDuration: TimeInterval = 0.3
 
     /// The side of one square of the floor grid used for cleaning and routes.
     static let cellSize = 8.0
@@ -522,6 +528,14 @@ final class HomeWorld {
     private(set) var cleanedCells: Set<FloorCell> = []
     /// Mess caught in the last `pickUpDuration`, still sliding into the robot.
     private(set) var pickUps: [PickUp] = []
+    /// How full the dust bin looks, from 0 to 1: `binLevel`, reached over
+    /// `binRiseDuration` each time that goes up. It moves only as the world
+    /// is ticked, so it holds still while a clean is paused, and both views
+    /// show the same fill at every moment.
+    private(set) var binFill = 0.0
+    /// The rise the bin's fill is on: where it started from and how long ago,
+    /// or nil while the fill is at `binLevel`.
+    private var binRise: (start: Double, age: TimeInterval)?
     /// How many times the robot has bumped into something, whether it turned
     /// away or ran along it.
     private(set) var bumpCount = 0
@@ -587,6 +601,15 @@ final class HomeWorld {
 
     /// How many messes have been caught since the clean began.
     var caughtCount: Int { plan.messPositions.count - messes.count }
+
+    /// How full the dust bin is, from 0 to 1: the share of the mess this clean
+    /// started with that has arrived in the robot. Mess still sliding toward
+    /// it is not in the bin yet.
+    var binLevel: Double {
+        let total = plan.messPositions.count
+        guard total > 0 else { return 0 }
+        return Double(caughtCount - pickUps.count) / Double(total)
+    }
 
     /// Whether the home button shows: only once no mess is left, so a trip
     /// home is always the end of a finished clean, and no longer once the
@@ -744,6 +767,7 @@ final class HomeWorld {
     func tick(dt: TimeInterval) {
         guard dt > 0 else { return }
         defer { refreshTrail() }
+        raiseBinFill(by: dt)
         advancePickUps(by: dt)
         if let elapsed = timeSinceAllClean { timeSinceAllClean = elapsed + dt }
         guard driving != .docked else { return }
@@ -1119,11 +1143,29 @@ final class HomeWorld {
     }
 
     /// Ages every pick-up in flight by `dt` and lets go of those that have
-    /// arrived.
+    /// arrived, which starts the bin's fill rising.
     private func advancePickUps(by dt: TimeInterval) {
         guard !pickUps.isEmpty else { return }
         for i in pickUps.indices { pickUps[i].age += dt }
+        let inFlight = pickUps.count
         pickUps.removeAll { $0.age >= Self.pickUpDuration }
+        if pickUps.count < inFlight { binRise = (start: binFill, age: 0) }
+    }
+
+    /// Moves the bin's fill `dt` further toward its level: quickly at first,
+    /// then settling. More mess arriving part-way starts a new rise from
+    /// where the fill is, so it never jumps or drops.
+    private func raiseBinFill(by dt: TimeInterval) {
+        guard var rise = binRise else { return }
+        rise.age += dt
+        guard rise.age < Self.binRiseDuration else {
+            binFill = binLevel
+            binRise = nil
+            return
+        }
+        let left = 1 - rise.age / Self.binRiseDuration
+        binFill = rise.start + (binLevel - rise.start) * (1 - left * left)
+        binRise = rise
     }
 
     // MARK: - Collisions

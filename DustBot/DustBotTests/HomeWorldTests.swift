@@ -1840,3 +1840,124 @@ struct DockingTests {
         #expect(world.plannedRoute.suffix(2) == [approach, dock])
     }
 }
+
+/// The robot's dust bin: how full it is, and how its fill rises.
+@MainActor
+struct DustBinTests {
+
+    private let frame = 1.0 / 60
+
+    /// The standard home with mess only at `messes`.
+    private func home(withMessAt messes: [HomePoint]) -> HomeWorld {
+        let standard = FloorPlan.standard
+        return HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
+            openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: messes
+        ))
+    }
+
+    /// Ticks until every pick-up has arrived and the fill has settled.
+    private func settle(_ world: HomeWorld) {
+        for _ in 0..<60 { world.tick(dt: frame) }
+    }
+
+    @Test(arguments: Place.allCases)
+    func aNewCleanStartsWithAnEmptyBin(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        #expect(world.binLevel == 0)
+        #expect(world.binFill == 0)
+        world.driveOff()
+        #expect(world.binLevel == 0)
+        #expect(world.binFill == 0)
+    }
+
+    @Test func aCatchRaisesTheLevelOnlyOnceItsFlightHasEnded() {
+        let world = home(withMessAt: [HomePoint(x: 200, y: 250), HomePoint(x: 526, y: 174)])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.tick(dt: frame)
+        #expect(world.caughtCount == 1)
+        #expect(world.binLevel == 0)
+        #expect(world.binFill == 0)
+
+        world.tick(dt: HomeWorld.pickUpDuration - 0.01)
+        #expect(!world.pickUps.isEmpty)
+        #expect(world.binLevel == 0)
+
+        world.tick(dt: 0.02)
+        #expect(world.pickUps.isEmpty)
+        #expect(world.binLevel == 0.5)
+    }
+
+    @Test func severalCaughtAtOnceRaiseTheLevelByThatManyShares() {
+        let world = home(withMessAt: [HomePoint(x: 195, y: 245), HomePoint(x: 200, y: 250), HomePoint(x: 195, y: 255),
+                                      HomePoint(x: 526, y: 174)])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.tick(dt: frame)
+        #expect(world.caughtCount == 3)
+        settle(world)
+        #expect(world.binLevel == 0.75)
+        #expect(world.binFill == 0.75)
+    }
+
+    @Test func theFillRisesToTheLevelOverItsTime() {
+        let world = home(withMessAt: [HomePoint(x: 200, y: 250), HomePoint(x: 526, y: 174)])
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        world.tick(dt: frame)
+        world.tick(dt: HomeWorld.pickUpDuration)
+        #expect(world.binLevel == 0.5)
+        #expect(world.binFill == 0)
+
+        world.tick(dt: HomeWorld.binRiseDuration / 2)
+        #expect(world.binFill > 0.25 && world.binFill < 0.5)
+        world.tick(dt: HomeWorld.binRiseDuration / 2 + 0.001)
+        #expect(world.binFill == 0.5)
+    }
+
+    @Test func theFillHoldsStillWhilePausedEvenPartWayUp() {
+        let world = home(withMessAt: [HomePoint(x: 200, y: 250), HomePoint(x: 526, y: 174)])
+        let pause = CleanPause()
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        for _ in 0..<60 where world.binFill == 0 { pause.tick(world, dt: frame) }
+        let fill = world.binFill
+        #expect(fill > 0 && fill < 0.5)
+
+        #expect(pause.pause(world))
+        for _ in 0..<60 { pause.tick(world, dt: frame) }
+        #expect(world.binFill == fill)
+        #expect(world.binLevel == 0.5)
+
+        pause.end()
+        for _ in 0..<60 { pause.tick(world, dt: frame) }
+        #expect(world.binFill == 0.5)
+    }
+
+    /// A clean with the starting rooms open in each place, the robot sent to
+    /// each mess in turn until none is left.
+    @Test(arguments: [RoomKind.livingRoom, .loadingBay])
+    func theBinOnlyFillsAndIsExactlyFullWhenEveryMessIsIn(room: RoomKind) {
+        let world = HomeWorld(plan: room.place.plan.opening(only: [room]))
+        world.driveOff()
+        var level = 0.0
+        var fill = 0.0
+        var neverDrops = true
+        func tick() {
+            world.tick(dt: frame)
+            if world.binLevel < level || world.binFill < fill { neverDrops = false }
+            level = world.binLevel
+            fill = world.binFill
+        }
+        while let mess = world.messes.first {
+            guard world.go(to: mess.position) else { break }
+            for _ in 0..<(60 * 60) where world.messes.contains(mess) { tick() }
+            guard !world.messes.contains(mess) else { break }
+        }
+        #expect(world.isAllClean)
+        #expect(world.binLevel < 1)
+        for _ in 0..<60 { tick() }
+        #expect(neverDrops)
+        #expect(world.binLevel == 1)
+        #expect(world.binFill == 1)
+    }
+}
