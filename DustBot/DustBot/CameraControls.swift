@@ -73,7 +73,7 @@ struct CameraControls: View {
 
     private var homeButton: some View {
         Button {
-            world.sendHome()
+            HomeButton.press(in: world)
         } label: {
             Image(systemName: "house")
                 .font(.system(size: 26, weight: .bold))
@@ -90,6 +90,19 @@ struct CameraControls: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Send the robot home to its dock")
+    }
+}
+
+/// What a press of the home button does, the same in the Camera view and the
+/// Map view.
+enum HomeButton {
+    /// Sends the robot home, heard and felt when that starts a trip. A press
+    /// that starts nothing is silent.
+    @MainActor
+    static func press(in world: HomeWorld) {
+        guard world.pressHome() else { return }
+        GameAudio.shared.playHeadingHome()
+        GameHaptics.shared.play(.headingHome)
     }
 }
 

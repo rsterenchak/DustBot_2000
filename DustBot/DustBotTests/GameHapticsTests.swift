@@ -10,8 +10,8 @@ import Testing
 @MainActor
 struct GameHapticsTests {
 
-    @Test func thereAreNineMoments() {
-        #expect(HapticMoment.allCases.count == 9)
+    @Test func thereAreElevenMoments() {
+        #expect(HapticMoment.allCases.count == 11)
     }
 
     @Test func pickingAChoiceOnTheDockIsALightTap() {
@@ -24,12 +24,21 @@ struct GameHapticsTests {
         case .impact(_, let intensity):
             #expect(intensity > 0 && intensity <= 1)
         case .success:
-            #expect(moment == .lastMess)
+            #expect(moment == .lastMess || moment == .connected)
         }
     }
 
     @Test func theLastMessGetsTheSuccessPattern() {
         #expect(HapticStyle.of(.lastMess) == .success)
+    }
+
+    @Test func theHomeButtonIsAMediumTapAndConnectingIsTheSuccessPattern() {
+        guard case .impact(.medium, _) = HapticStyle.of(.headingHome) else {
+            Issue.record("the home button should be a medium tap")
+            return
+        }
+        #expect(HapticStyle.of(.headingHome) != HapticStyle.of(.docking))
+        #expect(HapticStyle.of(.connected) == .success)
     }
 
     @Test func snapsPickUpsAndBumpsAllFeelDifferent() {

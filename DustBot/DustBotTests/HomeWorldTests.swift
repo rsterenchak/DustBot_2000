@@ -1712,6 +1712,70 @@ struct DockingTests {
         #expect(world.isParcelSolid)
     }
 
+    // MARK: - The home button
+
+    @Test func pressingHomeWhileCleaningStartsATrip() {
+        let driving = HomeWorld()
+        driving.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(driving.pressHome())
+        guard case .home = driving.driving else {
+            Issue.record("the press did not send the robot home")
+            return
+        }
+
+        let onARoute = HomeWorld()
+        onARoute.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(onARoute.go(to: HomePoint(x: 420, y: 100)))
+        #expect(onARoute.pressHome())
+        #expect(onARoute.plannedRoute.last == onARoute.plan.dockPosition)
+    }
+
+    @Test func pressingHomeAgainOnTheWayOrOnTheDockStartsNothing() {
+        let world = HomeWorld()
+        #expect(!world.pressHome())
+        #expect(world.isDocked)
+
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(world.pressHome())
+        // Every stage of the trip, then the dock itself.
+        var stages = 0
+        for _ in 0..<(60 * 60) where !world.isDocked {
+            let before = world.driving
+            #expect(!world.pressHome())
+            #expect(world.driving == before)
+            world.tick(dt: frame)
+            if case .home = before, world.driving == .turningToDock { stages += 1 }
+            if before == .turningToDock, world.driving == .backingIn { stages += 1 }
+        }
+        #expect(stages == 2)
+        #expect(world.isDocked)
+        #expect(!world.pressHome())
+        #expect(world.isDocked)
+    }
+
+    @Test func pressingHomeStartsNothingOnTheAutomaticTripHome() {
+        let world = HomeWorld(plan: plan(.standard, withMessAt: [HomePoint(x: 150, y: 250)]))
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        run(world) { world.isAllClean }
+        #expect(!world.pressHome())
+    }
+
+    @Test func pressingHomeWithNoRouteToTheDockStartsNothing() {
+        // A wall right across the home, between the robot and its dock.
+        let standard = FloorPlan.standard
+        let cutOff = FloorPlan(
+            size: standard.size, rooms: standard.rooms,
+            walls: standard.walls + [HomeWall(start: HomePoint(x: 200, y: 0), end: HomePoint(x: 200, y: standard.size.y))],
+            doorways: standard.doorways, openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: standard.messPositions
+        )
+        let world = HomeWorld(plan: cutOff)
+        world.place(at: HomePoint(x: 420, y: 100), heading: 0)
+        #expect(!world.pressHome())
+        #expect(world.driving == .free)
+    }
+
     // MARK: - The trail
 
     @Test(arguments: openings)
