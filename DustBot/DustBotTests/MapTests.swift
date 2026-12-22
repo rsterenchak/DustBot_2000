@@ -36,7 +36,7 @@ struct MapTests {
     func theWarehouseFitsTheMapAndTheMiniMap(screen: CGSize) {
         let warehouse = FloorPlan.warehouse.size
         let areas = [
-            CGRect(x: 104, y: 16, width: screen.width - 104 - 176, height: screen.height - 32),
+            MapLayout.area(in: screen),
             CGRect(x: 4, y: 4, width: 116, height: 72),
         ]
         for area in areas {
@@ -44,6 +44,17 @@ struct MapTests {
             #expect(frame.width > 0 && frame.height > 0)
             #expect(area.insetBy(dx: -1e-9, dy: -1e-9).contains(frame))
             #expect(abs(frame.width / frame.height - warehouse.x / warehouse.y) < 1e-9)
+        }
+    }
+
+    @Test(arguments: [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390), CGSize(width: 932, height: 430)])
+    func thePauseAndHomeButtonsNeverCoverTheHome(screen: CGSize) {
+        let buttons = CleanButtonsLayout.map
+        let corner = CleanButtonsLayout.margin
+        for size in [FloorPlan.standard.size, FloorPlan.warehouse.size] {
+            let home = MapLayout(planSize: size, fitting: MapLayout.area(in: screen)).homeFrame
+            #expect(!home.intersects(buttons.pauseFrame.offsetBy(dx: corner, dy: corner)))
+            #expect(!home.intersects(buttons.homeFrame.offsetBy(dx: corner, dy: corner)))
         }
     }
 

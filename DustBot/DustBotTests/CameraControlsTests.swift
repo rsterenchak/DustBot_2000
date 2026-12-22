@@ -116,3 +116,122 @@ struct CameraControlsTests {
         #expect(abs(HomeButtonPulse.progress(ofRing: 0, at: MessPulse.progress(at: half)) - 0.5) < 1e-9)
     }
 }
+
+@MainActor
+struct CleanPauseTests {
+
+    private let frame = 1.0 / 60
+
+    /// A clean under way in the living room with every mess still there.
+    private func cleaning() -> HomeWorld {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        return world
+    }
+
+    // MARK: - Pausing
+
+    @Test func aPausedCleanHoldsStillAndCarriesOnFromTheSamePlace() {
+        let world = cleaning()
+        let pause = CleanPause()
+        #expect(world.go(to: HomePoint(x: 420, y: 100)))
+        // Until a mess is on its way into the robot, so one is held in flight.
+        for _ in 0..<(60 * 30) where world.pickUps.isEmpty { pause.tick(world, dt: frame) }
+        #expect(!world.pickUps.isEmpty)
+
+        #expect(pause.pause(world))
+        #expect(pause.isPaused)
+        let position = world.robotPosition
+        let heading = world.heading
+        let driving = world.driving
+        let messes = world.messes.map(\.id)
+        let flights = world.pickUpFlights.map(\.scale)
+        let hintWait = world.timeSinceLastPickUp
+        for _ in 0..<(60 * 30) { pause.tick(world, dt: frame) }
+        #expect(world.robotPosition == position)
+        #expect(world.heading == heading)
+        #expect(world.driving == driving)
+        #expect(world.messes.map(\.id) == messes)
+        #expect(world.pickUpFlights.map(\.scale) == flights)
+        #expect(world.timeSinceLastPickUp == hintWait)
+
+        #expect(pause.end())
+        #expect(!pause.isPaused)
+        pause.tick(world, dt: frame)
+        let moved = world.robotPosition.distance(to: position)
+        #expect(moved > 0)
+        #expect(moved <= HomeWorld.driveSpeed * frame + 1e-9)
+    }
+
+    @Test func theCelebrationHoldsStillWhilePaused() {
+        let world = cleaning()
+        let pause = CleanPause()
+        for _ in 0..<20 {
+            guard let mess = world.messes.first else { break }
+            #expect(world.go(to: mess.position))
+            for _ in 0..<(60 * 60) where world.messes.contains(mess) { pause.tick(world, dt: frame) }
+        }
+        #expect(world.isAllClean)
+        #expect(pause.pause(world))
+        let elapsed = world.timeSinceAllClean
+        for _ in 0..<60 { pause.tick(world, dt: frame) }
+        #expect(world.timeSinceAllClean == elapsed)
+    }
+
+    @Test func pausingLetsGoOfTheStick() {
+        let world = cleaning()
+        let pause = CleanPause()
+        world.turn(1)
+        #expect(pause.pause(world))
+        #expect(world.turnAmount == 0)
+        #expect(!world.isSteering)
+        let heading = world.heading
+        pause.end()
+        pause.tick(world, dt: frame)
+        #expect(world.heading == heading)
+    }
+
+    @Test func onlyTheFirstPressOfEachButtonCounts() {
+        let world = cleaning()
+        let pause = CleanPause()
+        #expect(!pause.end())
+        #expect(pause.pause(world))
+        #expect(!pause.pause(world))
+        #expect(pause.isPaused)
+        #expect(pause.end())
+        #expect(!pause.end())
+        #expect(!pause.isPaused)
+    }
+
+    @Test func aDockedRobotCannotBePaused() {
+        let pause = CleanPause()
+        #expect(!pause.pause(HomeWorld()))
+        #expect(!pause.isPaused)
+    }
+
+    // MARK: - Where the buttons sit
+
+    @Test(arguments: [CleanButtonsLayout.camera, .map])
+    func thePauseButtonIsEasyToTouchAndClearOfTheHomeButtonsWidestRing(layout: CleanButtonsLayout) {
+        #expect(layout.pauseFrame.width >= 44)
+        #expect(layout.pauseFrame.height >= 44)
+        #expect(abs(layout.widestRingFrame.width - layout.homeDiameter * HomeButtonPulse.maxScale) < 1e-9)
+        #expect(!layout.widestRingFrame.intersects(layout.pauseFrame))
+        #expect(layout.pauseFrame.maxX < layout.homeFrame.minX)
+        #expect(layout.pauseFrame.midY == layout.homeFrame.midY)
+        #expect(CGRect(origin: .zero, size: layout.size).contains(layout.pauseFrame.union(layout.homeFrame)))
+    }
+
+    @Test(arguments: [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390), CGSize(width: 932, height: 430)])
+    func thePauseScreensButtonsSitSideBySideInTheMiddle(size: CGSize) {
+        let layout = PauseLayout(size: size)
+        let start = DockLayout(size: size, colourCount: 0, placeCount: 0).startFrame
+        #expect(layout.carryOnFrame.size == start.size)
+        #expect(layout.backToDockFrame.size == start.size)
+        #expect(layout.carryOnFrame.maxX < layout.backToDockFrame.minX)
+        let both = layout.carryOnFrame.union(layout.backToDockFrame)
+        #expect(abs(both.midX - size.width / 2) < 1e-9)
+        #expect(abs(both.midY - size.height / 2) < 1e-9)
+        #expect(CGRect(origin: .zero, size: size).contains(both))
+    }
+}

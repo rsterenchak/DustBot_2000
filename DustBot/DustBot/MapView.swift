@@ -26,6 +26,18 @@ struct MapLayout: Equatable {
         )
     }
 
+    /// The part of a screen `size` large that the home is fitted into: what
+    /// the pause and home buttons on the left and the camera button on the
+    /// right leave, so none of them ever covers the home. The room for the
+    /// home button is kept even while it is away, so the home never moves.
+    static func area(in size: CGSize) -> CGRect {
+        let left = CleanButtonsLayout.margin + CleanButtonsLayout.map.size.width + 8
+        let right: CGFloat = 176
+        let vertical: CGFloat = 16
+        return CGRect(x: left, y: vertical, width: max(0, size.width - left - right),
+                      height: max(0, size.height - 2 * vertical))
+    }
+
     /// The home's outline on the screen.
     var homeFrame: CGRect {
         CGRect(x: origin.x, y: origin.y, width: planSize.x * scale, height: planSize.y * scale)
@@ -73,42 +85,35 @@ enum MapTouch {
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
 /// cleaned floor as a pale band, with the robot at the end of it. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
-/// left the home button glows teal. While the way home is shown, the
+/// left the home button pops in, glowing teal. While the way home is shown, the
 /// button's rings and a teal ring around the dock pulse together. Catching the last mess sweeps sparkles
 /// across the view, under the controls, and pops the reward parcel in beside
 /// the dock, ringed in teal.
 ///
 /// Touching a floor spot rings it in teal and the robot drives a dotted route
-/// there. Top left, the home button sends the robot back to its dock; top
-/// right, a small picture of the camera view goes back to steering. No text.
+/// there. Top left is the pause button, joined once no mess is left by the
+/// home button, which sends the robot back to its dock; top right, a small
+/// picture of the camera view goes back to steering. No text. While the clean
+/// is paused the map takes no touches.
 struct MapView: View {
     let world: HomeWorld
+    let pause: CleanPause
     /// The robot's colour, its shell painted as every picture of it is.
     var colour: RobotColour = .white
+    let onPause: () -> Void
     let onShowCamera: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Room the controls need beside the home so they never cover it.
-    private static let leftClearance: CGFloat = 104
-    private static let rightClearance: CGFloat = 176
-    private static let verticalClearance: CGFloat = 16
-
     var body: some View {
         GeometryReader { geometry in
-            let area = CGRect(
-                x: Self.leftClearance,
-                y: Self.verticalClearance,
-                width: max(0, geometry.size.width - Self.leftClearance - Self.rightClearance),
-                height: max(0, geometry.size.height - 2 * Self.verticalClearance)
-            )
-            let layout = MapLayout(planSize: world.plan.size, fitting: area)
+            let layout = MapLayout(planSize: world.plan.size, fitting: MapLayout.area(in: geometry.size))
 
             ZStack(alignment: .top) {
                 homeCanvas(layout: layout)
                     .contentShape(Rectangle())
                     .gesture(SpatialTapGesture().onEnded { tap in
-                        guard layout.isInsideHome(tap.location) else { return }
+                        guard !pause.isPaused, layout.isInsideHome(tap.location) else { return }
                         MapTouch.send(world, to: layout.homePoint(for: tap.location))
                     })
                     .accessibilityElement()
@@ -118,11 +123,11 @@ struct MapView: View {
                 CelebrationSparkles(elapsed: world.timeSinceAllClean)
 
                 HStack(alignment: .top) {
-                    homeButton
+                    CleanButtons(world: world, layout: .map, onPause: onPause) { homeButton }
                     Spacer()
                     cameraButton
                 }
-                .padding(20)
+                .padding(CleanButtonsLayout.margin)
             }
         }
         .background {
@@ -173,7 +178,7 @@ struct MapView: View {
             Image(systemName: "house")
                 .font(.system(size: 28, weight: .bold))
                 .foregroundStyle(Color(hex: 0x1E2227))
-                .frame(width: 64, height: 64)
+                .frame(width: CleanButtonsLayout.map.homeDiameter, height: CleanButtonsLayout.map.homeDiameter)
                 .background {
                     Circle()
                         .fill(.ultraThinMaterial)
@@ -878,5 +883,5 @@ private enum CameraThumbnailArt {
     let world = HomeWorld()
     world.place(at: HomePoint(x: 266, y: 220), heading: -.pi / 2)
     world.go(to: HomePoint(x: 420, y: 100))
-    return MapView(world: world) {}
+    return MapView(world: world, pause: CleanPause(), onPause: {}, onShowCamera: {})
 }

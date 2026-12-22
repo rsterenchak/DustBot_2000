@@ -74,7 +74,7 @@ The in-app Claude assistant's chat (Sonnet) gets context through three distinct 
 App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift type that holds its rules and can be tested without a screen, and a SwiftUI view that only draws.
 
 **The game's rules (no drawing)**
-- `DustBot/DustBot/GameFlow.swift` — which screen is showing and the only moves between screens: entrance → Build bench → Dock → Camera view ⇄ Map view → Home again → Build bench. Every screen change goes through here.
+- `DustBot/DustBot/GameFlow.swift` — which screen is showing and the only moves between screens: entrance → Build bench → Dock → Camera view ⇄ Map view → Home again → Build bench, plus Camera view or Map view → Dock for a clean left part-way from the pause screen. Every screen change goes through here.
 - `DustBot/DustBot/HomeWorld.swift` — the home and the robot in it: `FloorPlan` (rooms, walls, doorways, closed doors, furniture, dock, mess), driving, bump-and-turn, running along walls while steered, route finding, cleaning, the trip home and the leftover-mess hint. The Camera view, Map view and mini map all read this one model; `FloorPlan.standard` is the only place the home's geometry is written down.
 - `DustBot/DustBot/RobotCatalog.swift` — the three robot models: body outline, parts and where each part's outline sits.
 - `DustBot/DustBot/Collection.swift` — what the player owns and has selected (models, colours, rooms, stickers), the reward order, and saving to a JSON file. Old saves must keep loading.
@@ -109,7 +109,7 @@ App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift 
 
 - **No text on any play screen.** Controls are pictures with a spoken (accessibility) label only. The game's name on the entrance is the one piece of visible text.
 - **No way to fail, and nothing he can see is counted or timed.** No scores, timers, stars or lives. Every clean that ends on the dock earns exactly one new thing, and nothing earned is ever lost.
-- **The robot never stops for good and has one speed.** The player chooses direction only.
+- **The robot never stops for good and has one speed.** The player chooses direction only. Pausing is the one place it waits, and carrying on resumes exactly where it was.
 - **Rules go in a plain type, drawing goes in a view.** Anything that can be checked without a screen (flow, geometry, layout, reveal rules, sound buffers) lives in a type with no SwiftUI drawing in it and gets unit tests. A change that only adds view code for a new rule is incomplete.
 - **The UI test target is switched off** in the scheme because app launch is unreliable on the build machine's simulator. Do not switch it back on and do not add UI tests; cover behaviour with unit tests.
 - **One home model.** Never write room, wall or furniture positions anywhere but `FloorPlan` in `HomeWorld.swift`; views derive what they draw from it.

@@ -29,7 +29,8 @@ enum HapticMoment: CaseIterable, Equatable {
     case parcelOpen
     /// The reward on Home again came down where it belongs, with the click.
     case rewardLands
-    /// A colour dot or place tile on the Dock picked, with the click.
+    /// A colour dot or place tile on the Dock picked, or one of the pause
+    /// buttons pressed, with the click.
     case choicePicked
 }
 

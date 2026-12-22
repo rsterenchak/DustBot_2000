@@ -1714,6 +1714,44 @@ struct DockingTests {
 
     // MARK: - The home button
 
+    @Test func theHomeButtonShowsFromTheLastPickUpUntilTheRobotDocks() {
+        // Two messes well apart, so one is caught while the other remains.
+        let spots = [HomePoint(x: 150, y: 250), HomePoint(x: 250, y: 250)]
+        let world = HomeWorld(plan: plan(.standard, withMessAt: spots))
+        #expect(!world.isHomeButtonShowing)
+        #expect(world.caughtCount == 0)
+        world.place(at: HomePoint(x: 60, y: 250), heading: 0)
+        #expect(!world.isHomeButtonShowing)
+
+        run(world) { world.messes.count == 1 }
+        #expect(world.caughtCount == 1)
+        #expect(!world.isHomeButtonShowing)
+        // Heading home with mess left does not bring the button in either.
+        #expect(world.sendHome())
+        #expect(!world.isHomeButtonShowing)
+        #expect(world.go(to: spots[1]))
+
+        run(world) { world.isAllClean }
+        #expect(world.caughtCount == 2)
+        #expect(world.isHomeButtonShowing)
+        // There for the whole trip home, then gone on the dock.
+        for _ in 0..<(60 * 60) where !world.isDocked {
+            #expect(world.isHomeButtonShowing)
+            world.tick(dt: frame)
+        }
+        #expect(world.isDocked)
+        #expect(!world.isHomeButtonShowing)
+    }
+
+    @Test func theHomeButtonStaysAwayOnTheDockWithMessLeft() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 250), heading: 0)
+        #expect(world.sendHome())
+        run(world) { world.isDocked }
+        #expect(!world.isAllClean)
+        #expect(!world.isHomeButtonShowing)
+    }
+
     @Test func pressingHomeWhileCleaningStartsATrip() {
         let driving = HomeWorld()
         driving.place(at: HomePoint(x: 150, y: 250), heading: 0)

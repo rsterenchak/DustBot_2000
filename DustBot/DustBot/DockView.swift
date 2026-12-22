@@ -84,6 +84,10 @@ struct DockLayout: Equatable {
     /// The space between neighbouring dots.
     static let dotSpacing: CGFloat = 6
 
+    /// How wide the start button is on a screen `height` tall. The pause
+    /// screen's two buttons are the same size.
+    static func startDiameter(height: CGFloat) -> CGFloat { min(140, height * 0.36) }
+
     let size: CGSize
     /// The robot's square picture.
     let robotFrame: CGRect
@@ -101,7 +105,7 @@ struct DockLayout: Equatable {
         let margin = max(10, height * 0.04)
         let gap = max(8, height * 0.03)
 
-        let buttonSize = min(140, height * 0.36)
+        let buttonSize = Self.startDiameter(height: height)
         let buttonCentreX = width * 0.9 - buttonSize / 2
         // The robot and its dock are centred in what the start button leaves.
         let leftCentreX = (width * 0.9 - buttonSize) / 2
