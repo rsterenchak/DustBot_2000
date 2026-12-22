@@ -18,8 +18,9 @@ import SwiftUI
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
 /// clean: the home buttons on both screens, there once no mess is left, only
-/// send the robot driving back, and Home again follows a moment after it docks, once the connection chime
-/// has been heard. Cleaning the last mess sends the robot back by itself and is celebrated: a tune, sparkles across the view
+/// send the robot driving back. Once it docks the connection chime plays, the
+/// dock sucks the dust bin empty and a teal tick draws itself, and then Home
+/// again follows. Cleaning the last mess sends the robot back by itself and is celebrated: a tune, sparkles across the view
 /// and the success vibration, together and once, and from then on the reward
 /// parcel waits beside the dock in both views. Every docking earns exactly one reward, which Home
 /// again reveals from a parcel and shows changing the home or the robot. A room earned is open from the next clean on,
@@ -33,9 +34,9 @@ import SwiftUI
 ///
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
-/// docking winds it down, a chime follows as the robot connects, and pausing
+/// docking winds it down, a chime follows as the robot connects, then a rush of air as the bin empties, and pausing
 /// silences it at once until the player carries on, when it revs up again. Pick-ups, the last mess, fresh
-/// bumps, docking and connecting are felt as well as heard, each through
+/// bumps, docking, connecting and the emptying are felt as well as heard, each through
 /// `GameHaptics`.
 struct ContentView: View {
     @State private var flow = GameFlow()
@@ -99,6 +100,11 @@ struct ContentView: View {
                     // Nothing to reveal: go straight on rather than stall.
                     Color.clear.onAppear(perform: flow.finishClean)
                 }
+            }
+
+            // Over both views alike, so changing view part-way leaves it be.
+            if isCleaning {
+                AllCleanTick(world: world)
             }
 
             // In a stack of its own, so only the veil fades and never the
@@ -193,14 +199,19 @@ struct ContentView: View {
     }
 
     /// The moments after docking: the connection chime with its vibration,
-    /// then Home again once the chime has been heard. The reward is already
-    /// saved by now, so closing the app here loses nothing.
+    /// the rush of air as the bin empties with its own, then Home again once
+    /// the tick has been seen. The bin and the tick are drawn from the
+    /// world's time since docking. The reward is already saved by now, so
+    /// closing the app here loses nothing.
     private func finishDocking() async {
         do {
             try await Task.sleep(for: .seconds(DockingHold.chimeStart))
             GameAudio.shared.playConnection()
             GameHaptics.shared.play(.connected)
-            try await Task.sleep(for: .seconds(DockingHold.homeAgainStart - DockingHold.chimeStart))
+            try await Task.sleep(for: .seconds(DockingHold.emptyingStart - DockingHold.chimeStart))
+            GameAudio.shared.playEmptying()
+            GameHaptics.shared.play(.binEmptying)
+            try await Task.sleep(for: .seconds(DockingHold.homeAgainStart - DockingHold.emptyingStart))
         } catch {
             return
         }

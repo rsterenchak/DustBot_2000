@@ -277,12 +277,33 @@ struct HomeAndDockSoundTests {
     }
 
     @Test
-    func homeAgainWaitsUntilTheChimeHasBeenHeard() throws {
+    func theEmptyingIsARushOfAirAudibleAndClickFree() throws {
+        try check(try #require(GameAudio.makeEmptying()), lasts: 0.7)
+    }
+
+    @Test
+    func theEmptyingSwellsThenDiesAway() throws {
+        let values = try samples(of: try #require(GameAudio.makeEmptying()))
+        let fifth = values.count / 5
+        /// How loud one fifth of the sound is, by its root mean square.
+        func loudness(_ part: Int) -> Double {
+            let slice = values[(part * fifth)..<((part + 1) * fifth)]
+            return (slice.reduce(0) { $0 + Double($1 * $1) } / Double(fifth)).squareRoot()
+        }
+        #expect(loudness(2) > 2 * loudness(0))
+        #expect(loudness(2) > 2 * loudness(4))
+    }
+
+    @Test
+    func theEmptyingWaitsForTheChimeAndFitsInItsOwnTime() throws {
         let chime = try #require(GameAudio.makeConnection())
-        let length = Double(chime.frameLength) / chime.format.sampleRate
+        let chimeLength = Double(chime.frameLength) / chime.format.sampleRate
         #expect(DockingHold.chimeStart == 0.35)
-        #expect(DockingHold.homeAgainStart == 1)
-        #expect(DockingHold.homeAgainStart > DockingHold.chimeStart + length)
+        #expect(DockingHold.emptyingStart >= DockingHold.chimeStart + chimeLength)
+
+        let emptying = try #require(GameAudio.makeEmptying())
+        let emptyingLength = Double(emptying.frameLength) / emptying.format.sampleRate
+        #expect(DockingHold.emptyingStart + emptyingLength <= DockingHold.tickStart + 0.001)
     }
 }
 

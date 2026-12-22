@@ -84,7 +84,7 @@ enum MapTouch {
 /// The Map view: the whole home from above, drawn from the same `HomeWorld`
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
 /// cleaned floor as a pale band, with the robot at the end of it, the window
-/// of its dust bin on its lid. While the
+/// of its dust bin on its lid, which empties once it is back on its dock. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
 /// left the home button pops in, glowing teal. While the way home is shown, the
 /// button's rings and a teal ring around the dock pulse together. Catching the last mess sweeps sparkles

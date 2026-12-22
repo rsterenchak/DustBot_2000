@@ -387,12 +387,47 @@ struct FloorPlan: Equatable {
 }
 
 /// When the moments after the robot docks happen, in seconds from the docking.
-/// The clean's screen holds until the connection chime has been heard.
+/// The clean's screen holds while the connection chime plays, the dock sucks
+/// the robot's dust bin empty and a tick draws itself, one after another.
 enum DockingHold {
     /// When the connection chime plays, clear of the docking thump.
     static let chimeStart: TimeInterval = 0.35
+    /// When the dock starts to empty the bin, once the chime has died away.
+    static let emptyingStart: TimeInterval = 0.9
+    /// When the bin is empty.
+    static let emptyingEnd: TimeInterval = 1.6
+    /// When the tick starts to draw: as soon as the bin is empty.
+    static let tickStart = emptyingEnd
+    /// When the tick is fully drawn.
+    static let tickEnd: TimeInterval = 2
     /// When Home again appears.
-    static let homeAgainStart: TimeInterval = 1
+    static let homeAgainStart: TimeInterval = 2.5
+
+    /// How much of what the bin held is still in it `elapsed` seconds after
+    /// docking: 1 until the emptying starts, falling smoothly to 0 at its end.
+    static func emptyingLevel(at elapsed: TimeInterval) -> Double {
+        let progress = progress(at: elapsed, from: emptyingStart, to: emptyingEnd)
+        return 1 - progress * progress * (3 - 2 * progress)
+    }
+
+    /// Whether the tick's badge shows `elapsed` seconds after docking.
+    static func isTickShowing(at elapsed: TimeInterval) -> Bool {
+        elapsed >= tickStart
+    }
+
+    /// How much of the tick is drawn `elapsed` seconds after docking, from 0
+    /// to 1. With Reduce Motion on it is whole from the start.
+    static func tickProgress(at elapsed: TimeInterval, reduceMotion: Bool = false) -> Double {
+        if reduceMotion { return isTickShowing(at: elapsed) ? 1 : 0 }
+        return progress(at: elapsed, from: tickStart, to: tickEnd)
+    }
+
+    /// How far `elapsed` is from `start` to `end`: 0 before, 1 after.
+    private static func progress(at elapsed: TimeInterval, from start: TimeInterval, to end: TimeInterval) -> Double {
+        if elapsed <= start { return 0 }
+        if elapsed >= end { return 1 }
+        return (elapsed - start) / (end - start)
+    }
 }
 
 /// The home the robot cleans, independent of how it is drawn: the Camera view
@@ -417,7 +452,8 @@ enum DockingHold {
 /// remains but none has been picked up for a while, the leftovers are hinted.
 ///
 /// What the robot catches collects in its dust bin, which starts each clean
-/// empty, only ever fills, and is full once the last mess is in.
+/// empty, only ever fills while the robot cleans, and is full once the last
+/// mess is in. Back on the dock, the bin is sucked empty as `DockingHold` says.
 @Observable
 final class HomeWorld {
     /// How the robot is choosing where to go.
@@ -528,13 +564,12 @@ final class HomeWorld {
     private(set) var cleanedCells: Set<FloorCell> = []
     /// Mess caught in the last `pickUpDuration`, still sliding into the robot.
     private(set) var pickUps: [PickUp] = []
-    /// How full the dust bin looks, from 0 to 1: `binLevel`, reached over
-    /// `binRiseDuration` each time that goes up. It moves only as the world
-    /// is ticked, so it holds still while a clean is paused, and both views
-    /// show the same fill at every moment.
-    private(set) var binFill = 0.0
-    /// The rise the bin's fill is on: where it started from and how long ago,
-    /// or nil while the fill is at `binLevel`.
+    /// How far the dust bin has filled during the clean, from 0 to 1:
+    /// `binLevel`, reached over `binRiseDuration` each time that goes up. The
+    /// dock's emptying is not taken off it; `binFill` is what shows.
+    private var caughtFill = 0.0
+    /// The rise `caughtFill` is on: where it started from and how long ago,
+    /// or nil while it is at `binLevel`.
     private var binRise: (start: Double, age: TimeInterval)?
     /// How many times the robot has bumped into something, whether it turned
     /// away or ran along it.
@@ -562,6 +597,9 @@ final class HomeWorld {
     /// How long it has been since the last mess was caught, or nil while
     /// mess remains.
     private(set) var timeSinceAllClean: TimeInterval?
+    /// How long ago the robot last drove onto its dock, or nil if it has not
+    /// yet. Read through `timeSinceDocked`.
+    private var dockedAge: TimeInterval?
     /// The faint dots on the floor leading from just ahead of the robot to
     /// its dock: the route the home button would take, a dot every
     /// `trailSpacing` points. Empty unless the way home is shown and a route
@@ -596,6 +634,10 @@ final class HomeWorld {
 
     var isDocked: Bool { driving == .docked }
 
+    /// How long the robot has been back on its dock, or nil while it is out
+    /// cleaning and before it first leaves.
+    var timeSinceDocked: TimeInterval? { isDocked ? dockedAge : nil }
+
     /// Whether every mess has been picked up.
     var isAllClean: Bool { messes.isEmpty }
 
@@ -609,6 +651,15 @@ final class HomeWorld {
         let total = plan.messPositions.count
         guard total > 0 else { return 0 }
         return Double(caughtCount - pickUps.count) / Double(total)
+    }
+
+    /// How full the dust bin looks, from 0 to 1: rising as mess arrives, then
+    /// falling to empty as the dock sucks it out. It moves only as the world
+    /// is ticked, so it holds still while a clean is paused, and both views
+    /// show the same fill at every moment.
+    var binFill: Double {
+        guard let timeSinceDocked else { return caughtFill }
+        return caughtFill * DockingHold.emptyingLevel(at: timeSinceDocked)
     }
 
     /// Whether the home button shows: only once no mess is left, so a trip
@@ -770,6 +821,7 @@ final class HomeWorld {
         raiseBinFill(by: dt)
         advancePickUps(by: dt)
         if let elapsed = timeSinceAllClean { timeSinceAllClean = elapsed + dt }
+        if let elapsed = timeSinceDocked { dockedAge = elapsed + dt }
         guard driving != .docked else { return }
         let messesBefore = messes.count
         timeSinceLastPickUp += dt
@@ -893,6 +945,7 @@ final class HomeWorld {
         } else {
             robotPosition = plan.dockPosition
             driving = .docked
+            dockedAge = 0
         }
     }
 
@@ -1149,7 +1202,7 @@ final class HomeWorld {
         for i in pickUps.indices { pickUps[i].age += dt }
         let inFlight = pickUps.count
         pickUps.removeAll { $0.age >= Self.pickUpDuration }
-        if pickUps.count < inFlight { binRise = (start: binFill, age: 0) }
+        if pickUps.count < inFlight { binRise = (start: caughtFill, age: 0) }
     }
 
     /// Moves the bin's fill `dt` further toward its level: quickly at first,
@@ -1159,12 +1212,12 @@ final class HomeWorld {
         guard var rise = binRise else { return }
         rise.age += dt
         guard rise.age < Self.binRiseDuration else {
-            binFill = binLevel
+            caughtFill = binLevel
             binRise = nil
             return
         }
         let left = 1 - rise.age / Self.binRiseDuration
-        binFill = rise.start + (binLevel - rise.start) * (1 - left * left)
+        caughtFill = rise.start + (binLevel - rise.start) * (1 - left * left)
         binRise = rise
     }
 

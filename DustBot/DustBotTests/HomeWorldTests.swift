@@ -1961,3 +1961,108 @@ struct DustBinTests {
         #expect(world.binFill == 1)
     }
 }
+
+/// The moment after docking: the bin sucked empty, then the tick, then Home
+/// again.
+@MainActor
+struct DockingHoldTests {
+
+    private let frame = 1.0 / 60
+
+    /// Every hundredth of a second from docking to a little after Home again.
+    private let moments = (0...300).map { Double($0) / 100 }
+
+    /// A home with one mess, already caught by a robot that has only just
+    /// driven back onto its dock.
+    private func justDocked() -> HomeWorld {
+        let standard = FloorPlan.standard
+        let world = HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
+            openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: [HomePoint(x: 200, y: 250)]
+        ))
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        for _ in 0..<(60 * 60) where !world.isDocked { world.tick(dt: frame) }
+        return world
+    }
+
+    @Test func theMomentsFollowOneAnother() {
+        #expect(DockingHold.chimeStart == 0.35)
+        #expect(DockingHold.emptyingStart == 0.9)
+        #expect(DockingHold.emptyingEnd == 1.6)
+        #expect(DockingHold.tickStart == DockingHold.emptyingEnd)
+        #expect(DockingHold.tickEnd == 2)
+        #expect(DockingHold.homeAgainStart == 2.5)
+        #expect(DockingHold.homeAgainStart >= DockingHold.tickEnd + 0.4)
+    }
+
+    @Test func theEmptyingLevelFallsFromFullToEmptyAndNeverRises() {
+        #expect(DockingHold.emptyingLevel(at: 0) == 1)
+        #expect(DockingHold.emptyingLevel(at: DockingHold.emptyingStart) == 1)
+        #expect(DockingHold.emptyingLevel(at: DockingHold.emptyingEnd) == 0)
+        #expect(DockingHold.emptyingLevel(at: 10) == 0)
+        let levels = moments.map(DockingHold.emptyingLevel)
+        #expect(zip(levels, levels.dropFirst()).allSatisfy { $1 <= $0 })
+        let halfWay = DockingHold.emptyingLevel(at: (DockingHold.emptyingStart + DockingHold.emptyingEnd) / 2)
+        #expect(abs(halfWay - 0.5) < 1e-9)
+    }
+
+    @Test func theTickIsDrawnFromNothingToWholeWithoutGoingBack() {
+        #expect(DockingHold.tickProgress(at: 0) == 0)
+        #expect(DockingHold.tickProgress(at: DockingHold.tickStart) == 0)
+        #expect(DockingHold.tickProgress(at: DockingHold.tickEnd) == 1)
+        #expect(DockingHold.tickProgress(at: DockingHold.homeAgainStart) == 1)
+        let progress = moments.map { DockingHold.tickProgress(at: $0) }
+        #expect(zip(progress, progress.dropFirst()).allSatisfy { $1 >= $0 })
+        #expect(progress.contains { $0 > 0 && $0 < 1 })
+    }
+
+    @Test func withReduceMotionTheTickIsWholeAsSoonAsItShows() {
+        for moment in moments {
+            let progress = DockingHold.tickProgress(at: moment, reduceMotion: true)
+            #expect(progress == (DockingHold.isTickShowing(at: moment) ? 1 : 0))
+        }
+    }
+
+    @Test func theBinIsEmptyByTheTimeTheTickShows() {
+        #expect(moments.allSatisfy { !DockingHold.isTickShowing(at: $0) || DockingHold.emptyingLevel(at: $0) == 0 })
+    }
+
+    @Test func theTimeSinceDockingRunsOnlyOnceTheRobotIsBack() {
+        let fresh = HomeWorld()
+        fresh.tick(dt: 1)
+        #expect(fresh.isDocked)
+        #expect(fresh.timeSinceDocked == nil)
+        fresh.driveOff()
+        fresh.tick(dt: frame)
+        #expect(fresh.timeSinceDocked == nil)
+
+        let world = justDocked()
+        #expect(world.isDocked)
+        #expect(world.timeSinceDocked == 0)
+        world.tick(dt: 0.5)
+        #expect(world.timeSinceDocked == 0.5)
+        world.driveOff()
+        #expect(world.timeSinceDocked == nil)
+    }
+
+    @Test func theBinStaysFullUntilTheDockEmptiesIt() {
+        let world = justDocked()
+        #expect(world.binFill == 1)
+        world.tick(dt: 0.85)
+        #expect(world.binFill == 1)
+
+        var last = world.binFill
+        while let elapsed = world.timeSinceDocked, elapsed < DockingHold.emptyingEnd {
+            world.tick(dt: frame)
+            #expect(world.binFill <= last)
+            last = world.binFill
+        }
+        #expect(world.binFill == 0)
+        // What was caught is still counted.
+        #expect(world.binLevel == 1)
+        world.tick(dt: 1)
+        #expect(world.binFill == 0)
+    }
+}

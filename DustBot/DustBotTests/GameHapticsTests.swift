@@ -10,8 +10,17 @@ import Testing
 @MainActor
 struct GameHapticsTests {
 
-    @Test func thereAreElevenMoments() {
-        #expect(HapticMoment.allCases.count == 11)
+    @Test func thereAreTwelveMoments() {
+        #expect(HapticMoment.allCases.count == 12)
+    }
+
+    @Test func theBinEmptyingIsAMediumTapUnlikeTheOtherTwo() {
+        guard case .impact(.medium, _) = HapticStyle.of(.binEmptying) else {
+            Issue.record("the bin emptying should be a medium tap")
+            return
+        }
+        #expect(HapticStyle.of(.binEmptying) != HapticStyle.of(.docking))
+        #expect(HapticStyle.of(.binEmptying) != HapticStyle.of(.headingHome))
     }
 
     @Test func pickingAChoiceOnTheDockIsALightTap() {
