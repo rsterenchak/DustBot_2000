@@ -25,6 +25,8 @@ enum HapticMoment: CaseIterable, Equatable {
     case docking
     /// The robot connected to its dock, with the chime.
     case connected
+    /// The dock started to suck the dust bin empty, with its rush of air.
+    case binEmptying
     /// The parcel on Home again opened, with its pop.
     case parcelOpen
     /// The reward on Home again came down where it belongs, with the click.
@@ -56,6 +58,7 @@ enum HapticStyle: Equatable {
         case .headingHome: .impact(.medium, intensity: 0.8)
         case .docking: .impact(.medium, intensity: 1)
         case .connected: .success
+        case .binEmptying: .impact(.medium, intensity: 0.9)
         case .parcelOpen: .impact(.heavy, intensity: 0.85)
         case .rewardLands: .impact(.rigid, intensity: 1)
         case .choicePicked: .impact(.light, intensity: 0.6)

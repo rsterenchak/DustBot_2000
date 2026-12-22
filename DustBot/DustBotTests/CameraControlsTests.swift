@@ -304,3 +304,51 @@ struct CameraBumperTests {
         #expect(MapArt.binWindowSize.length / 2 < MapArt.bumperRadius - MapArt.bumperWidth / 2)
     }
 }
+
+/// The tick of a finished clean, and the sparkles around it.
+struct AllCleanTickTests {
+
+    private let screens = [CGSize(width: 667, height: 375), CGSize(width: 956, height: 440)]
+
+    @Test func theTickLiesInsideItsBadge() {
+        for point in TickLayout.points {
+            let fromMiddle = hypot(point.x - 0.5, point.y - 0.5)
+            #expect(fromMiddle + TickLayout.lineWidth / 2 < 0.5)
+        }
+    }
+
+    @Test func theTicksFirstStrokeIsTheShortOne() {
+        let points = TickLayout.points
+        #expect(points.count == 3)
+        let first = hypot(points[1].x - points[0].x, points[1].y - points[0].y)
+        let second = hypot(points[2].x - points[1].x, points[2].y - points[1].y)
+        #expect(first < second)
+    }
+
+    @Test func theSparklesWaitForTheWholeTick() {
+        #expect(!TickBurst.isShowing(at: DockingHold.tickEnd - 0.01, reduceMotion: false))
+        #expect(TickBurst.isShowing(at: DockingHold.tickEnd, reduceMotion: false))
+        #expect(TickBurst.isShowing(at: DockingHold.homeAgainStart, reduceMotion: false))
+        #expect(TickBurst.opacity(at: DockingHold.homeAgainStart) == 1)
+    }
+
+    @Test func withReduceMotionThereAreNoSparkles() {
+        for elapsed in stride(from: 0.0, through: 3, by: 0.1) {
+            #expect(!TickBurst.isShowing(at: elapsed, reduceMotion: true))
+        }
+    }
+
+    @Test func theSparklesFlyOutClearOfTheBadgeAndStayOnTheScreen() {
+        for index in 0..<TickBurst.count {
+            let start = TickBurst.offset(of: index, at: DockingHold.tickEnd)
+            let end = TickBurst.offset(of: index, at: DockingHold.homeAgainStart)
+            let reach = hypot(end.width, end.height)
+            let half = TickBurst.size(of: index) / 2
+            #expect(hypot(start.width, start.height) < 0.5)
+            #expect(reach - half > 0.5)
+            for screen in screens {
+                #expect((reach + half) * TickLayout.badgeDiameter(in: screen) < screen.height / 2)
+            }
+        }
+    }
+}

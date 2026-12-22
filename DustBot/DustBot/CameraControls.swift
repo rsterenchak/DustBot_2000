@@ -168,7 +168,8 @@ struct CleanButtons<Home: View>: View {
     }
 }
 
-/// The frosted face of the pause button and of the pause screen's two buttons.
+/// The frosted face of the pause button, of the pause screen's two buttons and
+/// of the finished clean's tick.
 private struct FrostedCircle: View {
     var body: some View {
         Circle()
@@ -756,6 +757,130 @@ private struct CameraBumper: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The tick that says the clean is finished, laid over the Camera view or the
+/// Map view once the dock has emptied the bin: a large teal tick in a round
+/// frosted badge in the middle of the screen, drawn stroke by stroke, with
+/// sparkles bursting from behind the badge as it completes. It stays until
+/// Home again appears and takes no touches. With Reduce Motion on the tick
+/// appears whole and there are no sparkles. No text; it has a spoken label
+/// only.
+struct AllCleanTick: View {
+    let world: HomeWorld
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // Read here, in the body, so the tick redraws as it is drawn.
+        let elapsed = world.timeSinceDocked ?? 0
+        let isShowing = DockingHold.isTickShowing(at: elapsed)
+        GeometryReader { geometry in
+            let size = geometry.size
+            let diameter = TickLayout.badgeDiameter(in: size)
+            ZStack {
+                if TickBurst.isShowing(at: elapsed, reduceMotion: reduceMotion) {
+                    sparkles(around: diameter, at: elapsed)
+                }
+                if isShowing {
+                    badge(diameter: diameter, progress: DockingHold.tickProgress(at: elapsed, reduceMotion: reduceMotion))
+                        .transition(reduceMotion ? .identity : .scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isShowing)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private func badge(diameter: CGFloat, progress: Double) -> some View {
+        TickLayout.path(diameter: diameter)
+            .trim(from: 0, to: progress)
+            .stroke(Color.accentTeal, style: StrokeStyle(lineWidth: diameter * TickLayout.lineWidth,
+                                                         lineCap: .round, lineJoin: .round))
+            .frame(width: diameter, height: diameter)
+            .background { FrostedCircle() }
+            .accessibilityElement()
+            .accessibilityLabel("All clean")
+            .accessibilityAddTraits(.isImage)
+    }
+
+    private func sparkles(around diameter: CGFloat, at elapsed: TimeInterval) -> some View {
+        ZStack {
+            ForEach(0..<TickBurst.count, id: \.self) { index in
+                let side = diameter * TickBurst.size(of: index)
+                let offset = TickBurst.offset(of: index, at: elapsed)
+                SparkleGlyph(isTeal: false)
+                    .frame(width: side, height: side)
+                    .scaleEffect(SparkleGlyph.twinkle(at: elapsed, index: index))
+                    .offset(x: diameter * offset.width, y: diameter * offset.height)
+                    .opacity(TickBurst.opacity(at: elapsed))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The shape of the tick inside its round badge: two strokes, short then long.
+enum TickLayout {
+    /// The badge's width as a share of the screen's shorter side.
+    static let badgeShare: CGFloat = 0.42
+    /// How thick the strokes are, as a share of the badge's width.
+    static let lineWidth: CGFloat = 0.11
+    /// Where the strokes start, turn and end, as shares of the badge's width
+    /// from its top left corner.
+    static let points = [CGPoint(x: 0.27, y: 0.53), CGPoint(x: 0.44, y: 0.69), CGPoint(x: 0.74, y: 0.35)]
+
+    static func badgeDiameter(in size: CGSize) -> CGFloat {
+        min(size.width, size.height) * badgeShare
+    }
+
+    /// The tick for a badge `diameter` across.
+    static func path(diameter: CGFloat) -> Path {
+        var path = Path()
+        path.addLines(points.map { CGPoint(x: diameter * $0.x, y: diameter * $0.y) })
+        return path
+    }
+}
+
+/// The rules of the sparkles that burst out around the tick as it completes:
+/// where each one is and how strongly it shows a given time after docking.
+/// They fly out from behind the badge in every direction, slowing as they go,
+/// and stay out until Home again appears. Places and sizes are shares of the
+/// badge's width. With Reduce Motion on there are none.
+enum TickBurst {
+    static let count = 10
+    /// How long the sparkles take to fly out, and to fade in.
+    static let flight: TimeInterval = 0.35
+    static let fadeIn: TimeInterval = 0.1
+    /// How far from the badge's middle a sparkle starts, just inside the edge.
+    static let startRadius = 0.42
+
+    /// Whether the sparkles show `elapsed` seconds after docking.
+    static func isShowing(at elapsed: TimeInterval, reduceMotion: Bool) -> Bool {
+        !reduceMotion && elapsed >= DockingHold.tickEnd
+    }
+
+    /// How large sparkle `index` is: large and small by turns.
+    static func size(of index: Int) -> CGFloat {
+        index.isMultiple(of: 2) ? 0.2 : 0.13
+    }
+
+    /// Where sparkle `index` is from the badge's middle. The small ones fly
+    /// further than the large ones between them.
+    static func offset(of index: Int, at elapsed: TimeInterval) -> CGSize {
+        let left = 1 - min(max((elapsed - DockingHold.tickEnd) / flight, 0), 1)
+        let endRadius = index.isMultiple(of: 2) ? 0.7 : 0.88
+        let radius = startRadius + (endRadius - startRadius) * (1 - left * left)
+        let angle = 2 * Double.pi * (Double(index) + 0.5) / Double(count)
+        return CGSize(width: radius * cos(angle), height: radius * sin(angle))
+    }
+
+    /// How strongly every sparkle shows, from 0 to 1.
+    static func opacity(at elapsed: TimeInterval) -> Double {
+        min(max((elapsed - DockingHold.tickEnd) / fadeIn, 0), 1)
     }
 }
 

@@ -17,8 +17,8 @@ import AVFoundation
 /// one unbroken sound. The effects player carries the snap click, the pick-up,
 /// the tune for a finished clean and the pop of a parcel opening, so a short
 /// effect never cuts the hum off. The signals player carries the robot's own
-/// notes, heading home and connecting to its dock, so they never cut a pick-up
-/// or the tune short.
+/// notes, heading home and connecting to its dock, and the dock emptying its
+/// bin, so they never cut a pick-up or the tune short.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
 /// set up, the game carries on in silence.
@@ -43,6 +43,7 @@ final class GameAudio {
     private let pop = GameAudio.makePop()
     private let headingHome = GameAudio.makeHeadingHome()
     private let connection = GameAudio.makeConnection()
+    private let emptying = GameAudio.makeEmptying()
     private let revUp = GameAudio.makeRevUp()
     private let running = GameAudio.makeRunning()
     private let windDown = GameAudio.makeWindDown()
@@ -304,11 +305,33 @@ final class GameAudio {
     }
 
     /// The robot connecting to its dock: three bright bell-like notes rising
-    /// quickly, the last ringing away by six tenths of a second. Mono, at the
-    /// given sample rate.
+    /// quickly, the last ringing away in just over half a second, before the
+    /// dock starts to empty the bin. Mono, at the given sample rate.
     static func makeConnection(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
-        makeNotes(connectionNotes, duration: 0.6, level: 0.2, overtone: 0.3,
+        makeNotes(connectionNotes, duration: 0.55, level: 0.2, overtone: 0.3,
                   attack: 0.005, decay: 7, tail: 0.15, sampleRate: sampleRate)
+    }
+
+    /// The dock sucking the dust bin empty: a rush of the motor's airflow that
+    /// swells and dies away, lasting as long as the bin takes to empty. Mono,
+    /// at the given sample rate.
+    static func makeEmptying(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        let duration = DockingHold.emptyingEnd - DockingHold.emptyingStart
+        let level = 0.6
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        let noise = airflow(frames: count)
+        for frame in 0..<count {
+            // Silent at both ends and loudest half-way.
+            let swell = sin(.pi * Double(frame) / Double(count))
+            samples[frame] = Float(level * swell * swell * noise[frame])
+        }
+        return buffer
     }
 
     /// A run of notes, each ringing on under the next. `overtone` is how
@@ -417,6 +440,12 @@ final class GameAudio {
     /// anything else sounding. Does nothing if audio is unavailable.
     func playConnection() {
         play(connection, on: signals)
+    }
+
+    /// Plays the rush of air of the dock emptying the bin at once, over
+    /// anything else sounding. Does nothing if audio is unavailable.
+    func playEmptying() {
+        play(emptying, on: signals)
     }
 
     /// Starts the motor: the rev-up, then the running hum on loop straight
