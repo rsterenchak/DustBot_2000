@@ -112,6 +112,7 @@ App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift 
 - **The robot never stops for good and has one speed.** The player chooses direction only. Pausing is the one place it waits, and carrying on resumes exactly where it was.
 - **Rules go in a plain type, drawing goes in a view.** Anything that can be checked without a screen (flow, geometry, layout, reveal rules, sound buffers) lives in a type with no SwiftUI drawing in it and gets unit tests. A change that only adds view code for a new rule is incomplete.
 - **The UI test target is switched off** in the scheme because app launch is unreliable on the build machine's simulator. Do not switch it back on and do not add UI tests; cover behaviour with unit tests.
+- **Do not render the app during a run.** No simulator screenshots and no temporary screens or changes to `DustBotApp.swift` to look at a result. One test run takes about 15 minutes on the build machine and a run is cancelled at 60 (run #30 was lost this way). Check looks through the plain layout and drawing rules in unit tests; the picture is checked on a phone.
 - **One home model.** Never write room, wall or furniture positions anywhere but `FloorPlan` in `HomeWorld.swift`; views derive what they draw from it.
 - **Colours come from `Palette.swift`.** Teal is the only accent. Do not add a second `Color(hex:)` or another accent.
 - **Sound goes through `GameAudio`.** Sounds are generated in code; add an audio file only when an entry asks for one. Sound plays with the silent switch on.
