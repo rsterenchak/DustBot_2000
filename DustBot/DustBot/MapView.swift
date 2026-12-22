@@ -52,10 +52,11 @@ enum MapTouch {
     /// Sends the robot along a route to the touched spot. A spot the robot
     /// cannot stand on, such as the middle of the sofa, becomes the nearest
     /// floor it can reach. Returns where the robot is now heading, or nil
-    /// when there is no way there and nothing changed.
+    /// when there is no way there and nothing changed. A robot on its dock
+    /// stays there: its clean is over.
     @discardableResult
     static func send(_ world: HomeWorld, to spot: HomePoint) -> HomePoint? {
-        guard world.go(to: spot) else { return nil }
+        guard !world.isDocked, world.go(to: spot) else { return nil }
         return destination(in: world)
     }
 
@@ -167,7 +168,7 @@ struct MapView: View {
 
     private var homeButton: some View {
         Button {
-            world.sendHome()
+            HomeButton.press(in: world)
         } label: {
             Image(systemName: "house")
                 .font(.system(size: 28, weight: .bold))

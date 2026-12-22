@@ -386,6 +386,15 @@ struct FloorPlan: Equatable {
     }
 }
 
+/// When the moments after the robot docks happen, in seconds from the docking.
+/// The clean's screen holds until the connection chime has been heard.
+enum DockingHold {
+    /// When the connection chime plays, clear of the docking thump.
+    static let chimeStart: TimeInterval = 0.35
+    /// When Home again appears.
+    static let homeAgainStart: TimeInterval = 1
+}
+
 /// The home the robot cleans, independent of how it is drawn: the Camera view
 /// and the Map view both read the same robot, mess and cleaned floor from here.
 ///
@@ -690,7 +699,7 @@ final class HomeWorld {
         return true
     }
 
-    /// The home button: the robot drives to the spot in front of its dock,
+    /// The trip home: the robot drives to the spot in front of its dock,
     /// turns to face the room, backs onto the dock and stops there. One
     /// already turning or backing in carries on.
     @discardableResult
@@ -705,6 +714,17 @@ final class HomeWorld {
         isSteering = false
         refreshTrail()
         return true
+    }
+
+    /// The player pressed the home button. Sends the robot home and returns
+    /// whether that started a trip: a press while it is already on its way,
+    /// docking or docked, or with no route to the dock, changes nothing.
+    @discardableResult
+    func pressHome() -> Bool {
+        switch driving {
+        case .free, .route: return sendHome()
+        case .home, .turningToDock, .backingIn, .docked: return false
+        }
     }
 
     // MARK: - Moving

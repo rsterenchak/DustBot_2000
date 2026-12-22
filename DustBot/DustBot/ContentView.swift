@@ -18,8 +18,8 @@ import SwiftUI
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
 /// clean: the home buttons on both screens only send the robot driving back,
-/// and Home again follows once it docks. Cleaning the last mess sends the
-/// robot back by itself and is celebrated: a tune, sparkles across the view
+/// and Home again follows a moment after it docks, once the connection chime
+/// has been heard. Cleaning the last mess sends the robot back by itself and is celebrated: a tune, sparkles across the view
 /// and the success vibration, together and once, and from then on the reward
 /// parcel waits beside the dock in both views. Every docking earns exactly one reward, which Home
 /// again reveals from a parcel and shows changing the home or the robot. A room earned is open from the next clean on,
@@ -29,9 +29,10 @@ import SwiftUI
 ///
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
-/// docking winds it down, and a clean that ends any other way silences it at
-/// once. Pick-ups, the last mess, fresh bumps and docking are felt as well as
-/// heard, each through `GameHaptics`.
+/// docking winds it down, a chime follows as the robot connects, and a clean
+/// that ends any other way silences it at once. Pick-ups, the last mess, fresh
+/// bumps, docking and connecting are felt as well as heard, each through
+/// `GameHaptics`.
 struct ContentView: View {
     @State private var flow = GameFlow()
     @State private var collection = PlayerCollection()
@@ -103,7 +104,10 @@ struct ContentView: View {
             let earned = collection.awardNext()
             rewardChange = RewardChange.of(earned, before: before)
             reward = earned
-            flow.returnHome()
+        }
+        .task(id: world.isDocked) {
+            guard world.isDocked && isCleaning else { return }
+            await finishDocking()
         }
         .onChange(of: isCleaning) { _, cleaning in
             if !cleaning { GameAudio.shared.stopMotor() }
@@ -133,6 +137,21 @@ struct ContentView: View {
         world = HomeWorld(plan: collection.state.planToClean)
         world.driveOff()
         flow.start()
+    }
+
+    /// The moments after docking: the connection chime with its vibration,
+    /// then Home again once the chime has been heard. The reward is already
+    /// saved by now, so closing the app here loses nothing.
+    private func finishDocking() async {
+        do {
+            try await Task.sleep(for: .seconds(DockingHold.chimeStart))
+            GameAudio.shared.playConnection()
+            GameHaptics.shared.play(.connected)
+            try await Task.sleep(for: .seconds(DockingHold.homeAgainStart - DockingHold.chimeStart))
+        } catch {
+            return
+        }
+        flow.returnHome()
     }
 
     /// The reward has been seen: a model or colour just earned becomes the

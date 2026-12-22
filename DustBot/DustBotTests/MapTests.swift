@@ -153,6 +153,13 @@ struct MapTests {
         #expect(!world.plannedRoute.isEmpty)
     }
 
+    @Test func touchingTheMapLeavesADockedRobotOnItsDock() {
+        let world = HomeWorld()
+        #expect(world.isDocked)
+        #expect(MapTouch.send(world, to: HomePoint(x: 420, y: 100)) == nil)
+        #expect(world.isDocked)
+    }
+
     @Test func aNewTouchReplacesTheOldSpot() {
         let world = HomeWorld()
         world.place(at: HomePoint(x: 266, y: 220), heading: 0)

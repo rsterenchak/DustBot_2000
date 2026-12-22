@@ -12,11 +12,13 @@ import AVFoundation
 /// sound is generated in code and played through an `AVAudioEngine`, which
 /// follows that session; system sounds would not.
 ///
-/// Two players feed the engine. The motor player carries the rev-up, the
+/// Three players feed the engine. The motor player carries the rev-up, the
 /// running hum that follows it and the wind-down at the dock, so the motor is
 /// one unbroken sound. The effects player carries the snap click, the pick-up,
 /// the tune for a finished clean and the pop of a parcel opening, so a short
-/// effect never cuts the hum off.
+/// effect never cuts the hum off. The signals player carries the robot's own
+/// notes, heading home and connecting to its dock, so they never cut a pick-up
+/// or the tune short.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
 /// set up, the game carries on in silence.
@@ -34,10 +36,13 @@ final class GameAudio {
     private let engine = AVAudioEngine()
     private let effects = AVAudioPlayerNode()
     private let motor = AVAudioPlayerNode()
+    private let signals = AVAudioPlayerNode()
     private let click = GameAudio.makeClick()
     private let pickUp = GameAudio.makePickUp()
     private let tune = GameAudio.makeTune()
     private let pop = GameAudio.makePop()
+    private let headingHome = GameAudio.makeHeadingHome()
+    private let connection = GameAudio.makeConnection()
     private let revUp = GameAudio.makeRevUp()
     private let running = GameAudio.makeRunning()
     private let windDown = GameAudio.makeWindDown()
@@ -275,6 +280,65 @@ final class GameAudio {
         return buffer
     }
 
+    /// The notes of the heading-home sound, as (pitch in hertz, when it
+    /// starts in seconds). None is a note of the tune or within the pick-up's
+    /// chirp, so each moment is told apart by ear.
+    static let headingHomeNotes: [(frequency: Double, start: Double)] = [
+        (987.8, 0.0),    // B5
+        (1_244.5, 0.1),  // D sharp 6
+    ]
+
+    /// The notes of the connection chime, written as the heading-home sound's
+    /// are and kept apart from the tune and the pick-up in the same way.
+    static let connectionNotes: [(frequency: Double, start: Double)] = [
+        (1_480.0, 0.0),  // F sharp 6
+        (1_864.7, 0.1),  // A sharp 6
+        (2_217.5, 0.2),  // C sharp 7
+    ]
+
+    /// The robot answering the home button: two soft plain notes, the second
+    /// higher, gone in a quarter of a second. Mono, at the given sample rate.
+    static func makeHeadingHome(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        makeNotes(headingHomeNotes, duration: 0.25, level: 0.22, overtone: 0,
+                  attack: 0.015, decay: 10, tail: 0.06, sampleRate: sampleRate)
+    }
+
+    /// The robot connecting to its dock: three bright bell-like notes rising
+    /// quickly, the last ringing away by six tenths of a second. Mono, at the
+    /// given sample rate.
+    static func makeConnection(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        makeNotes(connectionNotes, duration: 0.6, level: 0.2, overtone: 0.3,
+                  attack: 0.005, decay: 7, tail: 0.15, sampleRate: sampleRate)
+    }
+
+    /// A run of notes, each ringing on under the next. `overtone` is how
+    /// strong the octave over each note is, `attack` how many seconds a note
+    /// takes to swell in, `decay` how fast it dies away, and `tail` how many
+    /// seconds at the very end fade to silence.
+    private static func makeNotes(_ notes: [(frequency: Double, start: Double)], duration: Double, level: Double,
+                                  overtone: Double, attack: Double, decay: Double, tail: Double,
+                                  sampleRate: Double) -> AVAudioPCMBuffer? {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        for frame in 0..<count {
+            let time = Double(frame) / sampleRate
+            let fade = min(1, Double(count - frame) / (tail * sampleRate))
+            var value = 0.0
+            for note in notes where time >= note.start {
+                let local = time - note.start
+                let phase = 2 * .pi * note.frequency * local
+                value += min(1, local / attack) * exp(-decay * local) * (sin(phase) + overtone * sin(2 * phase))
+            }
+            samples[frame] = Float(level * fade * value)
+        }
+        return buffer
+    }
+
     /// How long one pass of the running loop lasts, in seconds. It is also the
     /// longest the wind-down can wait for the loop to come round.
     private static let runningLoopDuration = 1.0
@@ -313,7 +377,7 @@ final class GameAudio {
 
     /// Plays the snap click at once. Does nothing if audio is unavailable.
     func playClick() {
-        playEffect(click)
+        play(click, on: effects)
     }
 
     /// Plays the pick-up once for each mess just cleaned, one after another.
@@ -340,7 +404,19 @@ final class GameAudio {
     /// Plays the pop of a parcel opening at once. Does nothing if audio is
     /// unavailable.
     func playPop() {
-        playEffect(pop)
+        play(pop, on: effects)
+    }
+
+    /// Plays the two notes of the home button at once, over anything else
+    /// sounding. Does nothing if audio is unavailable.
+    func playHeadingHome() {
+        play(headingHome, on: signals)
+    }
+
+    /// Plays the chime of the robot connecting to its dock at once, over
+    /// anything else sounding. Does nothing if audio is unavailable.
+    func playConnection() {
+        play(connection, on: signals)
     }
 
     /// Starts the motor: the rev-up, then the running hum on loop straight
@@ -371,17 +447,19 @@ final class GameAudio {
         motor.stop()
     }
 
-    private func playEffect(_ buffer: AVAudioPCMBuffer?) {
+    /// Plays `buffer` on `player` now, cutting short only what that player was
+    /// still playing.
+    private func play(_ buffer: AVAudioPCMBuffer?, on player: AVAudioPlayerNode) {
         guard let buffer, startEngine(format: buffer.format) else { return }
-        effects.scheduleBuffer(buffer, at: nil, options: .interrupts)
-        if !effects.isPlaying { effects.play() }
+        player.scheduleBuffer(buffer, at: nil, options: .interrupts)
+        if !player.isPlaying { player.play() }
     }
 
     /// Wires the players in on first use and (re)starts the engine, which
     /// the system stops after an interruption or a route change.
     private func startEngine(format: AVAudioFormat) -> Bool {
         if !isWired {
-            for player in [effects, motor] {
+            for player in [effects, motor, signals] {
                 engine.attach(player)
                 engine.connect(player, to: engine.mainMixerNode, format: format)
             }

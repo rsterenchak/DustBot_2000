@@ -222,6 +222,70 @@ struct TuneSoundTests {
     }
 }
 
+@MainActor
+struct HomeAndDockSoundTests {
+
+    /// Checks what both sounds share: the length asked for, loud enough to
+    /// hear without passing full scale, and no click at either end.
+    private func check(_ buffer: AVAudioPCMBuffer, lasts expected: Double) throws {
+        let seconds = Double(buffer.frameLength) / buffer.format.sampleRate
+        #expect(abs(seconds - expected) <= 0.05)
+        let values = try samples(of: buffer)
+        let peak = values.map(abs).max() ?? 0
+        #expect(peak > 0.1)
+        #expect(peak <= 1)
+        #expect(abs(try #require(values.first)) < 0.001)
+        #expect(abs(try #require(values.last)) < 0.001)
+        #expect(buffer.format == (try #require(GameAudio.makeClick())).format)
+    }
+
+    @Test
+    func theHeadingHomeSoundIsShortAudibleAndClickFree() throws {
+        try check(try #require(GameAudio.makeHeadingHome()), lasts: 0.25)
+    }
+
+    @Test
+    func theConnectionChimeIsShortAudibleAndClickFree() throws {
+        try check(try #require(GameAudio.makeConnection()), lasts: 0.6)
+    }
+
+    @Test
+    func theHeadingHomeSoundIsSofterThanTheConnectionChime() throws {
+        let soft = try samples(of: try #require(GameAudio.makeHeadingHome())).map(abs).max() ?? 0
+        let bright = try samples(of: try #require(GameAudio.makeConnection())).map(abs).max() ?? 0
+        #expect(soft < bright)
+    }
+
+    @Test
+    func bothRiseOnNotesOfTheirOwn() {
+        #expect(GameAudio.headingHomeNotes.count == 2)
+        #expect(GameAudio.connectionNotes.count == 3)
+        for notes in [GameAudio.headingHomeNotes, GameAudio.connectionNotes] {
+            for (earlier, later) in zip(notes, notes.dropFirst()) {
+                #expect(later.frequency > earlier.frequency)
+                #expect(later.start > earlier.start)
+            }
+        }
+        let own = (GameAudio.headingHomeNotes + GameAudio.connectionNotes).map(\.frequency)
+        #expect(Set(own).count == own.count)
+        for frequency in own {
+            // At least most of a semitone from every note of the tune, and
+            // outside the pick-up's chirp from 420 to 950 hertz.
+            #expect(GameAudio.tuneNotes.allSatisfy { abs(12 * log2(frequency / $0.frequency)) > 0.9 })
+            #expect(!(420...950).contains(frequency))
+        }
+    }
+
+    @Test
+    func homeAgainWaitsUntilTheChimeHasBeenHeard() throws {
+        let chime = try #require(GameAudio.makeConnection())
+        let length = Double(chime.frameLength) / chime.format.sampleRate
+        #expect(DockingHold.chimeStart == 0.35)
+        #expect(DockingHold.homeAgainStart == 1)
+        #expect(DockingHold.homeAgainStart > DockingHold.chimeStart + length)
+    }
+}
+
 struct MotorStateTests {
 
     @Test
