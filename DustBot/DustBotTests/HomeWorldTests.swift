@@ -914,9 +914,13 @@ struct HomeWorldTests {
         ))
     }
 
+    /// Whether the robot is on its trip home: on the way to the dock, turning
+    /// in front of it or backing onto it.
     private func isHeadingHome(_ world: HomeWorld) -> Bool {
-        if case .home = world.driving { return true }
-        return false
+        switch world.driving {
+        case .home, .turningToDock, .backingIn: true
+        case .free, .route, .docked: false
+        }
     }
 
     @Test func cleaningTheLastMessSendsTheRobotHomeWithNoFurtherInput() {
@@ -1411,28 +1415,55 @@ struct ParcelSpotTests {
         #expect(!SparkleSweep.isShowing(at: world.timeSinceAllClean ?? 0))
     }
 
-    // MARK: - It is only a picture
+    // MARK: - It is solid
 
-    @Test func theParcelDoesNotBlockTheRobot() {
+    @Test func theWaitingParcelBlocksTheRobot() {
         let world = home(withMessAt: [])
+        let parcel = world.plan.parcelFootprint
+        #expect(parcel.center == world.plan.parcelPosition)
+        #expect(world.isParcelSolid)
+        #expect(world.isBlocked(at: world.plan.parcelPosition))
+        #expect(world.isBlocked(at: HomePoint(x: parcel.maxX + HomeWorld.robotRadius - 1, y: parcel.center.y)))
+        #expect(!world.isBlocked(at: HomePoint(x: parcel.maxX + HomeWorld.robotRadius + 1, y: parcel.center.y)))
+    }
+
+    @Test func noParcelIsInTheWayWhileMessRemains() {
+        let world = HomeWorld()
+        #expect(!world.isParcelSolid)
         #expect(!world.isBlocked(at: world.plan.parcelPosition))
     }
 
-    @Test(arguments: [HomePoint(x: 60, y: 200), HomePoint(x: 250, y: 300), HomePoint(x: 400, y: 260)])
-    func theRouteHomeIsTheSameBeforeAndAfterTheLastMessIsCaught(start: HomePoint) {
-        let mess = HomePoint(x: 150, y: 250)
-        let world = home(withMessAt: [mess])
-        world.place(at: start, heading: 0)
-        let before = world.route(to: world.plan.dockPosition)
-        #expect(before != nil)
-        #expect(world.parcelSpot == nil)
+    @Test func aRobotDrivenAtTheParcelBumpsItAndKeepsGoing() {
+        let world = home(withMessAt: [])
+        let parcel = world.plan.parcelFootprint
+        world.place(at: HomePoint(x: parcel.maxX + 40, y: parcel.center.y), heading: .pi)
+        run(world, for: 1)
+        #expect(world.bumpCount > 0)
+        #expect(!world.isBlocked(at: world.robotPosition))
+    }
 
-        world.place(at: mess, heading: 0)
+    @Test func aParcelAppearingUnderTheRobotTurnsSolidOnlyOnceTheRobotIsOffIt() {
+        let spot = FloorPlan.standard.parcelPosition
+        let world = home(withMessAt: [spot])
+        world.place(at: spot, heading: 0)
         world.tick(dt: frame)
-        #expect(world.parcelSpot != nil)
+        #expect(world.parcelSpot == spot)
+        #expect(!world.isParcelSolid)
+        #expect(!world.isBlocked(at: world.robotPosition))
 
-        world.place(at: start, heading: 0)
-        #expect(world.route(to: world.plan.dockPosition) == before)
+        for _ in 0..<(60 * 5) where !world.isParcelSolid {
+            #expect(!world.isBlocked(at: world.robotPosition))
+            world.tick(dt: frame)
+        }
+        #expect(world.isParcelSolid)
+        #expect(world.isBlocked(at: spot))
+
+        for _ in 0..<(60 * 30) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(world.isParcelSolid)
+        }
+        #expect(world.isDocked)
+        #expect(world.bumpCount == 0)
     }
 
     @Test func theTripHomeWithTheParcelWaitingDocksExactlyOnTheDock() {
@@ -1447,5 +1478,263 @@ struct ParcelSpotTests {
         #expect(world.isDocked)
         #expect(world.robotPosition == world.plan.dockPosition)
         #expect(world.heading == world.plan.dockHeading)
+    }
+}
+
+/// How every trip home ends: in front of the dock, a turn to face the room,
+/// then straight back onto the dock, around the parcel if it waits.
+@MainActor
+struct DockingTests {
+
+    private let frame = 1.0 / 60
+
+    /// Every combination of open rooms in the home, and the warehouse with
+    /// only the loading bay open.
+    private static let openings: [Set<RoomKind>] = [
+        [.livingRoom], [.livingRoom, .kitchen], [.livingRoom, .bedroom], [.livingRoom, .kitchen, .bedroom],
+        [.loadingBay],
+    ]
+
+    private func plan(_ open: Set<RoomKind>) -> FloorPlan {
+        let base = open.contains(.loadingBay) ? FloorPlan.warehouse : .standard
+        return base.opening(only: open)
+    }
+
+    /// `plan` with mess only at `messes`.
+    private func plan(_ plan: FloorPlan, withMessAt messes: [HomePoint]) -> FloorPlan {
+        FloorPlan(
+            size: plan.size, rooms: plan.rooms, walls: plan.walls, doorways: plan.doorways,
+            openRooms: plan.openRooms, furniture: plan.furniture,
+            dockPosition: plan.dockPosition, dockHeading: plan.dockHeading,
+            parcelPosition: plan.parcelPosition, messPositions: messes
+        )
+    }
+
+    /// Straight past the parcel from the dock, against the same wall.
+    private func farSideOfTheParcel(in plan: FloorPlan) -> HomePoint {
+        HomePoint(x: plan.parcelPosition.x, y: plan.parcelPosition.y - 50)
+    }
+
+    private func starts(in plan: FloorPlan) -> [HomePoint] {
+        var starts = [
+            farSideOfTheParcel(in: plan),
+            // Just off the parcel's far corner.
+            plan.parcelPosition + HomePoint(x: 29, y: -31),
+            // Out in the room, in front of the dock, and beside it.
+            plan.dockPosition + HomePoint(x: 110, y: -50),
+            plan.dockPosition + HomePoint(x: 150, y: 0),
+            plan.dockPosition + HomePoint(x: 10, y: 25),
+        ]
+        if plan.openRooms.contains(.kitchen) { starts.append(HomePoint(x: 412, y: 100)) }
+        if plan.openRooms.contains(.bedroom) { starts.append(HomePoint(x: 366, y: 280)) }
+        return starts
+    }
+
+    /// Ticks until `isReached`, for a minute at most.
+    private func run(_ world: HomeWorld, until isReached: () -> Bool) {
+        for _ in 0..<(60 * 60) where !isReached() {
+            world.tick(dt: frame)
+        }
+        #expect(isReached())
+    }
+
+    private func distanceToParcel(_ world: HomeWorld) -> Double {
+        world.plan.parcelFootprint.closestPoint(to: world.robotPosition).distance(to: world.robotPosition)
+    }
+
+    // MARK: - The approach spot
+
+    @Test(arguments: openings)
+    func theApproachSpotIsOpenFloorWithAClearStraightLineToTheDock(open: Set<RoomKind>) {
+        let plan = plan(open)
+        let approach = plan.dockApproach
+        #expect(abs(approach.distance(to: plan.dockPosition) - 60) < 1e-9)
+        #expect(abs((approach - plan.dockPosition).angle - plan.dockHeading) < 1e-9)
+
+        // With no mess at all, the parcel is waiting too.
+        let world = HomeWorld(plan: self.plan(plan, withMessAt: []))
+        #expect(world.isParcelSolid)
+        for i in 0...60 {
+            let spot = approach + (plan.dockPosition - approach) * (Double(i) / 60)
+            #expect(!world.isBlocked(at: spot), "the way in is blocked at \(spot.x), \(spot.y)")
+        }
+    }
+
+    // MARK: - The trip home
+
+    @Test(arguments: openings, [true, false])
+    func fromAnywhereItTurnsInFrontOfTheDockAndBacksOntoIt(open: Set<RoomKind>, allClean: Bool) {
+        let full = plan(open)
+        let plan = allClean ? plan(full, withMessAt: []) : full
+        for start in starts(in: plan) {
+            let from = "from \(start.x), \(start.y)"
+            let world = HomeWorld(plan: plan)
+            world.place(at: start, heading: 1)
+            #expect(!world.isBlocked(at: start), "\(from) is no open floor")
+            #expect(world.sendHome())
+
+            var turned = 0.0
+            var fastestTurn = 0.0
+            var turnMoved = false
+            var backedIn = false
+            var strayed = false
+            var wasSolid = world.isParcelSolid
+            for _ in 0..<(60 * 60) where !world.isDocked {
+                let before = (driving: world.driving, position: world.robotPosition, heading: world.heading)
+                world.tick(dt: frame)
+                switch before.driving {
+                case .turningToDock:
+                    let turn = abs(remainder(world.heading - before.heading, 2 * Double.pi))
+                    turned += turn
+                    fastestTurn = max(fastestTurn, turn / frame)
+                    if world.robotPosition != plan.dockApproach { turnMoved = true }
+                case .backingIn:
+                    backedIn = true
+                    let nearer = before.position.distance(to: plan.dockPosition)
+                        - world.robotPosition.distance(to: plan.dockPosition)
+                    if world.heading != plan.dockHeading || nearer <= 0 || nearer > HomeWorld.driveSpeed * frame + 1e-9
+                        || abs(world.robotPosition.y - plan.dockPosition.y) > 1e-9 { strayed = true }
+                default:
+                    break
+                }
+                if wasSolid || world.isParcelSolid {
+                    #expect(distanceToParcel(world) >= HomeWorld.robotRadius, "\(from) it drove into the parcel")
+                }
+                wasSolid = world.isParcelSolid
+                #expect(!world.isBlocked(at: world.robotPosition))
+            }
+
+            #expect(world.isDocked, "\(from) it never docked")
+            #expect(world.robotPosition == plan.dockPosition)
+            #expect(world.heading == plan.dockHeading)
+            #expect(fastestTurn <= Double.pi + 1e-6, "\(from) it turned too fast")
+            #expect(turned <= Double.pi + 1e-6, "\(from) it turned the long way round")
+            #expect(!turnMoved, "\(from) it moved while turning")
+            #expect(backedIn, "\(from) it never backed in")
+            #expect(!strayed, "\(from) it did not back straight in")
+        }
+    }
+
+    @Test(arguments: openings)
+    func theRouteHomeFromTheFarSideOfTheParcelGoesAroundIt(open: Set<RoomKind>) throws {
+        let world = HomeWorld(plan: plan(plan(open), withMessAt: []))
+        let start = farSideOfTheParcel(in: world.plan)
+        world.place(at: start, heading: 0)
+        let points = try #require(world.route(to: world.plan.dockPosition))
+        #expect(points.count > 1)
+        var from = start
+        for point in points {
+            for i in 0...50 {
+                #expect(!world.isBlocked(at: from + (point - from) * (Double(i) / 50)))
+            }
+            from = point
+        }
+    }
+
+    @Test func theTurnTakesItsTimeAndTheRobotStandsStillForIt() {
+        let world = HomeWorld()
+        // Driving down onto the approach spot, so a quarter turn is left.
+        world.place(at: world.plan.dockApproach + HomePoint(x: 0, y: -40), heading: .pi / 2)
+        #expect(world.sendHome())
+        run(world) { world.driving == .turningToDock }
+        #expect(!world.isDocked)
+        #expect(world.speed == 0)
+
+        var elapsed = 0.0
+        while world.driving == .turningToDock, elapsed < 5 {
+            world.tick(dt: frame)
+            elapsed += frame
+        }
+        #expect(abs(elapsed - 0.5) <= 2 * frame)
+        #expect(world.driving == .backingIn)
+        #expect(!world.isDocked)
+        #expect(world.speed == HomeWorld.driveSpeed)
+    }
+
+    // MARK: - Taking over
+
+    @Test(arguments: [HomeWorld.Driving.turningToDock, .backingIn])
+    func theStickTakesOverTheDockingAndPressingHomeAgainDocks(stage: HomeWorld.Driving) {
+        let world = HomeWorld(plan: plan(.standard, withMessAt: []))
+        world.place(at: farSideOfTheParcel(in: world.plan), heading: 0)
+        #expect(world.sendHome())
+        run(world) { world.driving == stage }
+        #expect(!world.isShowingWayHome)
+        #expect(world.plannedRoute == [world.plan.dockPosition])
+        for _ in 0..<5 { world.tick(dt: frame) }
+        #expect(world.driving == stage)
+
+        world.turn(0)
+        #expect(world.driving == .free)
+        #expect(world.isShowingWayHome)
+        for _ in 0..<60 { world.tick(dt: frame) }
+        #expect(world.driving == .free)
+        #expect(!world.isDocked)
+
+        #expect(world.sendHome())
+        run(world) { world.isDocked }
+        #expect(world.robotPosition == world.plan.dockPosition)
+    }
+
+    @Test(arguments: [HomeWorld.Driving.turningToDock, .backingIn])
+    func aTappedSpotTakesOverTheDocking(stage: HomeWorld.Driving) {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(world.sendHome())
+        run(world) { world.driving == stage }
+        let spot = HomePoint(x: 200, y: 280)
+        #expect(world.go(to: spot))
+        run(world) { world.driving == .free }
+        #expect(world.robotPosition.distance(to: spot) < 3)
+    }
+
+    @Test func pressingHomeWhileBackingInCarriesOn() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(world.sendHome())
+        run(world) { world.driving == .backingIn }
+        #expect(world.sendHome())
+        #expect(world.driving == .backingIn)
+        run(world) { world.isDocked }
+    }
+
+    @Test func catchingTheLastMessWhileBackingInStillDocks() {
+        // Behind the dock spot, out of the mouth's reach from the approach.
+        let dock = FloorPlan.standard.dockPosition
+        let world = HomeWorld(plan: plan(.standard, withMessAt: [dock + HomePoint(x: -12, y: 0)]))
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(world.sendHome())
+        run(world) { world.driving == .backingIn }
+        #expect(!world.isAllClean)
+        run(world) { world.driving != .backingIn }
+        #expect(world.isDocked)
+        #expect(world.isAllClean)
+        #expect(world.isParcelSolid)
+    }
+
+    // MARK: - The trail
+
+    @Test(arguments: openings)
+    func theTrailsLastStretchRunsFromTheApproachSpotToTheDock(open: Set<RoomKind>) {
+        let world = HomeWorld(plan: plan(plan(open), withMessAt: []))
+        let dock = world.plan.dockPosition
+        let approach = world.plan.dockApproach
+        // From beside the parcel, so the trail has to come round it.
+        world.place(at: farSideOfTheParcel(in: world.plan), heading: 0)
+        let trail = world.trailHome
+        #expect(trail.last == dock)
+
+        // At least the approach's 60 points, at a dot every 24, end the trail
+        // on the straight line onto the dock.
+        let lastStretch = trail.suffix(3)
+        #expect(lastStretch.count == 3)
+        for dot in lastStretch {
+            #expect(abs(dot.y - approach.y) < 1e-9)
+            #expect(dot.x >= dock.x && dot.x <= approach.x)
+        }
+        #expect(trail.allSatisfy { !world.isBlocked(at: $0) })
+
+        #expect(world.sendHome())
+        #expect(world.plannedRoute.suffix(2) == [approach, dock])
     }
 }

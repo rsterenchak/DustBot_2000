@@ -482,6 +482,17 @@ struct WaitingParcelSceneTests {
         #expect(abs(box.size.z - 30) <= 2)
     }
 
+    @Test(arguments: Place.allCases)
+    func theDrawnParcelIsAsWideAsTheSolidOne(place: Place) throws {
+        let solid = place.plan.parcelFootprint
+        // The box itself: the part that stands on the floor.
+        let box = try #require(CameraScene.parcel(at: place.plan.parcelPosition)
+            .first { $0.kind == .parcel && $0.bottom < 1e-9 })
+        #expect(abs(box.size.x - solid.width) < 1e-9)
+        #expect(abs(box.size.z - solid.height) < 1e-9)
+        #expect(box.centre.onMap.distance(to: solid.center) < 1e-9)
+    }
+
     @Test func theParcelInTheRoomUsesHomeAgainsColours() {
         let solids = CameraScene.parcel(at: FloorPlan.standard.parcelPosition)
         let colours = Set(solids.filter { $0.kind == .parcel }.map(\.colour))

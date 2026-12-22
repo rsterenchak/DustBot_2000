@@ -195,9 +195,27 @@ struct FloorPlan: Equatable {
     let dockHeading: Double
     /// Where the parcel waits once the last mess is caught: on the floor
     /// beside the dock, against the same wall, clear of the robot's way onto
-    /// the dock. It is only a picture; the robot never bumps into it.
+    /// the dock.
     let parcelPosition: HomePoint
     let messPositions: [HomePoint]
+
+    /// How wide the waiting parcel is, each way across the floor.
+    static let parcelSide = 30.0
+
+    /// How far in front of the dock the robot turns round to back onto it.
+    static let dockApproachDistance = 60.0
+
+    /// Where a trip home stops to turn round: straight out in front of the
+    /// dock, so the robot can reverse in a straight line onto it.
+    var dockApproach: HomePoint {
+        dockPosition + HomePoint(angle: dockHeading) * Self.dockApproachDistance
+    }
+
+    /// The floor the waiting parcel stands on.
+    var parcelFootprint: HomeRect {
+        HomeRect(x: parcelPosition.x - Self.parcelSide / 2, y: parcelPosition.y - Self.parcelSide / 2,
+                 width: Self.parcelSide, height: Self.parcelSide)
+    }
 
     /// The home in docs/mockups/map-view.html, moved so its top-left corner is
     /// the origin: the living room on the left with the dock on its left wall,
@@ -382,7 +400,9 @@ struct FloorPlan: Equatable {
 /// The robot catches mess under it and, with nothing solid in between, mess
 /// just ahead of it, which then slides into its front and shrinks away.
 /// Cleaning the last mess ends the clean: the robot sets off home by itself,
-/// and from then on a parcel waits beside the dock.
+/// and from then on a parcel waits beside the dock, as solid as furniture.
+/// Every trip home ends the same way: the robot drives to a spot in front of
+/// the dock, turns on the spot to face the room and reverses onto the dock.
 /// The player can still take the stick and drive on, and once the stick has
 /// been left alone for a few seconds it sets off home again. While mess
 /// remains but none has been picked up for a while, the leftovers are hinted.
@@ -394,8 +414,13 @@ final class HomeWorld {
         case free
         /// Along a route to a spot the player tapped.
         case route([HomePoint])
-        /// Along a route back to its dock, where it stops.
+        /// Along a route to the spot in front of its dock.
         case home([HomePoint])
+        /// Turning on the spot in front of its dock, to face the way it sits
+        /// on it.
+        case turningToDock
+        /// Reversing in a straight line onto its dock, where it stops.
+        case backingIn
         /// Sitting on its dock.
         case docked
     }
@@ -446,6 +471,10 @@ final class HomeWorld {
     /// in radians per second: about 110° a second.
     static let turnRate = 110 * Double.pi / 180
 
+    /// How fast the robot turns on the spot in front of its dock, in radians
+    /// per second: 180° a second.
+    static let dockTurnRate = Double.pi
+
     /// The longest step `tick(dt:)` moves in one go, so a slow frame cannot
     /// carry the robot through a wall.
     private static let maxStep = 2.0
@@ -471,6 +500,10 @@ final class HomeWorld {
     private let barriers: [HomeWall]
     /// The floors of closed rooms, which count as blocked.
     private let closedFloors: [HomeRect]
+    /// The floor under each piece of furniture.
+    private let furnitureFloors: [HomeRect]
+    /// The same with the floor under the parcel, for once it waits.
+    private let furnitureAndParcelFloors: [HomeRect]
 
     private(set) var robotPosition: HomePoint
     /// The way the robot faces, in radians from the +x axis (y points down).
@@ -524,6 +557,8 @@ final class HomeWorld {
         self.rows = Int((plan.size.y / Self.cellSize).rounded(.up))
         self.barriers = plan.walls + plan.closedDoorways.map(\.span)
         self.closedFloors = plan.closedRooms.map(\.frame)
+        self.furnitureFloors = plan.furniture.map(\.footprint)
+        self.furnitureAndParcelFloors = furnitureFloors + [plan.parcelFootprint]
         self.robotPosition = plan.dockPosition
         self.heading = plan.dockHeading
         self.messes = plan.messPositions.enumerated().map { Mess(id: $0.offset, position: $0.element) }
@@ -532,8 +567,9 @@ final class HomeWorld {
         self.timeSinceAllClean = messes.isEmpty ? .infinity : nil
     }
 
-    /// The robot's speed right now: the drive speed whenever it is off its dock.
-    var speed: Double { driving == .docked ? 0 : Self.driveSpeed }
+    /// The robot's speed right now: the drive speed, except on its dock and
+    /// while it turns on the spot in front of it.
+    var speed: Double { driving == .docked || driving == .turningToDock ? 0 : Self.driveSpeed }
 
     var isDocked: Bool { driving == .docked }
 
@@ -551,13 +587,21 @@ final class HomeWorld {
         guard isAllClean else { return false }
         switch driving {
         case .free, .route: return true
-        case .home, .docked: return false
+        case .home, .turningToDock, .backingIn, .docked: return false
         }
     }
 
     /// Where the parcel waits beside the dock, or nil while mess remains.
-    /// Nothing drives around it or bumps into it.
     var parcelSpot: HomePoint? { isAllClean ? plan.parcelPosition : nil }
+
+    /// Whether the robot overlaps the floor the parcel stands on.
+    private var isOverParcelFloor: Bool {
+        plan.parcelFootprint.closestPoint(to: robotPosition).distance(to: robotPosition) < Self.robotRadius
+    }
+
+    /// Whether the robot bumps into the parcel. A parcel that appeared under
+    /// the robot lets it drive out first, so it is never caught inside.
+    var isParcelSolid: Bool { parcelSpot != nil && !isOverParcelFloor }
 
     /// How large the waiting parcel is drawn, as a share of its full size: 0
     /// while mess remains, then popping up over `parcelPopDuration` with a
@@ -571,10 +615,13 @@ final class HomeWorld {
         return 1 + (overshoot + 1) * t * t * t + overshoot * t * t
     }
 
-    /// The points the robot is still to pass on its way, empty when driving freely.
+    /// The points the robot is still to pass on its way, the dock included on
+    /// a trip home. Empty when driving freely.
     var plannedRoute: [HomePoint] {
         switch driving {
-        case .route(let points), .home(let points): points
+        case .route(let points): points
+        case .home(let points): points + [plan.dockPosition]
+        case .turningToDock, .backingIn: [plan.dockPosition]
         case .free, .docked: []
         }
     }
@@ -643,11 +690,16 @@ final class HomeWorld {
         return true
     }
 
-    /// The home button: the robot drives back to its dock and stops there.
+    /// The home button: the robot drives to the spot in front of its dock,
+    /// turns to face the room, backs onto the dock and stops there. One
+    /// already turning or backing in carries on.
     @discardableResult
     func sendHome() -> Bool {
-        guard driving != .docked else { return true }
-        guard let points = route(to: plan.dockPosition) else { return false }
+        switch driving {
+        case .turningToDock, .backingIn, .docked: return true
+        case .free, .route, .home: break
+        }
+        guard let points = route(to: plan.dockApproach) else { return false }
         driving = .home(points)
         turnAmount = 0
         isSteering = false
@@ -703,7 +755,9 @@ final class HomeWorld {
         }
         if let origin = trailOrigin, origin.distance(to: robotPosition) <= Self.trailRefreshDistance { return }
         trailOrigin = robotPosition
-        trailHome = route(to: plan.dockPosition).map { Self.trail(from: robotPosition, along: $0) } ?? []
+        trailHome = route(to: plan.dockApproach).map {
+            Self.trail(from: robotPosition, along: $0 + [plan.dockPosition])
+        } ?? []
     }
 
     /// The dots of a trail from `start` through the points of `route`: one
@@ -757,6 +811,36 @@ final class HomeWorld {
             move(by: step)
         case .route(let points), .home(let points):
             followRoute(points, by: step)
+        case .turningToDock:
+            // Turn for as long as this step takes at the drive speed.
+            turnToDockHeading(by: Self.dockTurnRate * step / Self.driveSpeed)
+        case .backingIn:
+            backIn(by: step)
+        }
+    }
+
+    /// Turns the robot on the spot by up to `angle`, the shorter way, toward
+    /// the way it faces on its dock. Once it faces that way it starts to
+    /// back in.
+    private func turnToDockHeading(by angle: Double) {
+        let gap = remainder(plan.dockHeading - heading, 2 * Double.pi)
+        if abs(gap) > angle {
+            heading += gap > 0 ? angle : -angle
+        } else {
+            heading = plan.dockHeading
+            driving = .backingIn
+        }
+    }
+
+    /// Moves the robot `step` straight back toward its dock, still facing the
+    /// room, and docks it on arrival.
+    private func backIn(by step: Double) {
+        let toDock = plan.dockPosition - robotPosition
+        if toDock.length > step {
+            robotPosition = robotPosition + toDock * (step / toDock.length)
+        } else {
+            robotPosition = plan.dockPosition
+            driving = .docked
         }
     }
 
@@ -784,9 +868,7 @@ final class HomeWorld {
         }
         switch driving {
         case .home where points.isEmpty:
-            robotPosition = plan.dockPosition
-            heading = plan.dockHeading
-            driving = .docked
+            driving = .turningToDock
         case .home:
             driving = .home(points)
         case .route where points.isEmpty:
@@ -794,7 +876,7 @@ final class HomeWorld {
             if step > 0 { move(by: step) }
         case .route:
             driving = .route(points)
-        case .free, .docked:
+        case .free, .turningToDock, .backingIn, .docked:
             break
         }
     }
@@ -804,9 +886,9 @@ final class HomeWorld {
         switch driving {
         case .home: homing = true
         case .route: homing = false
-        case .free, .docked: return
+        case .free, .turningToDock, .backingIn, .docked: return
         }
-        guard let points = route(to: homing ? plan.dockPosition : end) else {
+        guard let points = route(to: homing ? plan.dockApproach : end) else {
             driving = .free
             return
         }
@@ -1019,14 +1101,17 @@ final class HomeWorld {
     // MARK: - Collisions
 
     /// Whether the robot, centred on `point`, would overlap a wall, a closed
-    /// door or furniture, stand in a closed room, or stick out of the home.
+    /// door, furniture or a solid parcel, stand in a closed room, or stick
+    /// out of the home.
     func isBlocked(at point: HomePoint) -> Bool {
         collisionNormal(at: point) != nil
     }
 
     /// The direction pointing away from whatever the robot would overlap at
-    /// `point`, or nil when it overlaps nothing.
-    private func collisionNormal(at point: HomePoint, clearance: Double = 0) -> HomePoint? {
+    /// `point`, or nil when it overlaps nothing. The parcel counts when
+    /// `parcelIsSolid` says so, or while it is solid if that is left out.
+    private func collisionNormal(at point: HomePoint, clearance: Double = 0,
+                                 parcelIsSolid: Bool? = nil) -> HomePoint? {
         let r = Self.robotRadius + clearance
         if point.x < r { return HomePoint(x: 1, y: 0) }
         if point.x > plan.size.x - r { return HomePoint(x: -1, y: 0) }
@@ -1044,11 +1129,11 @@ final class HomeWorld {
             let d = p.distance(to: point)
             if d < closestDistance { closest = p; closestDistance = d }
         }
-        for piece in plan.furniture {
-            if piece.footprint.contains(point) {
-                return outwardNormal(from: piece.footprint, at: point)
+        for footprint in parcelIsSolid ?? isParcelSolid ? furnitureAndParcelFloors : furnitureFloors {
+            if footprint.contains(point) {
+                return outwardNormal(from: footprint, at: point)
             }
-            let p = piece.footprint.closestPoint(to: point)
+            let p = footprint.closestPoint(to: point)
             let d = p.distance(to: point)
             if d < closestDistance { closest = p; closestDistance = d }
         }
@@ -1082,10 +1167,10 @@ final class HomeWorld {
     }
 
     /// The points the robot would drive through to reach `target` from where
-    /// it is now, going around walls and furniture on the floor grid. A target
-    /// the robot cannot sit on (on the sofa, against a wall, in a closed room)
-    /// is moved to the nearest spot it can. Returns nil when nothing reachable
-    /// is near.
+    /// it is now, going around walls, furniture and the waiting parcel on the
+    /// floor grid. A target the robot cannot sit on (on the sofa, against a
+    /// wall, in a closed room) is moved to the nearest spot it can. Returns
+    /// nil when nothing reachable is near.
     func route(to target: HomePoint) -> [HomePoint]? {
         let passable = passableCells()
         guard let start = nearestPassable(to: robotPosition, in: passable),
@@ -1094,8 +1179,10 @@ final class HomeWorld {
 
         var points = simplified(cells.map(center(of:)))
         // The first cell's centre is where the robot already is, give or take
-        // half a cell; drop it so the robot does not double back.
-        if points.count > 1 { points.removeFirst() }
+        // half a cell; drop it so the robot does not double back. It stays
+        // when going straight to the next point would hit something, such as
+        // the corner of the parcel the robot stands beside.
+        if points.count > 1, isOpenRun(from: robotPosition, to: points[1]) { points.removeFirst() }
         if !isBlocked(at: target) {
             if points.last.map({ $0.distance(to: target) < Self.cellSize }) ?? false {
                 points.removeLast()
@@ -1105,12 +1192,26 @@ final class HomeWorld {
         return points
     }
 
+    /// Whether the robot could drive the straight line from `a` to `b` without
+    /// touching anything, a waiting parcel included.
+    private func isOpenRun(from a: HomePoint, to b: HomePoint) -> Bool {
+        let parcelWaits = parcelSpot != nil
+        let steps = max(1, Int((a.distance(to: b) / Self.maxStep).rounded(.up)))
+        return (0...steps).allSatisfy { i in
+            collisionNormal(at: a + (b - a) * (Double(i) / Double(steps)), parcelIsSolid: parcelWaits) == nil
+        }
+    }
+
+    /// Which cells a route may pass. A waiting parcel blocks its cells even
+    /// while it is not solid yet, as it will be once the robot is off it.
     private func passableCells() -> [Bool] {
+        let parcelWaits = parcelSpot != nil
         var passable = [Bool](repeating: false, count: columns * rows)
         for row in 0..<rows {
             for column in 0..<columns {
                 let spot = center(of: FloorCell(column: column, row: row))
-                passable[row * columns + column] = collisionNormal(at: spot, clearance: Self.routeClearance) == nil
+                let hit = collisionNormal(at: spot, clearance: Self.routeClearance, parcelIsSolid: parcelWaits)
+                passable[row * columns + column] = hit == nil
             }
         }
         return passable

@@ -343,8 +343,9 @@ enum CameraScene {
 
     // MARK: - The waiting parcel
 
-    /// How wide the waiting parcel is, each way across the floor.
-    static let parcelSide = 30.0
+    /// How wide the waiting parcel is, each way across the floor: as wide as
+    /// the one the robot drives around.
+    static let parcelSide = FloorPlan.parcelSide
     /// How tall its box is, lid included.
     static let parcelHeight = 24.0
     /// How wide the teal glow under it is.
