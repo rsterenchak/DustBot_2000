@@ -17,8 +17,8 @@ import SwiftUI
 ///
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
-/// clean: the home buttons on both screens only send the robot driving back,
-/// and Home again follows a moment after it docks, once the connection chime
+/// clean: the home buttons on both screens, there once no mess is left, only
+/// send the robot driving back, and Home again follows a moment after it docks, once the connection chime
 /// has been heard. Cleaning the last mess sends the robot back by itself and is celebrated: a tune, sparkles across the view
 /// and the success vibration, together and once, and from then on the reward
 /// parcel waits beside the dock in both views. Every docking earns exactly one reward, which Home
@@ -27,16 +27,21 @@ import SwiftUI
 /// goes on from Home again. A room of another place, such as the warehouse's
 /// loading bay, moves every later clean to that place.
 ///
+/// Both views can be paused, which holds the clean still behind a veil until
+/// the player carries on or goes back to the Dock. Going back leaves the clean
+/// without docking, so it earns nothing and changes nothing in the collection.
+///
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
-/// docking winds it down, a chime follows as the robot connects, and a clean
-/// that ends any other way silences it at once. Pick-ups, the last mess, fresh
+/// docking winds it down, a chime follows as the robot connects, and pausing
+/// silences it at once until the player carries on, when it revs up again. Pick-ups, the last mess, fresh
 /// bumps, docking and connecting are felt as well as heard, each through
 /// `GameHaptics`.
 struct ContentView: View {
     @State private var flow = GameFlow()
     @State private var collection = PlayerCollection()
     @State private var world = HomeWorld()
+    @State private var pause = CleanPause()
     /// What the last clean earned, shown on Home again.
     @State private var reward: Reward?
     /// What that reward changes on Home again, from the collection before it
@@ -73,10 +78,14 @@ struct ContentView: View {
                 ZStack {
                     CameraView(world: world)
                     CelebrationSparkles(elapsed: world.timeSinceAllClean)
-                    CameraControls(world: world, colour: collection.state.selectedColour, onShowMap: flow.showMap)
+                    CameraControls(world: world, pause: pause, colour: collection.state.selectedColour,
+                                   onPause: pauseClean, onShowMap: flow.showMap)
                 }
+                .heldStill(pause.isPaused)
             case .map:
-                MapView(world: world, colour: collection.state.selectedColour, onShowCamera: flow.showCamera)
+                MapView(world: world, pause: pause, colour: collection.state.selectedColour,
+                        onPause: pauseClean, onShowCamera: flow.showCamera)
+                    .heldStill(pause.isPaused)
             case .homeAgain:
                 if let reward {
                     HomeAgainView(
@@ -91,6 +100,21 @@ struct ContentView: View {
                     Color.clear.onAppear(perform: flow.finishClean)
                 }
             }
+
+            // In a stack of its own, so only the veil fades and never the
+            // change of screen beneath it.
+            ZStack {
+                if pause.isPaused {
+                    PauseScreen(
+                        model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                        colour: collection.state.selectedColour,
+                        onCarryOn: carryOn,
+                        onBackToDock: leaveClean
+                    )
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: pause.isPaused)
         }
         .task(id: isCleaning) {
             guard isCleaning else { return }
@@ -112,13 +136,15 @@ struct ContentView: View {
         .onChange(of: isCleaning) { _, cleaning in
             if !cleaning { GameAudio.shared.stopMotor() }
         }
-        .onChange(of: world.messes.count) { before, after in
-            guard isCleaning && after < before else { return }
-            GameAudio.shared.playPickUp(times: before - after)
-            if after == 0 { GameAudio.shared.playTune() }
+        // Counted up from the start of each clean, so a new home with less
+        // mess in it than the last one left is not taken for a pick-up.
+        .onChange(of: world.caughtCount) { before, after in
+            guard isCleaning && after > before else { return }
+            GameAudio.shared.playPickUp(times: after - before)
+            if world.isAllClean { GameAudio.shared.playTune() }
             // One tap however many went at once; the last gets the success
             // pattern instead.
-            GameHaptics.shared.play(after == 0 ? .lastMess : .messCleaned)
+            GameHaptics.shared.play(world.isAllClean ? .lastMess : .messCleaned)
         }
         .onChange(of: world.freshBumpCount) { before, after in
             guard isCleaning && after > before else { return }
@@ -137,6 +163,33 @@ struct ContentView: View {
         world = HomeWorld(plan: collection.state.planToClean)
         world.driveOff()
         flow.start()
+    }
+
+    /// The pause button: the clean holds still and the hum stops.
+    private func pauseClean() {
+        guard pause.pause(world) else { return }
+        feelPausePress()
+        GameAudio.shared.stopMotor()
+    }
+
+    /// Carry on: the motor revs up again and the clean goes on where it was.
+    private func carryOn() {
+        guard pause.end() else { return }
+        feelPausePress()
+        GameAudio.shared.startMotor()
+    }
+
+    /// Back to the Dock: the clean is thrown away with nothing earned. The
+    /// next press of start makes a fresh one.
+    private func leaveClean() {
+        guard pause.end() else { return }
+        feelPausePress()
+        flow.backToDock()
+    }
+
+    private func feelPausePress() {
+        GameAudio.shared.playClick()
+        GameHaptics.shared.play(.choicePicked)
     }
 
     /// The moments after docking: the connection chime with its vibration,
@@ -162,7 +215,8 @@ struct ContentView: View {
     }
 
     /// Moves the robot on about once a frame, by however long really passed,
-    /// until the clean ends and this task is cancelled.
+    /// until the clean ends and this task is cancelled. Time spent paused is
+    /// passed over, never made up afterwards.
     private func runWorld() async {
         let clock = ContinuousClock()
         var last = clock.now
@@ -171,8 +225,17 @@ struct ContentView: View {
             let now = clock.now
             let elapsed = now - last
             last = now
-            world.tick(dt: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
+            pause.tick(world, dt: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
         }
+    }
+}
+
+private extension View {
+    /// Leaves a paused clean in sight but out of reach, of touches and of
+    /// VoiceOver alike.
+    func heldStill(_ isPaused: Bool) -> some View {
+        allowsHitTesting(!isPaused)
+            .accessibilityHidden(isPaused)
     }
 }
 

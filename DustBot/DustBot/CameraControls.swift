@@ -3,6 +3,7 @@
 //  DustBot
 //
 
+import Observation
 import SwiftUI
 
 /// The maths of the Camera view's thumb stick, kept apart from the drawing so
@@ -42,14 +43,236 @@ enum ThumbStick {
     }
 }
 
+/// Whether the clean is paused, and the only way time passes in it.
+///
+/// Every tick of a clean goes through here. While it is paused the world is
+/// not ticked at all, so the robot, the mess in flight, the wait for the hint
+/// and the celebration all hold still, and carrying on picks up exactly where
+/// they were.
+@Observable
+final class CleanPause {
+    private(set) var isPaused = false
+
+    /// Pauses the clean of `world` and lets go of the stick, so a thumb lifted
+    /// while it is paused cannot leave the robot turning. Returns whether this
+    /// press did so: false when already paused or once the robot has docked,
+    /// when the clean is over.
+    @discardableResult
+    func pause(_ world: HomeWorld) -> Bool {
+        guard !isPaused, !world.isDocked else { return false }
+        world.letGo()
+        isPaused = true
+        return true
+    }
+
+    /// Ends the pause, whether to carry on or to leave the clean. Returns
+    /// whether this press did so: false when nothing was paused, so a second
+    /// tap on either button does nothing.
+    @discardableResult
+    func end() -> Bool {
+        guard isPaused else { return false }
+        isPaused = false
+        return true
+    }
+
+    /// Moves `world` on by `dt` seconds, or not at all while paused.
+    func tick(_ world: HomeWorld, dt: TimeInterval) {
+        guard !isPaused else { return }
+        world.tick(dt: dt)
+    }
+}
+
+/// Where the pause button and the home button sit at the top left of the
+/// Camera view and the Map view, measured from the pair's own corner: the
+/// pause button first and the home button to its right, level with it and far
+/// enough off that its widest pulse ring stays clear of the pause button.
+struct CleanButtonsLayout: Equatable {
+    /// How far the pair sits from the screen's edges.
+    static let margin: CGFloat = 20
+    /// The pause button's width, which is also its touch area.
+    static let pauseDiameter: CGFloat = 44
+    /// The space left between the pause button and the widest ring.
+    private static let ringGap: CGFloat = 2
+
+    static let camera = CleanButtonsLayout(homeDiameter: 60)
+    static let map = CleanButtonsLayout(homeDiameter: 64)
+
+    let homeDiameter: CGFloat
+
+    var pauseFrame: CGRect {
+        CGRect(x: 0, y: (homeDiameter - Self.pauseDiameter) / 2, width: Self.pauseDiameter, height: Self.pauseDiameter)
+    }
+
+    var homeFrame: CGRect {
+        CGRect(x: Self.pauseDiameter + Self.ringGap + ringReach, y: 0, width: homeDiameter, height: homeDiameter)
+    }
+
+    /// The home button's pulse ring at its widest.
+    var widestRingFrame: CGRect { homeFrame.insetBy(dx: -ringReach, dy: -ringReach) }
+
+    /// The room the two buttons take up, rings aside.
+    var size: CGSize { CGSize(width: homeFrame.maxX, height: homeDiameter) }
+
+    /// How far past the home button's edge its rings spread.
+    private var ringReach: CGFloat { homeDiameter * (HomeButtonPulse.maxScale - 1) / 2 }
+}
+
+/// The pause button and, once no mess is left, the view's own `home` button
+/// popping in beside it. Both are gone once the robot is docked.
+struct CleanButtons<Home: View>: View {
+    let world: HomeWorld
+    let layout: CleanButtonsLayout
+    let onPause: () -> Void
+    @ViewBuilder let home: Home
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let pauseFrame = layout.pauseFrame
+        let homeFrame = layout.homeFrame
+        ZStack(alignment: .topLeading) {
+            ZStack {
+                if !world.isDocked {
+                    pauseButton.transition(.opacity)
+                }
+            }
+            .frame(width: pauseFrame.width, height: pauseFrame.height)
+            .offset(x: pauseFrame.minX, y: pauseFrame.minY)
+            .animation(.easeOut(duration: 0.2), value: world.isDocked)
+
+            ZStack {
+                if world.isHomeButtonShowing {
+                    home.transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
+                }
+            }
+            .frame(width: homeFrame.width, height: homeFrame.height)
+            .offset(x: homeFrame.minX, y: homeFrame.minY)
+            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: world.isHomeButtonShowing)
+        }
+        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+    }
+
+    private var pauseButton: some View {
+        Button(action: onPause) {
+            Image(systemName: "pause.fill")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(Color(hex: 0x2A2F36))
+                .frame(width: CleanButtonsLayout.pauseDiameter, height: CleanButtonsLayout.pauseDiameter)
+                .background { FrostedCircle() }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Pause")
+    }
+}
+
+/// The frosted face of the pause button and of the pause screen's two buttons.
+private struct FrostedCircle: View {
+    var body: some View {
+        Circle()
+            .fill(.ultraThinMaterial)
+            .overlay(Circle().fill(.white.opacity(0.78)))
+            .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1))
+            .shadow(color: .black.opacity(0.28), radius: 14, y: 4)
+    }
+}
+
+/// Where the pause screen's two buttons sit for a screen size: side by side in
+/// the middle, each as wide as the Dock's start button.
+struct PauseLayout: Equatable {
+    let carryOnFrame: CGRect
+    let backToDockFrame: CGRect
+
+    init(size: CGSize) {
+        let diameter = DockLayout.startDiameter(height: size.height)
+        let gap = diameter * 0.4
+        let top = (size.height - diameter) / 2
+        carryOnFrame = CGRect(x: size.width / 2 - gap / 2 - diameter, y: top, width: diameter, height: diameter)
+        backToDockFrame = CGRect(x: size.width / 2 + gap / 2, y: top, width: diameter, height: diameter)
+    }
+}
+
+/// The pause screen, laid over the Camera view or the Map view: a soft dark
+/// veil the clean still shows through, and two large picture buttons. The left
+/// one, a play triangle in a teal ring, carries on; the right one, the robot on
+/// its dock, leaves the clean. A tap anywhere else lands on the veil and does
+/// nothing. No text.
+struct PauseScreen: View {
+    let model: RobotModel
+    let colour: RobotColour
+    let onCarryOn: () -> Void
+    let onBackToDock: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(hex: 0x1E2227).opacity(0.5)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+
+            GeometryReader { geometry in
+                let layout = PauseLayout(size: geometry.size)
+                carryOnButton(size: layout.carryOnFrame.width)
+                    .position(x: layout.carryOnFrame.midX, y: layout.carryOnFrame.midY)
+                backToDockButton(size: layout.backToDockFrame.width)
+                    .position(x: layout.backToDockFrame.midX, y: layout.backToDockFrame.midY)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private func carryOnButton(size: CGFloat) -> some View {
+        Button(action: onCarryOn) {
+            Image(systemName: "play.fill")
+                .font(.system(size: size * 0.42, weight: .bold))
+                .foregroundStyle(Color(hex: 0x2A2F36))
+                // A triangle looks centred a little right of its box's middle.
+                .offset(x: size * 0.03)
+                .frame(width: size, height: size)
+                .background { FrostedCircle() }
+                .overlay(Circle().strokeBorder(Color.accentTeal, lineWidth: 6))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Carry on cleaning")
+    }
+
+    private func backToDockButton(size: CGFloat) -> some View {
+        let robot = size * 0.5
+        return Button(action: onBackToDock) {
+            // The Dock's own picture, small: the robot against its dock,
+            // facing the open floor.
+            HStack(spacing: -robot * 0.06) {
+                DockArt()
+                    .frame(width: robot * 0.3, height: robot * 1.1)
+                Canvas { context, canvasSize in
+                    context.scaleBy(x: canvasSize.width / 300, y: canvasSize.height / 300)
+                    RobotTopArt.draw(model.bodyShape, colour: colour, glowing: false, in: context)
+                }
+                .frame(width: robot, height: robot)
+                .rotationEffect(.degrees(90))
+                .shadow(color: .black.opacity(0.22), radius: 4, y: 3)
+                .zIndex(1)
+            }
+            .frame(width: size, height: size)
+            .background { FrostedCircle() }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back to the dock")
+    }
+}
+
 /// The controls laid over the Camera view, as in docs/mockups/camera-view.html:
-/// the home button top left, the mini map top right, the thumb stick bottom
-/// left and the robot's own bumper along the bottom edge. No text; each
-/// control has a spoken label only. Once no mess is left the home button
-/// glows teal as a hint.
+/// the pause button top left, the mini map top right, the thumb stick bottom
+/// left and the robot's own bumper along the bottom edge. Once no mess is left
+/// the home button pops in beside the pause button, glowing teal as a hint. No
+/// text; each control has a spoken label only.
 struct CameraControls: View {
     let world: HomeWorld
+    let pause: CleanPause
     let colour: RobotColour
+    let onPause: () -> Void
     let onShowMap: () -> Void
 
     var body: some View {
@@ -59,15 +282,15 @@ struct CameraControls: View {
 
             VStack(alignment: .leading) {
                 HStack(alignment: .top) {
-                    homeButton
+                    CleanButtons(world: world, layout: .camera, onPause: onPause) { homeButton }
                     Spacer()
                     MiniMap(world: world, action: onShowMap)
                 }
                 Spacer()
-                ThumbStickControl(world: world)
+                ThumbStickControl(world: world, pause: pause)
                     .padding(.leading, 12)
             }
-            .padding(20)
+            .padding(CleanButtonsLayout.margin)
         }
     }
 
@@ -78,7 +301,7 @@ struct CameraControls: View {
             Image(systemName: "house")
                 .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(Color(hex: 0x2A2F36))
-                .frame(width: 60, height: 60)
+                .frame(width: CleanButtonsLayout.camera.homeDiameter, height: CleanButtonsLayout.camera.homeDiameter)
                 .background {
                     Circle()
                         .fill(.ultraThinMaterial)
@@ -203,9 +426,11 @@ enum MessPulse {
 
 /// The frosted ring and its knob. Touching anywhere in the ring pulls the
 /// knob toward the finger and turns the robot; letting go springs the knob
-/// back and the robot drives straight on.
+/// back and the robot drives straight on. While the clean is paused the knob
+/// rests in the middle and a thumb still on it steers nothing.
 private struct ThumbStickControl: View {
     let world: HomeWorld
+    let pause: CleanPause
 
     @State private var knob: CGSize = .zero
 
@@ -231,17 +456,25 @@ private struct ThumbStickControl: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { drag in
+                    guard !pause.isPaused else { return }
                     let touch = CGSize(width: drag.location.x - ring / 2, height: drag.location.y - ring / 2)
                     knob = ThumbStick.knobOffset(for: touch)
                     world.turn(ThumbStick.turn(for: knob))
                 }
                 .onEnded { _ in
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { knob = .zero }
+                    springBack()
                     world.letGo()
                 }
         )
+        .onChange(of: pause.isPaused) { _, paused in
+            if paused { springBack() }
+        }
         .accessibilityElement()
         .accessibilityLabel("Steering stick")
+    }
+
+    private func springBack() {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { knob = .zero }
     }
 }
 
@@ -441,6 +674,13 @@ private struct CameraBumper: View {
     world.place(at: HomePoint(x: 150, y: 250), heading: -.pi / 3)
     return ZStack {
         Color(hex: 0xE6E3DE).ignoresSafeArea()
-        CameraControls(world: world, colour: .white) {}
+        CameraControls(world: world, pause: CleanPause(), colour: .white, onPause: {}, onShowMap: {})
+    }
+}
+
+#Preview("Paused", traits: .landscapeLeft) {
+    ZStack {
+        Color(hex: 0xE6E3DE).ignoresSafeArea()
+        PauseScreen(model: RobotCatalog.round, colour: .teal, onCarryOn: {}, onBackToDock: {})
     }
 }

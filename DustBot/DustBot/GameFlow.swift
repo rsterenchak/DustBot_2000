@@ -21,9 +21,10 @@ enum GameScreen: Equatable {
 ///
 /// The app opens on the entrance, whose play button leads to the Build bench.
 /// One play then runs Build bench → Dock → Camera view (with the Map view a toggle
-/// away) → Home again → Build bench. Each method moves on only from the screen
-/// it belongs to; called from anywhere else it does nothing, so a stray tap
-/// can never jump the player into the middle of the loop.
+/// away) → Home again → Build bench. A clean can also be left part-way, from
+/// the Camera view or the Map view back to the Dock. Each method moves on only
+/// from the screen it belongs to; called from anywhere else it does nothing, so
+/// a stray tap can never jump the player into the middle of the loop.
 @Observable
 final class GameFlow {
     private(set) var screen: GameScreen
@@ -61,6 +62,12 @@ final class GameFlow {
     /// Sends the robot back to its dock, from either cleaning screen.
     func returnHome() {
         move(from: [.camera, .map], to: .homeAgain)
+    }
+
+    /// Leaves a clean part-way, from either cleaning screen. The Dock follows
+    /// rather than Home again, so nothing is earned.
+    func backToDock() {
+        move(from: [.camera, .map], to: .dock)
     }
 
     /// The reward has been seen; the next play begins on the Build bench,

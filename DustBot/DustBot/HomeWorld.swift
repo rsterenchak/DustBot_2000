@@ -403,7 +403,7 @@ enum DockingHold {
 /// when it bumps a wall or furniture it turns away and carries on rather than
 /// stopping. While the player holds the Camera view's stick it runs along
 /// what it touched instead, so the player keeps their line. It comes to rest
-/// only on its dock. A closed door is just another wall to it, and it never
+/// only on its dock, or while a paused clean leaves it unticked. A closed door is just another wall to it, and it never
 /// enters a closed room.
 ///
 /// The robot catches mess under it and, with nothing solid in between, mess
@@ -584,6 +584,14 @@ final class HomeWorld {
 
     /// Whether every mess has been picked up.
     var isAllClean: Bool { messes.isEmpty }
+
+    /// How many messes have been caught since the clean began.
+    var caughtCount: Int { plan.messPositions.count - messes.count }
+
+    /// Whether the home button shows: only once no mess is left, so a trip
+    /// home is always the end of a finished clean, and no longer once the
+    /// robot is on its dock.
+    var isHomeButtonShowing: Bool { isAllClean && !isDocked }
 
     /// Whether the leftover mess should be pointed out: some remains and none
     /// has been picked up for `hintDelay`.

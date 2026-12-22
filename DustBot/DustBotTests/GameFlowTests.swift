@@ -17,6 +17,7 @@ struct GameFlowTests {
         ("showMap", { $0.showMap() }),
         ("showCamera", { $0.showCamera() }),
         ("returnHome", { $0.returnHome() }),
+        ("backToDock", { $0.backToDock() }),
         ("finishClean", { $0.finishClean() }),
     ]
 
@@ -26,8 +27,8 @@ struct GameFlowTests {
         .entrance: ["play": .buildBench],
         .buildBench: ["finishBuild": .dock],
         .dock: ["start": .camera],
-        .camera: ["showMap": .map, "returnHome": .homeAgain],
-        .map: ["showCamera": .camera, "returnHome": .homeAgain],
+        .camera: ["showMap": .map, "returnHome": .homeAgain, "backToDock": .dock],
+        .map: ["showCamera": .camera, "returnHome": .homeAgain, "backToDock": .dock],
         .homeAgain: ["finishClean": .buildBench],
     ]
 
@@ -94,5 +95,21 @@ struct GameFlowTests {
         let flow = GameFlow(screen: .map)
         flow.returnHome()
         #expect(flow.screen == .homeAgain)
+    }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func leavingACleanGoesToTheDockWhereAnotherCanStart(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        flow.backToDock()
+        #expect(flow.screen == .dock)
+        flow.start()
+        #expect(flow.screen == .camera)
+    }
+
+    @Test(arguments: [GameScreen.entrance, .buildBench, .dock, .homeAgain])
+    func leavingACleanDoesNothingAwayFromTheCleaningScreens(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        flow.backToDock()
+        #expect(flow.screen == screen)
     }
 }
