@@ -410,3 +410,17 @@
   - Acceptance criteria:
     - `DustBotApp` has a doc comment and no line of code has changed.
   <!-- id: 2037fa42-0acd-4cb3-bd95-a2b8becbf320 -->
+
+- [ ] **[MEDIUM]** Scatter the crumbs in fresh spots at the start of every clean
+  - Type: feature
+  - Description: Every clean puts the crumbs in the same spots, because `HomeWorld` reads them straight from `FloorPlan.messPositions`, so the fifth clean of a place plays exactly like the first. Give each clean its own scatter: the same amount of mess in each open room, in new places every time. The sticky spill, the furniture and the dock stay where they are, and nothing about how a clean ends changes.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Behavior: Scatter: `FloorPlan` gains a way to return itself with freshly scattered crumbs, taking a random number generator so tests can fix the outcome. For each room it places as many crumbs as that room has in `messPositions` today, so a plan narrowed by `opening(only:)` scatters only in its open rooms. Crumbs fall in small groups of two to four, a group's crumbs within about 16 points of each other, as the written spots do now. Safe spots: every crumb lies on its room's floor at least `HomeWorld.robotRadius` from any wall, doorway, piece of furniture and the parcel's place, at least 80 points from the dock so the robot does not catch one as it drives off, and outside every spill. Every crumb is a spot the robot can stand on and that `route(to:)` can reach from the dock. If a spot cannot be found after a fixed number of tries, that crumb falls back to its written spot, so a clean never starts short of mess. Use: `startClean()` in DustBot/DustBot/ContentView.swift builds its world from the scattered plan. `FloorPlan.standard`, `FloorPlan.warehouse`, `HomeWorld()` and the previews keep their written spots. Spills are not moved.
+  - Acceptance criteria:
+    - Two cleans of the same place in a row show crumbs in different spots.
+    - Each open room has as many crumbs as it does today, and closed rooms have none.
+    - No crumb sits under furniture, in a wall, on the dock, under the parcel's place or in the spill.
+    - Every crumb can be caught, and the clean still ends with the full bin, the home button and the parcel.
+    - The warehouse's spill is where it was.
+  - Implementation notes: the scatter is a plain rule in DustBot/DustBot/HomeWorld.swift; the views draw what the world reports. Add to DustBot/DustBotTests/HomeWorldTests.swift, using a seeded generator: the same seed gives the same spots and two seeds give different ones; and for 50 seeds, on the home, the home with only the living room open and the warehouse's loading bay: the count per room matches the plan's, no crumb is in a closed room, every crumb passes each safe-spot rule above, `isBlocked(at:)` is false and `route(to:)` is not nil for every crumb, and the spills are unchanged. Leave the tests that read the written spots as they are. Add no sound, no vibration, no new art and no text.
+  <!-- id: a8446847-b92a-43a7-b0ef-cd974371d56b -->
