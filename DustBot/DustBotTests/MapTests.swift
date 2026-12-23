@@ -182,6 +182,61 @@ struct MapTests {
         #expect(MapTouch.destination(in: world) == second)
     }
 
+    // MARK: - The spill and its prints
+
+    /// The Map view's area on a phone, and the mini map's card.
+    @Test(arguments: [MapLayout.area(in: CGSize(width: 844, height: 390)), CGRect(x: 4, y: 4, width: 116, height: 72)])
+    func theSpillIsDrawnAtItsPlaceAndSize(area: CGRect) throws {
+        let warehouse = FloorPlan.warehouse
+        let spill = try #require(warehouse.spills.first)
+        let layout = MapLayout(planSize: warehouse.size, fitting: area)
+        let bounds = SpillArt.puddle(centre: spill.centre, radius: spill.radius, in: layout).boundingRect
+        let corner = layout.screenPoint(for: HomePoint(x: 76, y: 286))
+        #expect(abs(bounds.minX - corner.x) < 1e-6)
+        #expect(abs(bounds.minY - corner.y) < 1e-6)
+        #expect(abs(bounds.width - 68 * layout.scale) < 1e-6)
+        #expect(abs(bounds.height - 68 * layout.scale) < 1e-6)
+
+        // Shrinking, it stays where it is.
+        let half = SpillArt.puddle(centre: spill.centre, radius: spill.radius, size: 0.5, in: layout).boundingRect
+        #expect(abs(half.midX - bounds.midX) < 1e-6 && abs(half.midY - bounds.midY) < 1e-6)
+        #expect(abs(half.width - bounds.width / 2) < 1e-6)
+    }
+
+    @Test func aPrintIsDrawnAlongItsHeading() {
+        let layout = MapLayout(planSize: HomePoint(x: 100, y: 100), fitting: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let spot = HomePoint(x: 50, y: 40)
+        let across = SpillArt.printBars(at: spot, heading: 0, in: layout)
+        let down = SpillArt.printBars(at: spot, heading: .pi / 2, in: layout)
+        let long = WheelPrint.barLength, wide = 3 * WheelPrint.wheelWidth
+        #expect(abs(across.boundingRect.width - long) < 1e-6)
+        #expect(abs(across.boundingRect.height - wide) < 1e-6)
+        #expect(abs(down.boundingRect.width - wide) < 1e-6)
+        #expect(abs(down.boundingRect.height - long) < 1e-6)
+        for path in [across, down] {
+            #expect(abs(path.boundingRect.midX - 50) < 1e-6)
+            #expect(abs(path.boundingRect.midY - 40) < 1e-6)
+            // Two bars with a gap between them.
+            #expect(!path.contains(CGPoint(x: 50, y: 40)))
+        }
+        #expect(across.contains(CGPoint(x: 50, y: 44)) && across.contains(CGPoint(x: 50, y: 36)))
+    }
+
+    @Test func theHintRingAroundASpillIsAsWideAsTheSpill() {
+        let spill = Mess(id: 9, position: HomePoint(x: 110, y: 320), kind: .spill(radius: 34))
+        let print = Mess(id: 10, position: HomePoint(x: 180, y: 345), kind: .wheelPrint(heading: 0))
+        let crumb = Mess(id: 0, position: HomePoint(x: 160, y: 60))
+        #expect(HintRing.mapRadius(around: spill, at: 0) == 34)
+        #expect(HintRing.miniMapRadius(around: spill, at: 0, scale: 0.13) == 34 * 0.13)
+        for mess in [print, crumb] {
+            #expect(HintRing.mapRadius(around: mess, at: 0) == 8)
+            #expect(HintRing.mapRadius(around: mess, at: 1) == 26)
+            #expect(HintRing.miniMapRadius(around: mess, at: 0, scale: 0.13) == 3)
+            #expect(HintRing.miniMapRadius(around: mess, at: 1, scale: 0.13) == 10)
+        }
+        #expect(HintRing.mapRadius(around: spill, at: 1) > HintRing.mapRadius(around: spill, at: 0))
+    }
+
     // MARK: - The dock's pulse
 
     @Test func theDockRingStartsJustOutsideTheDockAndGrowsAndFadesLikeTheMessHint() {

@@ -352,6 +352,53 @@ struct CameraSceneTests {
         #expect(clusters.map(\.messID) == remaining.map(\.id))
     }
 
+    // MARK: - The spill and its prints
+
+    @Test func theSpillIsAFlatPuddleInsideItsRadius() throws {
+        let plan = FloorPlan.warehouse
+        let spill = try #require(plan.spills.first)
+        let clusters = CameraScene.crumbClusters(for: HomeWorld(plan: plan).messes)
+        let puddle = try #require(clusters.last).crumbs
+        #expect(puddle.allSatisfy { $0.kind == .spill && $0.shape == .cylinder })
+        #expect(clusters.dropLast().allSatisfy { $0.crumbs.allSatisfy { $0.kind == .crumb } })
+        for solid in puddle {
+            #expect(solid.bottom >= -tolerance && solid.top <= 1)
+            #expect(solid.size.x == solid.size.z)
+            #expect(solid.centre.onMap.distance(to: spill.centre) + solid.size.x / 2 <= spill.radius + tolerance)
+        }
+        // The puddle itself fills the spill.
+        #expect(puddle.contains { $0.centre.onMap == spill.centre && $0.size.x == 2 * spill.radius
+            && $0.colour == SceneColour(hex: CameraScene.spillHex) })
+    }
+
+    @Test(arguments: [0, 0.7, Double.pi / 2, -2.4])
+    func aPrintIsTwoFlatBarsTurnedToItsHeading(heading: Double) throws {
+        let spot = HomePoint(x: 180, y: 345)
+        let mess = Mess(id: 12, position: spot, kind: .wheelPrint(heading: heading))
+        let bars = try #require(CameraScene.crumbClusters(for: [mess]).first).crumbs
+        try #require(bars.count == 2)
+        for bar in bars {
+            #expect(bar.kind == .wheelPrint)
+            #expect(bar.colour == SceneColour(hex: CameraScene.spillHex))
+            #expect(bar.yaw == heading)
+            #expect(bar.size.x > bar.size.z)
+            #expect(bar.bottom >= -tolerance && bar.top <= 1)
+        }
+        // Side by side across the heading, a wheel's width between them.
+        let between = bars[1].centre.onMap - bars[0].centre.onMap
+        #expect(abs(between.dot(HomePoint(angle: heading))) < tolerance)
+        #expect(abs(between.length - bars[0].size.z - WheelPrint.wheelWidth) < tolerance)
+        #expect(((bars[0].centre.onMap + bars[1].centre.onMap) * 0.5).distance(to: spot) < tolerance)
+    }
+
+    @Test func aCleanedSpillShrinksWhereItLies() {
+        let centre = HomePoint(x: 110, y: 320)
+        let mess = Mess(id: 9, position: centre, kind: .spill(radius: 34))
+        let placement = CameraScene.clusterPlacement(for: PickUpFlight(mess: mess, position: centre, scale: 0.4))
+        #expect(placement.scale == 0.4)
+        #expect(placement.place(ScenePoint(centre, height: 0)).onMap.distance(to: centre) < tolerance)
+    }
+
     // MARK: - Swinging after the heading
 
     @Test func aSmallSwingReachesTheHeading() {

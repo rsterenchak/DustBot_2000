@@ -483,7 +483,8 @@ private struct ThumbStickControl: View {
 
 /// A small frosted card with the home from above: its outline and inner
 /// walls, closed rooms in flat grey behind their oak doors, the cleaned floor
-/// in teal, each mess left as a small dark dot, and the robot as a dot with
+/// in teal, each mess left as a small dark dot, a sticky spill as a honey
+/// puddle and its prints as small honey marks, and the robot as a dot with
 /// its heading. While the hint shows, a teal ring pulses around each mess
 /// left. Once no mess is left the reward parcel waits beside the dock in a
 /// teal ring, and while the way home is shown a teal ring pulses around the
@@ -501,7 +502,7 @@ private struct MiniMap: View {
         let robot = world.robotPosition
         let heading = world.heading
         let cleaned = world.cleanedCells
-        let messes = world.messes.map(\.position)
+        let messes = world.restingMesses
         let pickUps = world.pickUpFlights
         let hint = world.isHintShowing
         let plan = world.plan
@@ -547,7 +548,7 @@ private enum MiniMapArt {
     /// is, or nil when the hint is not showing, and `dockPulse` the same for
     /// the ring around the dock while the way home is shown. `trail` is the
     /// dots leading to the dock, empty unless the way home is shown.
-    static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [HomePoint], pickUps: [PickUpFlight],
+    static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [Mess], pickUps: [PickUpFlight],
                      pulse: Double?, dockPulse: Double?, trail: [HomePoint], parcel: HomePoint?, parcelScale: Double,
                      robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
@@ -583,21 +584,35 @@ private enum MiniMapArt {
         context.stroke(Path(roundedRect: home, cornerRadius: 4), with: .color(ink), lineWidth: 3)
 
         var crumbs = Path()
+        var prints = Path()
         var rings = Path()
+        /// Adds a mess at `position`, `size` of its full size. A puddle is
+        /// drawn at once, so it lies under the crumbs and prints.
+        func add(_ mess: Mess, at position: HomePoint, size: Double) {
+            let spot = layout.screenPoint(for: position)
+            let radius = 1.5 * size
+            let mark = CGRect(x: spot.x - radius, y: spot.y - radius, width: 2 * radius, height: 2 * radius)
+            switch mess.kind {
+            case .crumb: crumbs.addEllipse(in: mark)
+            case .spill(let radius):
+                SpillArt.drawPuddle(centre: position, radius: radius, size: size, layout: layout, in: context)
+            case .wheelPrint: prints.addRect(mark)
+            }
+        }
         for mess in messes {
-            let spot = layout.screenPoint(for: mess)
-            crumbs.addEllipse(in: CGRect(x: spot.x - 1.5, y: spot.y - 1.5, width: 3, height: 3))
+            add(mess, at: mess.position, size: 1)
             if let pulse {
-                let radius = 3 + 7 * pulse
+                let spot = layout.screenPoint(for: mess.position)
+                let radius = HintRing.miniMapRadius(around: mess, at: pulse, scale: layout.scale)
                 rings.addEllipse(in: CGRect(x: spot.x - radius, y: spot.y - radius, width: 2 * radius, height: 2 * radius))
             }
         }
-        // Caught crumbs slide into the robot, shrinking as they go.
+        // Caught crumbs and prints slide into the robot, shrinking as they
+        // go, and a cleaned spill shrinks where it lies.
         for pickUp in pickUps where pickUp.scale > 0 {
-            let spot = layout.screenPoint(for: pickUp.position)
-            let radius = 1.5 * pickUp.scale
-            crumbs.addEllipse(in: CGRect(x: spot.x - radius, y: spot.y - radius, width: 2 * radius, height: 2 * radius))
+            add(pickUp.mess, at: pickUp.position, size: pickUp.scale)
         }
+        context.fill(prints, with: .color(SpillArt.colour))
         context.fill(crumbs, with: .color(ink))
         if let pulse {
             context.stroke(rings, with: .color(Color.accentTeal.opacity(1 - pulse)), lineWidth: 1.5)

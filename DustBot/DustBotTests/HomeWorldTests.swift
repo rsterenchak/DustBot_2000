@@ -226,6 +226,7 @@ struct HomeWorldTests {
         #expect(plan.messPositions.count == 14)
         #expect(plan.messPositions.first == HomePoint(x: 196, y: 90))
         #expect(plan.messPositions.last == HomePoint(x: 516, y: 182))
+        #expect(plan.spills.isEmpty)
     }
 
     @Test func theWarehouseIsLaidOutAsThreeZones() {
@@ -248,6 +249,7 @@ struct HomeWorldTests {
         #expect(plan.dockHeading == 0)
         #expect(plan.parcelPosition == HomePoint(x: 20, y: 425))
         #expect(plan.messPositions.count == 9)
+        #expect(plan.spills == [Spill(centre: HomePoint(x: 110, y: 320), radius: 34)])
         #expect(Place.warehouse.plan == plan)
         #expect(Place.home.plan == FloorPlan.standard)
         #expect(RoomKind.allCases.allSatisfy { $0.place.rooms.contains($0) })
@@ -2064,5 +2066,331 @@ struct DockingHoldTests {
         #expect(world.binLevel == 1)
         world.tick(dt: 1)
         #expect(world.binFill == 0)
+    }
+}
+
+/// The sticky spill in the loading bay, the prints it leaves, and what both do
+/// to the end of the clean and to the bin.
+@MainActor
+struct SpillTests {
+
+    private let frame = 1.0 / 60
+
+    private var bay: FloorPlan { FloorPlan.warehouse.opening(only: [.loadingBay]) }
+
+    /// The loading bay with its spill, and crumbs only at `crumbs`.
+    private func bay(withCrumbsAt crumbs: [HomePoint]) -> FloorPlan {
+        let bay = bay
+        return FloorPlan(
+            size: bay.size, rooms: bay.rooms, walls: bay.walls, doorways: bay.doorways,
+            openRooms: bay.openRooms, furniture: bay.furniture,
+            dockPosition: bay.dockPosition, dockHeading: bay.dockHeading,
+            parcelPosition: bay.parcelPosition, messPositions: crumbs, spills: bay.spills
+        )
+    }
+
+    private func run(_ world: HomeWorld, for seconds: Double) {
+        for _ in 0..<Int((seconds / frame).rounded()) { world.tick(dt: frame) }
+    }
+
+    private func isPrint(_ mess: Mess) -> Bool {
+        if case .wheelPrint = mess.kind { true } else { false }
+    }
+
+    private func hasSpill(_ world: HomeWorld) -> Bool {
+        world.messes.contains { if case .spill = $0.kind { true } else { false } }
+    }
+
+    /// How many prints have been laid, caught ones included.
+    private func printsLaid(_ world: HomeWorld) -> Int {
+        world.caughtCount + world.messes.count - world.plan.messPositions.count - world.plan.spills.count
+    }
+
+    /// Puts the robot left of the spill and drives it to the right across the
+    /// spill's edge, well clear of its middle, until its wheels are clean.
+    private func crossTheEdge(_ world: HomeWorld) {
+        let spill = world.plan.spills[0]
+        world.place(at: spill.centre + HomePoint(x: -spill.radius - 10, y: 25), heading: 0)
+        run(world, for: 1)
+        #expect(world.areWheelsSticky)
+        for _ in 0..<600 where world.areWheelsSticky { world.tick(dt: frame) }
+        #expect(!world.areWheelsSticky)
+    }
+
+    // MARK: - Where it lies
+
+    @Test func onlyTheWarehouseHasASpillAndOnlyWithItsZoneOpen() {
+        #expect(FloorPlan.standard.spills.isEmpty)
+        #expect(HomeWorld().messes.allSatisfy { $0.kind == .crumb })
+        #expect(bay.spills == FloorPlan.warehouse.spills)
+        #expect(FloorPlan.warehouse.opening(only: [.aisles]).spills.isEmpty)
+
+        let world = HomeWorld(plan: bay)
+        #expect(world.messes.count == bay.messPositions.count + 1)
+        #expect(world.messes.last?.kind == .spill(radius: 34))
+        #expect(world.messes.last?.position == HomePoint(x: 110, y: 320))
+        #expect(Set(world.messes.map(\.id)).count == world.messes.count)
+    }
+
+    @Test func theSpillLiesOnOpenFloorWithRoomToPass() throws {
+        let plan = bay
+        let spill = try #require(plan.spills.first)
+        let room = try #require(plan.rooms.first { $0.kind == .loadingBay }).frame
+        let c = spill.centre, r = spill.radius
+        #expect(c.x - r > room.minX && c.x + r < room.maxX && c.y - r > room.minY && c.y + r < room.maxY)
+        for piece in plan.furniture {
+            #expect(piece.footprint.closestPoint(to: c).distance(to: c) > r, "the spill reaches the \(piece.kind)")
+        }
+        #expect(plan.parcelFootprint.closestPoint(to: c).distance(to: c) > r)
+        #expect(plan.dockPosition.distance(to: c) > r + HomeWorld.robotRadius)
+        #expect(plan.dockApproach.distance(to: c) > r + HomeWorld.robotRadius)
+
+        // On one side at least, a strip 36 wide beside it is clear floor.
+        let strips = [HomeRect(x: c.x - r - 36, y: c.y - r, width: 36, height: 2 * r),
+                      HomeRect(x: c.x + r, y: c.y - r, width: 36, height: 2 * r)]
+        #expect(strips.contains { strip in
+            strip.minX >= room.minX && strip.maxX <= room.maxX && plan.furniture.allSatisfy { piece in
+                let f = piece.footprint
+                return strip.maxX <= f.minX || f.maxX <= strip.minX || strip.maxY <= f.minY || f.maxY <= strip.minY
+            }
+        })
+    }
+
+    @Test func theSpillIsNotSolid() {
+        let world = HomeWorld(plan: bay)
+        #expect(!world.isBlocked(at: bay.spills[0].centre))
+        world.place(at: HomePoint(x: 50, y: 320), heading: 0)
+        run(world, for: 2)
+        #expect(world.bumpCount == 0)
+        #expect(abs(world.robotPosition.x - 170) < 0.01)
+    }
+
+    // MARK: - Cleaning it
+
+    @Test func drivingOverTheMiddleShrinksTheSpillAwayAndThenCountsIt() throws {
+        let world = HomeWorld(plan: bay)
+        world.place(at: HomePoint(x: 110, y: 370), heading: -.pi / 2)
+        for _ in 0..<120 where world.pickUpFlights.isEmpty { world.tick(dt: frame) }
+        #expect(abs(world.robotPosition.distance(to: HomePoint(x: 110, y: 320)) - 17) <= 1)
+
+        // Still mess while it shrinks, where it lies.
+        let caught = world.caughtCount
+        let start = try #require(world.pickUpFlights.first)
+        #expect(start.scale == 1)
+        #expect(hasSpill(world))
+        #expect(!world.restingMesses.contains(start.mess))
+        run(world, for: 0.2)
+        let middle = try #require(world.pickUpFlights.first)
+        #expect(middle.position == HomePoint(x: 110, y: 320))
+        #expect(middle.scale > 0 && middle.scale < 1)
+        #expect(hasSpill(world))
+        #expect(world.caughtCount == caught)
+
+        run(world, for: 0.25)
+        #expect(!hasSpill(world))
+        #expect(world.caughtCount == caught + 1)
+        #expect(world.pickUpFlights.isEmpty)
+    }
+
+    @Test func drivingAcrossTheEdgeLeavesTheSpill() {
+        let world = HomeWorld(plan: bay)
+        crossTheEdge(world)
+        #expect(hasSpill(world))
+        #expect(world.restingMesses.contains { $0.kind == .spill(radius: 34) })
+    }
+
+    @Test func theMouthDoesNotReachTheSpill() {
+        let world = HomeWorld(plan: bay)
+        // Facing its middle from just off its edge, 40 away.
+        world.place(at: HomePoint(x: 150, y: 320), heading: .pi)
+        world.tick(dt: frame)
+        #expect(hasSpill(world))
+        #expect(world.pickUpFlights.isEmpty)
+        #expect(!world.areWheelsSticky)
+    }
+
+    // MARK: - Prints
+
+    @Test func stickyWheelsLayPrints22ApartAndStopBy150() {
+        let world = HomeWorld(plan: bay)
+        let spill = bay.spills[0]
+        world.place(at: HomePoint(x: 66, y: 345), heading: 0)
+        run(world, for: 1)
+        // Inside the spill the wheels are sticky but lay nothing.
+        #expect(world.areWheelsSticky)
+        #expect(printsLaid(world) == 0)
+        run(world, for: 2.5)
+        #expect(world.bumpCount == 0)
+
+        let prints = world.messes.filter(isPrint)
+        #expect(prints.count == 6)
+        let left = spill.centre.x + (34.0 * 34 - 25 * 25).squareRoot()
+        for (index, print) in prints.enumerated() {
+            #expect(print.kind == .wheelPrint(heading: 0))
+            #expect(abs(print.position.y - 345) < 1e-6)
+            #expect(abs(print.position.x - (left + 22 * Double(index + 1))) <= 1)
+            #expect(print.position.x <= left + 150)
+        }
+        for (a, b) in zip(prints, prints.dropFirst()) {
+            #expect(abs(a.position.distance(to: b.position) - 22) < 1e-6)
+        }
+
+        // Past 150 the wheels are clean, and no more are laid.
+        run(world, for: 0.3)
+        #expect(!world.areWheelsSticky)
+        run(world, for: 2)
+        #expect(printsLaid(world) == 6)
+    }
+
+    @Test func aLongFrameLaysTheSamePrintsAsManyShortOnes() {
+        let short = HomeWorld(plan: bay), long = HomeWorld(plan: bay)
+        for world in [short, long] { world.place(at: HomePoint(x: 66, y: 345), heading: 0) }
+        run(short, for: 3)
+        long.tick(dt: 3)
+        let a = short.messes.filter(isPrint), b = long.messes.filter(isPrint)
+        #expect(!a.isEmpty)
+        #expect(a.count == b.count)
+        // The robot is seen to leave the spill within one step either way.
+        #expect(zip(a, b).allSatisfy { $0.position.distance(to: $1.position) <= 2 })
+    }
+
+    @Test func aPrintIsCaughtByTheMouthAndLaysNoMore() throws {
+        let world = HomeWorld(plan: bay)
+        crossTheEdge(world)
+        let laid = printsLaid(world)
+        let last = try #require(world.messes.last(where: isPrint))
+        let caught = world.caughtCount
+
+        // Back over the last print from in front of it, not yet on top of it:
+        // the wall is just behind the robot.
+        world.place(at: last.position + HomePoint(x: 18, y: 0), heading: .pi)
+        #expect(!world.isBlocked(at: world.robotPosition))
+        world.tick(dt: frame)
+        #expect(!world.messes.contains(last))
+        #expect(world.caughtCount > caught)
+        #expect(world.pickUpFlights.contains { $0.mess == last && $0.scale == 1 })
+        // Up to the print itself and past it, still clear of the spill.
+        run(world, for: 1)
+        #expect(!world.areWheelsSticky)
+        #expect(printsLaid(world) == laid)
+    }
+
+    @Test func aSpillNeverGivesMoreThan12Prints() {
+        let world = HomeWorld(plan: bay)
+        crossTheEdge(world)
+        #expect(printsLaid(world) == 6)
+        crossTheEdge(world)
+        #expect(printsLaid(world) == 12)
+        for _ in 0..<3 { crossTheEdge(world) }
+        #expect(printsLaid(world) == 12)
+        #expect(hasSpill(world))
+    }
+
+    // MARK: - The end of the clean
+
+    @Test func theCleanIsNotOverWhileASpillOrAPrintRemains() {
+        // One crumb beyond where the prints stop.
+        let world = HomeWorld(plan: bay(withCrumbsAt: [HomePoint(x: 24, y: 222)]))
+        crossTheEdge(world)
+        world.place(at: HomePoint(x: 24, y: 260), heading: -.pi / 2)
+        world.tick(dt: frame)
+        #expect(!world.messes.contains { $0.kind == .crumb })
+        #expect(hasSpill(world))
+        #expect(!world.isAllClean)
+        #expect(world.parcelSpot == nil)
+
+        // Over the middle, leaving only prints.
+        world.place(at: HomePoint(x: 110, y: 370), heading: -.pi / 2)
+        for _ in 0..<120 where hasSpill(world) { world.tick(dt: frame) }
+        #expect(!hasSpill(world))
+        #expect(world.messes.allSatisfy(isPrint))
+        #expect(!world.messes.isEmpty)
+        #expect(!world.isAllClean)
+        #expect(!world.isHomeButtonShowing)
+        #expect(world.parcelSpot == nil)
+    }
+
+    @Test func aSpillCleanedLastEndsTheCleanAtOnceWithNoPrints() {
+        let world = HomeWorld(plan: bay(withCrumbsAt: []))
+        world.place(at: HomePoint(x: 110, y: 370), heading: -.pi / 2)
+        for _ in 0..<120 where hasSpill(world) {
+            #expect(!world.isAllClean)
+            world.tick(dt: frame)
+        }
+        #expect(world.isAllClean)
+        #expect(world.isHomeButtonShowing)
+        #expect(world.parcelSpot != nil)
+        #expect(world.binLevel == 1)
+        for _ in 0..<(60 * 60) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(world.isAllClean)
+        }
+        #expect(world.isDocked)
+        #expect(printsLaid(world) == 0)
+    }
+
+    @Test func theHintCoversASpillLeftOnItsOwn() {
+        let world = HomeWorld(plan: bay(withCrumbsAt: []))
+        // Round and round, well clear of the spill.
+        world.place(at: HomePoint(x: 150, y: 170), heading: 0)
+        world.turn(1)
+        run(world, for: HomeWorld.hintDelay + 0.1)
+        #expect(hasSpill(world))
+        #expect(world.isHintShowing)
+    }
+
+    // MARK: - The bin
+
+    @Test func newPrintsHoldTheBinsLevelUntilItsShareHasPassedIt() throws {
+        let world = HomeWorld(plan: bay(withCrumbsAt: [HomePoint(x: 24, y: 222)]))
+        world.place(at: HomePoint(x: 24, y: 260), heading: -.pi / 2)
+        run(world, for: 0.5)
+        #expect(world.binLevel == 0.5)
+        crossTheEdge(world)
+        // One caught of eight, yet the level has not dropped.
+        #expect(world.caughtCount == 1)
+        #expect(world.messes.count == 7)
+        #expect(world.binLevel == 0.5)
+
+        // It passes a half with the fifth of the eight, and not before.
+        let last = try #require(world.messes.last(where: isPrint))
+        world.place(at: last.position + HomePoint(x: 18, y: 0), heading: .pi)
+        for _ in 0..<600 where world.caughtCount - world.pickUps.count < 5 {
+            #expect(world.binLevel == 0.5)
+            world.tick(dt: frame)
+        }
+        #expect(world.binLevel > 0.5)
+    }
+
+    @Test func theBinNeverDropsAndIsFullOnlyOnceAllIsClean() {
+        let world = HomeWorld(plan: bay)
+        var level = 0.0
+        var fill = 0.0
+        var neverDrops = true
+        var fullEarly = false
+        func tick() {
+            world.tick(dt: frame)
+            if world.binLevel < level || world.binFill < fill { neverDrops = false }
+            level = world.binLevel
+            fill = world.binFill
+            let isIn = world.isAllClean && world.pickUps.isEmpty
+            if (level == 1) != isIn { fullEarly = true }
+        }
+        // Through the edge of the spill first, then over all the rest.
+        world.place(at: HomePoint(x: 66, y: 345), heading: 0)
+        for _ in 0..<240 { tick() }
+        while let mess = world.messes.first {
+            guard world.go(to: mess.position) else { break }
+            for _ in 0..<(60 * 60) where world.messes.contains(mess) { tick() }
+            guard !world.messes.contains(mess) else { break }
+        }
+        #expect(world.isAllClean)
+        #expect(printsLaid(world) > 0)
+        #expect(printsLaid(world) <= HomeWorld.maxPrintsPerSpill)
+        for _ in 0..<60 { tick() }
+        #expect(neverDrops)
+        #expect(!fullEarly)
+        #expect(world.binLevel == 1)
+        #expect(world.binFill == 1)
     }
 }

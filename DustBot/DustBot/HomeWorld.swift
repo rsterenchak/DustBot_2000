@@ -148,10 +148,54 @@ struct Furniture: Equatable {
     let footprint: HomeRect
 }
 
-/// One crumb of mess on the floor.
+/// A sticky spill on the floor when a clean starts: a round puddle the robot
+/// can drive over, not a solid thing to go around.
+struct Spill: Equatable {
+    let centre: HomePoint
+    let radius: Double
+}
+
+/// The shape of a spill, the same in every view: a round puddle with a
+/// smaller, lighter sheen on it.
+enum SpillShape {
+    /// The sheen on a puddle, a little toward the top left on the map and
+    /// wholly inside the puddle.
+    static func sheen(centre: HomePoint, radius: Double) -> (centre: HomePoint, radius: Double) {
+        (centre + HomePoint(x: -0.28, y: -0.28) * radius, radius * 0.42)
+    }
+}
+
+/// One piece of mess on the floor.
 struct Mess: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case crumb
+        /// A sticky puddle, `radius` from its middle to its edge.
+        case spill(radius: Double)
+        /// The mark sticky wheels left, by the way the robot faced as it was
+        /// laid.
+        case wheelPrint(heading: Double)
+    }
+
     let id: Int
+    /// Where it lies: the middle of a spill or a wheel print.
     let position: HomePoint
+    var kind = Kind.crumb
+}
+
+/// The shape of a wheel print, the same in every view: two short bars side by
+/// side, a wheel's width apart, along the way the robot was facing.
+enum WheelPrint {
+    /// How long each bar is, along the heading.
+    static let barLength = 10.0
+    /// How wide each bar is, and the gap between the two.
+    static let wheelWidth = 4.0
+
+    /// The middles of the two bars of a print at `position`, the robot's left
+    /// one first.
+    static func barCentres(at position: HomePoint, heading: Double) -> [HomePoint] {
+        let right = HomePoint(angle: heading + .pi / 2)
+        return [position - right * wheelWidth, position + right * wheelWidth]
+    }
 }
 
 /// A mess the robot has caught, on its short trip into the robot's mouth.
@@ -163,6 +207,7 @@ struct PickUp: Equatable {
 }
 
 /// Where a pick-up in flight is right now and how big, as every view draws it.
+/// A cleaned spill shrinks where it lies rather than travelling.
 struct PickUpFlight: Equatable {
     let mess: Mess
     let position: HomePoint
@@ -197,7 +242,10 @@ struct FloorPlan: Equatable {
     /// beside the dock, against the same wall, clear of the robot's way onto
     /// the dock.
     let parcelPosition: HomePoint
+    /// Where each crumb of mess starts.
     let messPositions: [HomePoint]
+    /// The sticky spills on the floor when a clean starts.
+    var spills: [Spill] = []
 
     /// How wide the waiting parcel is, each way across the floor.
     static let parcelSide = 30.0
@@ -342,7 +390,9 @@ struct FloorPlan: Equatable {
                 HomePoint(x: 270, y: 190),
                 // By the barrels.
                 HomePoint(x: 176, y: 372), HomePoint(x: 186, y: 384), HomePoint(x: 268, y: 480),
-            ]
+            ],
+            // Between the crates and the dock, with room to pass either side.
+            spills: [Spill(centre: HomePoint(x: 110, y: 320), radius: 34)]
         )
     }()
 
@@ -365,10 +415,13 @@ struct FloorPlan: Equatable {
     }
 
     /// This plan with only those of `rooms` open that are open here already.
-    /// Doorways into the other rooms get closed doors and their mess is left
-    /// out. Mess that lies in no room is kept.
+    /// Doorways into the other rooms get closed doors and their mess, spills
+    /// included, is left out. Mess that lies in no room is kept.
     func opening(only rooms: Set<RoomKind>) -> FloorPlan {
         let open = openRooms.intersection(rooms)
+        func isOpen(_ spot: HomePoint) -> Bool {
+            room(containing: spot).map { open.contains($0.kind) } ?? true
+        }
         return FloorPlan(
             size: size,
             rooms: self.rooms,
@@ -379,9 +432,8 @@ struct FloorPlan: Equatable {
             dockPosition: dockPosition,
             dockHeading: dockHeading,
             parcelPosition: parcelPosition,
-            messPositions: messPositions.filter { spot in
-                room(containing: spot).map { open.contains($0.kind) } ?? true
-            }
+            messPositions: messPositions.filter(isOpen),
+            spills: spills.filter { isOpen($0.centre) }
         )
     }
 }
@@ -451,6 +503,13 @@ enum DockingHold {
 /// been left alone for a few seconds it sets off home again. While mess
 /// remains but none has been picked up for a while, the leftovers are hinted.
 ///
+/// A sticky spill is mess too, but out of the mouth's reach: the robot has to
+/// drive over its middle, and then it shrinks away. Driving through any part
+/// of it makes the wheels sticky, and for a short way after leaving it the
+/// robot lays wheel prints, which are more mess to catch. A spill gives only
+/// so many prints, and none are laid once no mess is left, so a finished
+/// clean stays finished.
+///
 /// What the robot catches collects in its dust bin, which starts each clean
 /// empty, only ever fills while the robot cleans, and is full once the last
 /// mess is in. Back on the dock, the bin is sucked empty as `DockingHold` says.
@@ -487,6 +546,25 @@ final class HomeWorld {
 
     /// How long a caught mess takes to slide into the robot.
     static let pickUpDuration: TimeInterval = 0.3
+
+    /// How long a spill the robot has driven over the middle of takes to shrink
+    /// away.
+    static let spillShrinkDuration: TimeInterval = 0.4
+
+    /// How near a spill's middle the robot's centre must come to clean it, as
+    /// a share of the spill's radius.
+    static let spillCleanShare = 0.5
+
+    /// How far apart sticky wheels lay prints, the first that far from where
+    /// the robot left the spill.
+    static let printSpacing = 22.0
+
+    /// How far from the spill the wheels stay sticky, along the way driven.
+    static let stickyDistance = 150.0
+
+    /// The most prints one spill gives in a clean, however often it is
+    /// crossed.
+    static let maxPrintsPerSpill = 12
 
     /// How long the dust bin's fill takes to rise once mess has arrived in it.
     static let binRiseDuration: TimeInterval = 0.3
@@ -562,8 +640,27 @@ final class HomeWorld {
     private(set) var driving: Driving = .docked
     private(set) var messes: [Mess]
     private(set) var cleanedCells: Set<FloorCell> = []
+    /// How many messes have been caught since the clean began.
+    private(set) var caughtCount = 0
     /// Mess caught in the last `pickUpDuration`, still sliding into the robot.
     private(set) var pickUps: [PickUp] = []
+    /// How long ago the robot drove over the middle of each spill that is
+    /// shrinking away, by its mess id. It is mess until it is gone.
+    private var spillAges: [Int: TimeInterval] = [:]
+    /// The spill that last made the wheels sticky, how far the robot has
+    /// driven since it left it and how far on the next print is due, or nil
+    /// while the wheels are clean.
+    private var stickyWheels: (spillID: Int, travelled: Double, nextPrint: Double)?
+    /// How many prints each spill has given, by its mess id.
+    private var printCounts: [Int: Int] = [:]
+    /// Prints still under the robot that laid them. They cannot be caught
+    /// until it has driven clear of them.
+    private var printsUnderRobot: Set<Int> = []
+    /// How full the dust bin is, from 0 to 1: the share of the mess caught and
+    /// left that has arrived in the robot. Mess still sliding toward it is not
+    /// in the bin yet. New wheel prints lower that share but never the level,
+    /// which holds until the share has passed it again.
+    private(set) var binLevel = 0.0
     /// How far the dust bin has filled during the clean, from 0 to 1:
     /// `binLevel`, reached over `binRiseDuration` each time that goes up. The
     /// dock's emptying is not taken off it; `binFill` is what shows.
@@ -622,7 +719,11 @@ final class HomeWorld {
         self.furnitureAndParcelFloors = furnitureFloors + [plan.parcelFootprint]
         self.robotPosition = plan.dockPosition
         self.heading = plan.dockHeading
-        self.messes = plan.messPositions.enumerated().map { Mess(id: $0.offset, position: $0.element) }
+        let crumbs = plan.messPositions.map { (position: $0, kind: Mess.Kind.crumb) }
+        let spills = plan.spills.map { (position: $0.centre, kind: Mess.Kind.spill(radius: $0.radius)) }
+        self.messes = (crumbs + spills).enumerated().map {
+            Mess(id: $0.offset, position: $0.element.position, kind: $0.element.kind)
+        }
         // A home with no mess at all has its parcel already waiting, and
         // nothing was caught there to celebrate.
         self.timeSinceAllClean = messes.isEmpty ? .infinity : nil
@@ -641,17 +742,13 @@ final class HomeWorld {
     /// Whether every mess has been picked up.
     var isAllClean: Bool { messes.isEmpty }
 
-    /// How many messes have been caught since the clean began.
-    var caughtCount: Int { plan.messPositions.count - messes.count }
+    /// The mess left that lies still: all of it but a spill shrinking away,
+    /// which is among `pickUpFlights`.
+    var restingMesses: [Mess] { messes.filter { spillAges[$0.id] == nil } }
 
-    /// How full the dust bin is, from 0 to 1: the share of the mess this clean
-    /// started with that has arrived in the robot. Mess still sliding toward
-    /// it is not in the bin yet.
-    var binLevel: Double {
-        let total = plan.messPositions.count
-        guard total > 0 else { return 0 }
-        return Double(caughtCount - pickUps.count) / Double(total)
-    }
+    /// Whether the wheels leave prints: from when the robot drives into a
+    /// spill until it is `stickyDistance` past it.
+    var areWheelsSticky: Bool { stickyWheels != nil }
 
     /// How full the dust bin looks, from 0 to 1: rising as mess arrives, then
     /// falling to empty as the dock sucks it out. It moves only as the world
@@ -823,17 +920,20 @@ final class HomeWorld {
         if let elapsed = timeSinceAllClean { timeSinceAllClean = elapsed + dt }
         if let elapsed = timeSinceDocked { dockedAge = elapsed + dt }
         guard driving != .docked else { return }
-        let messesBefore = messes.count
+        let caughtBefore = caughtCount
         timeSinceLastPickUp += dt
         var remaining = dt * Self.driveSpeed
         cleanUnderRobot()
         while remaining > 0, driving != .docked {
             let step = min(remaining, Self.maxStep)
             remaining -= step
+            let before = robotPosition
             advance(by: step)
+            shrinkSpills(by: step / Self.driveSpeed)
+            trackWheels(from: before)
             cleanUnderRobot()
         }
-        if messes.count < messesBefore {
+        if caughtCount > caughtBefore {
             timeSinceLastPickUp = 0
             restTime = 0
             if isAllClean {
@@ -1104,11 +1204,21 @@ final class HomeWorld {
 
     private func cleanUnderRobot() {
         let reach = Self.robotRadius
+        if !printsUnderRobot.isEmpty {
+            let under = messes.filter { $0.position.distance(to: robotPosition) <= reach }
+            printsUnderRobot.formIntersection(under.map(\.id))
+        }
         let caught = messes.filter(isWithinReach)
         if !caught.isEmpty {
             let ids = Set(caught.map(\.id))
             messes.removeAll { ids.contains($0.id) }
+            caughtCount += caught.count
             pickUps += caught.map { PickUp(mess: $0, age: 0) }
+        }
+        for mess in messes where spillAges[mess.id] == nil {
+            guard case .spill(let radius) = mess.kind,
+                  mess.position.distance(to: robotPosition) <= radius * Self.spillCleanShare else { continue }
+            spillAges[mess.id] = 0
         }
         let size = Self.cellSize
         let minColumn = max(0, Int((robotPosition.x - reach) / size))
@@ -1130,8 +1240,11 @@ final class HomeWorld {
 
     /// Whether the robot catches `mess` from where it is now: anything under
     /// it, whatever the direction, and anything its mouth reaches just ahead
-    /// with nothing solid in between.
+    /// with nothing solid in between. Never a spill, nor a print the robot has
+    /// only just laid and is still over.
     private func isWithinReach(_ mess: Mess) -> Bool {
+        if case .spill = mess.kind { return false }
+        if printsUnderRobot.contains(mess.id) { return false }
         let offset = mess.position - robotPosition
         let distance = offset.length
         if distance <= Self.robotRadius { return true }
@@ -1175,14 +1288,79 @@ final class HomeWorld {
             || (d3 == 0 && within(p1, p2, q1)) || (d4 == 0 && within(p1, p2, q2))
     }
 
+    // MARK: - Spills and sticky wheels
+
+    /// Shrinks every spill the robot has driven over the middle of by `dt`
+    /// more, and counts those now gone as caught and in the bin.
+    private func shrinkSpills(by dt: TimeInterval) {
+        guard !spillAges.isEmpty else { return }
+        for id in spillAges.keys { spillAges[id, default: 0] += dt }
+        let gone = Set(spillAges.filter { $0.value >= Self.spillShrinkDuration }.keys)
+        guard !gone.isEmpty else { return }
+        for id in gone { spillAges[id] = nil }
+        messes.removeAll { gone.contains($0.id) }
+        caughtCount += gone.count
+        fillBin()
+    }
+
+    /// Makes the wheels sticky while the robot's centre is inside a spill and,
+    /// once it has left, lays a print every `printSpacing` along the way just
+    /// driven from `before` until it is `stickyDistance` on. A spill that
+    /// shrinks away under the robot counts as left. With no mess left the
+    /// clean is finished, and the wheels are clean at once.
+    private func trackWheels(from before: HomePoint) {
+        guard !isAllClean else {
+            stickyWheels = nil
+            return
+        }
+        let spill = messes.first { mess in
+            guard case .spill(let radius) = mess.kind else { return false }
+            return mess.position.distance(to: robotPosition) <= radius
+        }
+        if let spill {
+            stickyWheels = (spillID: spill.id, travelled: 0, nextPrint: Self.printSpacing)
+            return
+        }
+        guard var wheels = stickyWheels else { return }
+        let moved = robotPosition.distance(to: before)
+        guard moved > 0 else { return }
+        wheels.travelled += moved
+        while wheels.nextPrint <= min(wheels.travelled, Self.stickyDistance) {
+            // Exactly on the spacing, which may be part-way through the step.
+            let back = (wheels.travelled - wheels.nextPrint) / moved
+            layPrint(at: robotPosition + (before - robotPosition) * back, from: wheels.spillID)
+            wheels.nextPrint += Self.printSpacing
+        }
+        stickyWheels = wheels.travelled < Self.stickyDistance ? wheels : nil
+    }
+
+    /// Leaves a wheel print at `position`, facing as the robot does, unless
+    /// the spill it comes from has given all it can.
+    private func layPrint(at position: HomePoint, from spillID: Int) {
+        let count = printCounts[spillID, default: 0]
+        guard count < Self.maxPrintsPerSpill else { return }
+        printCounts[spillID] = count + 1
+        // Every mess there has been was either caught or is still here.
+        let id = caughtCount + messes.count
+        messes.append(Mess(id: id, position: position, kind: .wheelPrint(heading: heading)))
+        printsUnderRobot.insert(id)
+    }
+
     // MARK: - Pick-ups in flight
 
     /// The front of the robot, where caught mess goes in.
     var mouth: HomePoint { robotPosition + HomePoint(angle: heading) * Self.robotRadius }
 
-    /// Every pick-up in flight, where it is now and how big.
+    /// Every pick-up in flight, where it is now and how big, and every spill
+    /// shrinking away.
     var pickUpFlights: [PickUpFlight] {
-        pickUps.map { Self.flight(of: $0, into: mouth) }
+        let shrinking = messes.compactMap { mess in
+            spillAges[mess.id].map { age in
+                let progress = min(max(age / Self.spillShrinkDuration, 0), 1)
+                return PickUpFlight(mess: mess, position: mess.position, scale: 1 - progress * progress)
+            }
+        }
+        return pickUps.map { Self.flight(of: $0, into: mouth) } + shrinking
     }
 
     /// Where `pickUp` is on its way from where it lay to `mouth`, and how big:
@@ -1202,7 +1380,15 @@ final class HomeWorld {
         for i in pickUps.indices { pickUps[i].age += dt }
         let inFlight = pickUps.count
         pickUps.removeAll { $0.age >= Self.pickUpDuration }
-        if pickUps.count < inFlight { binRise = (start: caughtFill, age: 0) }
+        if pickUps.count < inFlight { fillBin() }
+    }
+
+    /// Brings the bin's level up to the share of the mess now in it, if that
+    /// is more, and starts its fill rising there.
+    private func fillBin() {
+        let inBin = caughtCount - pickUps.count
+        binLevel = max(binLevel, Double(inBin) / Double(caughtCount + messes.count))
+        binRise = (start: caughtFill, age: 0)
     }
 
     /// Moves the bin's fill `dt` further toward its level: quickly at first,

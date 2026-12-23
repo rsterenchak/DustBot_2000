@@ -10,7 +10,9 @@ import UIKit
 /// The Camera view: the home in 3D from the robot, low on the floor, drawn
 /// from the same `HomeWorld` the Map view reads. The camera moves with the
 /// robot every frame and swings after its heading rather than cutting, and
-/// crumbs the robot catches slide down into it and shrink away. Once the last
+/// crumbs the robot catches slide down into it and shrink away. A sticky spill
+/// lies on the floor as a glossy puddle, and prints appear behind the robot as
+/// its wheels lay them. Once the last
 /// mess is caught the reward parcel pops in beside the dock, glowing teal,
 /// and while the way home is shown a teal glow under the dock swells and
 /// fades in time with the home button's rings, with a trail of faint teal
@@ -28,10 +30,10 @@ struct CameraView: View {
 
     var body: some View {
         // Read here, in the body, so the view updates whenever the robot
-        // moves or a crumb is cleaned.
+        // moves, a crumb is cleaned or a print is laid.
         let robot = world.robotPosition
         let heading = world.heading
-        let remaining = Set(world.messes.map(\.id))
+        let messes = world.messes
         let flights = world.pickUpFlights
         let parcel = ParcelShown(spot: world.parcelSpot, scale: world.parcelScale)
         let wayHome = world.isShowingWayHome
@@ -49,11 +51,11 @@ struct CameraView: View {
                 let aspect = geometry.size.height > 0 ? geometry.size.width / geometry.size.height : 1
                 RealityView { content in
                     content.camera = .virtual
-                    content.add(stage.build(plan: world.plan, messes: world.messes))
-                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
+                    content.add(stage.build(plan: world.plan))
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
                                  parcel: parcel, dockGlow: dockGlow, trail: trail)
                 } update: { _ in
-                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, remaining: remaining, flights: flights,
+                    stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
                                  parcel: parcel, dockGlow: dockGlow, trail: trail)
                 }
             }
@@ -74,12 +76,13 @@ private struct ParcelShown {
 }
 
 /// The entities behind the Camera view, kept between frames so each frame
-/// only moves the camera, slides caught crumbs, drops cleaned ones and pops
-/// the waiting parcel in.
+/// only moves the camera, slides caught crumbs, drops cleaned ones, adds new
+/// wheel prints and pops the waiting parcel in.
 @MainActor
 private final class CameraStage {
     private let root = Entity()
     private let camera = Entity()
+    /// What is drawn for each mess, by its id.
     private var crumbs: [Int: Entity] = [:]
     /// The waiting parcel, made the first frame it is shown.
     private var parcel: Entity?
@@ -91,12 +94,18 @@ private final class CameraStage {
     /// for, so they are only made again when the trail changes.
     private var trailDots: [Entity] = []
     private var trailShown: [HomePoint] = []
-    private var materials: [SceneColour: SimpleMaterial] = [:]
+    private var materials: [Surface: SimpleMaterial] = [:]
     private var isBuilt = false
     /// The way the camera looks now, swinging after the robot's heading.
     /// Unset until the first frame, which starts at the heading with no swing.
     private var shownHeading: Double?
     private var lastFrame: Date?
+
+    /// A solid's colour and whether it shines.
+    private struct Surface: Hashable {
+        let colour: SceneColour
+        let isGlossy: Bool
+    }
 
     /// Shared unit shapes, stretched to each solid's size.
     private let box = MeshResource.generateBox(size: 1)
@@ -107,20 +116,12 @@ private final class CameraStage {
     private static let metres = 0.01
 
     /// Builds the home, its lights and the camera once, and returns the root
-    /// that holds them.
-    func build(plan: FloorPlan, messes: [Mess]) -> Entity {
+    /// that holds them. The mess is laid by `update`.
+    func build(plan: FloorPlan) -> Entity {
         guard !isBuilt else { return root }
         isBuilt = true
         for solid in CameraScene.solids(for: plan) {
             root.addChild(entity(for: solid))
-        }
-        for cluster in CameraScene.crumbClusters(for: messes) {
-            let group = Entity()
-            for crumb in cluster.crumbs {
-                group.addChild(entity(for: crumb))
-            }
-            crumbs[cluster.messID] = group
-            root.addChild(group)
         }
         let glowSolid = CameraScene.dockGlow(for: plan)
         let glow = entity(for: glowSolid)
@@ -140,11 +141,12 @@ private final class CameraStage {
 
     /// Puts the camera where the robot is now, swings it toward the robot's
     /// heading for the time since the last frame, sets the width of view for
-    /// the screen's shape, moves the crumbs in flight into the robot,
-    /// removes those that have arrived, shows the waiting parcel and lights
+    /// the screen's shape, lays any of `messes` not on the floor yet, moves
+    /// the crumbs in flight into the robot and shrinks a cleaned spill,
+    /// removes those that are gone, shows the waiting parcel and lights
     /// the dock's glow at `dockGlow` strength, or hides it when nil, and lays
     /// a dot on the floor at each point of `trail`.
-    func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, remaining: Set<Int>,
+    func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, messes: [Mess],
                 flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?, trail: [HomePoint]) {
         let shown: Double
         if let previous = shownHeading, let last = lastFrame {
@@ -166,7 +168,16 @@ private final class CameraStage {
             Float(CameraScene.verticalFieldOfView(aspect: aspect))
 
         let flying = Dictionary(flights.map { ($0.mess.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for (id, group) in crumbs where !remaining.contains(id) {
+        for cluster in CameraScene.crumbClusters(for: messes.filter { crumbs[$0.id] == nil }) {
+            let group = Entity()
+            for crumb in cluster.crumbs {
+                group.addChild(entity(for: crumb))
+            }
+            crumbs[cluster.messID] = group
+            root.addChild(group)
+        }
+        let remaining = Set(messes.map(\.id))
+        for (id, group) in crumbs where flying[id] != nil || !remaining.contains(id) {
             if let flight = flying[id] {
                 let placement = CameraScene.clusterPlacement(for: flight)
                 group.position = Self.vector(placement.offset)
@@ -234,9 +245,10 @@ private final class CameraStage {
         case .cylinder: mesh = cylinder
         }
         let isGlow = solid.kind == .parcelGlow || solid.kind == .dockGlow || solid.kind == .trailDot
+        let isGlossy = solid.kind == .spill || solid.kind == .wheelPrint
         let surface: any RealityKit.Material = isGlow
             ? glowMaterial(for: solid.colour) as any RealityKit.Material
-            : material(for: solid.colour) as any RealityKit.Material
+            : material(for: solid.colour, isGlossy: isGlossy) as any RealityKit.Material
         let model = ModelEntity(mesh: mesh, materials: [surface])
         model.position = Self.vector(solid.centre)
         model.scale = Self.vector(solid.size)
@@ -246,14 +258,15 @@ private final class CameraStage {
         return model
     }
 
-    private func material(for colour: SceneColour) -> SimpleMaterial {
-        if let made = materials[colour] { return made }
+    private func material(for colour: SceneColour, isGlossy: Bool) -> SimpleMaterial {
+        let surface = Surface(colour: colour, isGlossy: isGlossy)
+        if let made = materials[surface] { return made }
         let made = SimpleMaterial(
             color: UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1),
-            roughness: 0.85,
+            roughness: isGlossy ? 0.15 : 0.85,
             isMetallic: false
         )
-        materials[colour] = made
+        materials[surface] = made
         return made
     }
 
