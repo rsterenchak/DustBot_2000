@@ -83,7 +83,8 @@ enum MapTouch {
 
 /// The Map view: the whole home from above, drawn from the same `HomeWorld`
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
-/// cleaned floor as a pale band, with the robot at the end of it, the window
+/// cleaned floor as a pale band, with a sticky spill as a honey puddle and the
+/// prints it leaves lying over it, and the robot at the end of it, the window
 /// of its dust bin on its lid, which empties once it is back on its dock. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
 /// left the home button pops in, glowing teal. While the way home is shown, the
@@ -149,7 +150,7 @@ struct MapView: View {
             plan: world.plan,
             robot: world.robotPosition,
             heading: world.heading,
-            messes: world.messes,
+            messes: world.restingMesses,
             pickUps: world.pickUpFlights,
             cleaned: world.cleanedCells,
             route: world.plannedRoute,
@@ -288,6 +289,66 @@ enum TrailDots {
     }
 }
 
+/// The teal ring that pulses around each mess left while the hint shows. It
+/// starts just outside a crumb or a wheel print, and at the edge of a spill,
+/// so a spill's ring is as wide as the spill, and grows and fades as it goes.
+enum HintRing {
+    /// The Map view's ring at `progress` through its pulse, in home points.
+    static func mapRadius(around mess: Mess, at progress: Double) -> Double {
+        startRadius(around: mess, small: 8, scale: 1) + 18 * progress
+    }
+
+    /// The mini map's ring at `progress` through its pulse, in screen points,
+    /// with the home drawn at `scale` screen points to a home point.
+    static func miniMapRadius(around mess: Mess, at progress: Double, scale: Double) -> Double {
+        startRadius(around: mess, small: 3, scale: scale) + 7 * progress
+    }
+
+    private static func startRadius(around mess: Mess, small: Double, scale: Double) -> Double {
+        guard case .spill(let radius) = mess.kind else { return small }
+        return max(small, radius * scale)
+    }
+}
+
+/// Draws a sticky spill and the wheel prints it leaves, seen from above, for
+/// the Map view and the mini map.
+enum SpillArt {
+    static let colour = Color(hex: CameraScene.spillHex)
+    private static let sheenColour = Color(hex: CameraScene.spillSheenHex)
+
+    /// The puddle's outline where `layout` puts it, `size` of its full size.
+    static func puddle(centre: HomePoint, radius: Double, size: Double = 1, in layout: MapLayout) -> Path {
+        circle(layout.screenPoint(for: centre), radius * size * layout.scale)
+    }
+
+    /// The two bars of a print where `layout` puts them, turned to `heading`
+    /// and `size` of their full size.
+    static func printBars(at position: HomePoint, heading: Double, size: Double = 1, in layout: MapLayout) -> Path {
+        let along = HomePoint(angle: heading) * (WheelPrint.barLength / 2)
+        let across = HomePoint(angle: heading + .pi / 2) * (WheelPrint.wheelWidth / 2)
+        var path = Path()
+        for middle in WheelPrint.barCentres(at: position, heading: heading) {
+            let corners = [middle + along + across, middle + along - across,
+                           middle - along - across, middle - along + across]
+            path.addLines(corners.map { layout.screenPoint(for: position + ($0 - position) * size) })
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    /// Draws the puddle with its sheen, `size` of its full size.
+    static func drawPuddle(centre: HomePoint, radius: Double, size: Double = 1, layout: MapLayout,
+                           in context: GraphicsContext) {
+        context.fill(puddle(centre: centre, radius: radius, size: size, in: layout), with: .color(colour))
+        let sheen = SpillShape.sheen(centre: centre, radius: radius * size)
+        context.fill(puddle(centre: sheen.centre, radius: sheen.radius, in: layout), with: .color(sheenColour))
+    }
+
+    private static func circle(_ centre: CGPoint, _ radius: Double) -> Path {
+        Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius))
+    }
+}
+
 /// One frame's worth of the world, as the map draws it.
 private struct MapScene {
     let plan: FloorPlan
@@ -321,11 +382,19 @@ enum MapArt {
     /// is shown.
     fileprivate static func draw(_ scene: MapScene, pulse: Double?, dockPulse: Double?, in context: GraphicsContext) {
         drawFloors(scene.plan, in: context)
-        drawMess(scene.messes, in: context)
+        let crumbs = scene.messes.filter { $0.kind == .crumb }
+        // A spill and its prints lie on floor the robot has been over, so
+        // they are drawn over the cleaned band, or it would fade them.
+        let sticky = scene.messes.filter { $0.kind != .crumb }
+        drawMess(crumbs, in: context)
         if let pulse {
-            drawPulse(around: scene.messes, progress: pulse, in: context)
+            drawPulse(around: crumbs, progress: pulse, in: context)
         }
         drawCleaned(scene.cleaned, in: context)
+        drawMess(sticky, in: context)
+        if let pulse {
+            drawPulse(around: sticky, progress: pulse, in: context)
+        }
         drawPickUps(scene.pickUps, in: context)
         for piece in scene.plan.furniture where !ClosedRoomArt.isHidden(piece, in: scene.plan) {
             drawFurniture(piece, in: context)
@@ -504,27 +573,42 @@ enum MapArt {
 
     private static func drawMess(_ messes: [Mess], in context: GraphicsContext) {
         for mess in messes {
-            context.fill(circle(mess.position, messRadius(mess)), with: .color(Color(hex: 0x7A5A3A)))
+            drawMess(mess, at: mess.position, size: 1, in: context)
+        }
+    }
+
+    /// The canvas is already in home points, so shapes made for a layout are
+    /// placed as they are.
+    private static let homeLayout = MapLayout(planSize: HomePoint(x: 1, y: 1), fitting: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+    /// One mess at `position`, `size` of its full size.
+    private static func drawMess(_ mess: Mess, at position: HomePoint, size: Double, in context: GraphicsContext) {
+        switch mess.kind {
+        case .crumb:
+            context.fill(circle(position, messRadius(mess) * size), with: .color(Color(hex: 0x7A5A3A)))
+        case .spill(let radius):
+            SpillArt.drawPuddle(centre: position, radius: radius, size: size, layout: homeLayout, in: context)
+        case .wheelPrint(let heading):
+            context.fill(SpillArt.printBars(at: position, heading: heading, size: size, in: homeLayout),
+                         with: .color(SpillArt.colour))
         }
     }
 
     private static func messRadius(_ mess: Mess) -> Double { 4 + Double(mess.id % 3) }
 
-    /// Each caught crumb where it is on its way into the robot, shrunk as far
-    /// as it has gone. Drawn over the cleaned band so it does not fade.
+    /// Each caught mess where it is on its way into the robot, shrunk as far
+    /// as it has gone, and a cleaned spill shrinking where it lies. Drawn over the cleaned band so it does not fade.
     private static func drawPickUps(_ pickUps: [PickUpFlight], in context: GraphicsContext) {
         for pickUp in pickUps where pickUp.scale > 0 {
-            context.fill(circle(pickUp.position, messRadius(pickUp.mess) * pickUp.scale),
-                         with: .color(Color(hex: 0x7A5A3A)))
+            drawMess(pickUp.mess, at: pickUp.position, size: pickUp.scale, in: context)
         }
     }
 
-    /// The hint ring around each crumb left, grown and faded by `progress`.
+    /// The hint ring around each mess left, grown and faded by `progress`.
     private static func drawPulse(around messes: [Mess], progress: Double, in context: GraphicsContext) {
-        let radius = 8 + 18 * progress
         var rings = Path()
         for mess in messes {
-            rings.addPath(circle(mess.position, radius))
+            rings.addPath(circle(mess.position, HintRing.mapRadius(around: mess, at: progress)))
         }
         context.stroke(rings, with: .color(Color.accentTeal.opacity(1 - progress)), lineWidth: 3)
     }

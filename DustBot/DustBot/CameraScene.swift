@@ -71,6 +71,10 @@ struct SceneSolid: Equatable {
         case furniture(FurnitureKind)
         case dock
         case crumb
+        /// A sticky spill's puddle and the lighter sheen on it, drawn glossy.
+        case spill
+        /// One of the two bars of a print left by sticky wheels, drawn glossy.
+        case wheelPrint
         /// The reward parcel waiting beside the dock: its box, lid and tape.
         case parcel
         /// The soft teal glow on the floor under the waiting parcel, drawn
@@ -125,8 +129,8 @@ struct SceneSolid: Equatable {
     }
 }
 
-/// The crumbs drawn for one piece of mess, removed together once the robot
-/// cleans it.
+/// The solids drawn for one piece of mess, removed together once the robot
+/// cleans it: a scatter of crumbs, a spill's puddle or a print's two bars.
 struct CrumbCluster: Equatable {
     let messID: Int
     let crumbs: [SceneSolid]
@@ -234,6 +238,10 @@ enum CameraScene {
     /// The brown of a crumb of mess as 0xRRGGBB, shared with the dust bin the
     /// crumbs end up in.
     static let crumbHex: UInt32 = 0x5B4634
+    /// The muted honey of a sticky spill and the prints it leaves as
+    /// 0xRRGGBB, and the lighter sheen on the puddle, in every view.
+    static let spillHex: UInt32 = 0xBF8C3C
+    static let spillSheenHex: UInt32 = 0xD9B26C
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -258,6 +266,8 @@ enum CameraScene {
         static let dock = SceneColour(hex: 0x1E2227)
         static let dockTop = SceneColour(hex: 0xFFFFFF)
         static let crumb = SceneColour(hex: crumbHex)
+        static let spill = SceneColour(hex: spillHex)
+        static let spillSheen = SceneColour(hex: spillSheenHex)
         static let cardboard = SceneColour(hex: ParcelColours.cardboardTop)
         static let lid = SceneColour(hex: ParcelColours.flapTop)
         static let tape = SceneColour(hex: ParcelColours.tape)
@@ -313,9 +323,16 @@ enum CameraScene {
         return gaps.sorted { ($0.start.x, $0.start.y) < ($1.start.x, $1.start.y) }
     }
 
-    /// One crumb cluster for each piece of mess still on the floor.
+    /// One cluster for each piece of mess still on the floor.
     static func crumbClusters(for messes: [Mess]) -> [CrumbCluster] {
         messes.map { mess in
+            switch mess.kind {
+            case .crumb: break
+            case .spill(let radius):
+                return CrumbCluster(messID: mess.id, crumbs: puddle(at: mess.position, radius: radius))
+            case .wheelPrint(let heading):
+                return CrumbCluster(messID: mess.id, crumbs: printBars(at: mess.position, heading: heading))
+            }
             // A small scatter, turned and sized a little differently for each
             // piece so no two clusters look stamped out.
             let turn = Double(mess.id) * 1.3
@@ -338,8 +355,29 @@ enum CameraScene {
         }
     }
 
+    /// A spill lying flat on the floor: a round puddle out to its `radius`
+    /// with a smaller, lighter sheen on it, a little off its middle.
+    private static func puddle(at centre: HomePoint, radius: Double) -> [SceneSolid] {
+        let sheen = SpillShape.sheen(centre: centre, radius: radius)
+        return [
+            solid(.spill, .cylinder, centre, width: 2 * radius, depth: 2 * radius, from: 0, to: 0.4, Colours.spill),
+            solid(.spill, .cylinder, sheen.centre, width: 2 * sheen.radius, depth: 2 * sheen.radius,
+                  from: 0.4, to: 0.5, Colours.spillSheen),
+        ]
+    }
+
+    /// The two bars of a wheel print lying flat on the floor, along `heading`.
+    private static func printBars(at position: HomePoint, heading: Double) -> [SceneSolid] {
+        let height = 0.4
+        return WheelPrint.barCentres(at: position, heading: heading).map { centre in
+            SceneSolid(kind: .wheelPrint, shape: .box, centre: ScenePoint(centre, height: height / 2),
+                       size: ScenePoint(x: WheelPrint.barLength, y: height, z: WheelPrint.wheelWidth),
+                       yaw: heading, colour: Colours.spill)
+        }
+    }
+
     /// How to move and shrink the crumbs of the mess in `flight` so they
-    /// follow it into the robot.
+    /// follow it into the robot, or a spill so it shrinks where it lies.
     static func clusterPlacement(for flight: PickUpFlight) -> ClusterPlacement {
         let from = flight.mess.position
         return ClusterPlacement(offset: ScenePoint(flight.position - from * flight.scale, height: 0), scale: flight.scale)
