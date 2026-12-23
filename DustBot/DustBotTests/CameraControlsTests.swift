@@ -5,6 +5,7 @@
 
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import DustBot
 
@@ -274,6 +275,38 @@ struct CameraBumperTests {
         let stick = CGRect(x: safeArea.width + ThumbStick.leadingInset,
                            y: size.height - safeArea.height - CleanButtonsLayout.margin - ring, width: ring, height: ring)
         #expect(!CameraBumperLayout(size: size).binWindow.intersects(stick))
+    }
+
+    // MARK: - The splashes of sticky wheels
+
+    @Test(arguments: screens)
+    func theSplashesLieInsideTheBumperClearOfTheWindowAndTheLight(size: CGSize) {
+        let layout = CameraBumperLayout(size: size)
+        for splash in layout.splashes {
+            #expect(splash.width > 4 && splash.height > 4)
+            for corner in [CGPoint(x: splash.minX, y: splash.minY), CGPoint(x: splash.maxX, y: splash.minY),
+                           CGPoint(x: splash.minX, y: splash.maxY), CGPoint(x: splash.maxX, y: splash.maxY)] {
+                #expect(isInside(corner, ellipse: layout.arc))
+            }
+            #expect(splash.maxY <= size.height)
+            #expect(!splash.intersects(layout.binWindow))
+            #expect(!splash.intersects(layout.light))
+        }
+    }
+
+    @Test(arguments: screens)
+    func thereAreAFewSplashesOnBothSidesOfTheWindow(size: CGSize) {
+        let layout = CameraBumperLayout(size: size)
+        #expect(layout.splashes.filter { $0.maxX < layout.binWindow.minX }.count == 3)
+        #expect(layout.splashes.filter { $0.minX > layout.binWindow.maxX }.count == 3)
+        #expect(layout.splashes.count == 6)
+    }
+
+    @Test func aSplashIsDrawnInsideItsFrame() {
+        let frame = CGRect(x: 40, y: 300, width: 24, height: 16)
+        let bounds = SplashArt.path(in: frame).boundingRect
+        #expect(!bounds.isEmpty)
+        #expect(frame.insetBy(dx: -1e-6, dy: -1e-6).contains(bounds))
     }
 
     // MARK: - The heap in the bin

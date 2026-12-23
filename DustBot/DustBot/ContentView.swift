@@ -35,8 +35,9 @@ import SwiftUI
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
 /// docking winds it down, a chime follows as the robot connects, then a rush of air as the bin empties, and pausing
-/// silences it at once until the player carries on, when it revs up again. Pick-ups, the last mess, fresh
-/// bumps, docking, connecting and the emptying are felt as well as heard, each through
+/// silences it at once until the player carries on, when it revs up again. Driving into a sticky spill
+/// squelches, and each print the wheels then lay ticks. Pick-ups, the last mess, fresh
+/// bumps, spills, prints, docking, connecting and the emptying are felt as well as heard, each through
 /// `GameHaptics`.
 struct ContentView: View {
     @State private var flow = GameFlow()
@@ -155,6 +156,16 @@ struct ContentView: View {
         .onChange(of: world.freshBumpCount) { before, after in
             guard isCleaning && after > before else { return }
             GameHaptics.shared.play(.bump)
+        }
+        .onChange(of: world.spillEntryCount) { before, after in
+            guard isCleaning && after > before else { return }
+            GameAudio.shared.playSquelch()
+            GameHaptics.shared.play(.spillEntered)
+        }
+        .onChange(of: world.printsLaidCount) { before, after in
+            guard isCleaning && after > before else { return }
+            GameAudio.shared.playPrintTick()
+            GameHaptics.shared.play(.printLaid)
         }
     }
 

@@ -675,6 +675,11 @@ final class HomeWorld {
     /// running along. Holding the stick into a wall the robot runs along
     /// bumps it again every step but adds nothing here.
     private(set) var freshBumpCount = 0
+    /// How many times the robot has driven into a spill from outside it, spent
+    /// or not.
+    private(set) var spillEntryCount = 0
+    /// How many wheel prints have been laid, those caught since included.
+    private(set) var printsLaidCount = 0
     /// The normal of the surface the robot is running along while steered,
     /// or nil when it is touching nothing that way.
     private var runningAlong: HomePoint?
@@ -749,6 +754,15 @@ final class HomeWorld {
     /// Whether the wheels leave prints: from when the robot drives into a
     /// spill until it is `stickyDistance` past it.
     var areWheelsSticky: Bool { stickyWheels != nil }
+
+    /// How sticky the wheels are, from 0 to 1: 1 while the robot is in a
+    /// spill, then falling evenly to 0 at `stickyDistance` past it. Always 0
+    /// for a spill with no prints left to give, since its wheels lay nothing.
+    var wheelStickiness: Double {
+        guard let stickyWheels,
+              printCounts[stickyWheels.spillID, default: 0] < Self.maxPrintsPerSpill else { return 0 }
+        return max(0, 1 - stickyWheels.travelled / Self.stickyDistance)
+    }
 
     /// How full the dust bin looks, from 0 to 1: rising as mess arrives, then
     /// falling to empty as the dock sucks it out. It moves only as the world
@@ -1310,7 +1324,8 @@ final class HomeWorld {
     /// clean is finished, and the wheels are clean at once.
     private func trackWheels(from before: HomePoint) {
         guard !isAllClean else {
-            stickyWheels = nil
+            // Set only when it changes, so nothing is redrawn for clean wheels.
+            if stickyWheels != nil { stickyWheels = nil }
             return
         }
         let spill = messes.first { mess in
@@ -1318,6 +1333,9 @@ final class HomeWorld {
             return mess.position.distance(to: robotPosition) <= radius
         }
         if let spill {
+            // Nothing driven since leaving it means the robot never left.
+            let wasInside = stickyWheels.map { $0.spillID == spill.id && $0.travelled == 0 } ?? false
+            if !wasInside { spillEntryCount += 1 }
             stickyWheels = (spillID: spill.id, travelled: 0, nextPrint: Self.printSpacing)
             return
         }
@@ -1340,6 +1358,7 @@ final class HomeWorld {
         let count = printCounts[spillID, default: 0]
         guard count < Self.maxPrintsPerSpill else { return }
         printCounts[spillID] = count + 1
+        printsLaidCount += 1
         // Every mess there has been was either caught or is still here.
         let id = caughtCount + messes.count
         messes.append(Mess(id: id, position: position, kind: .wheelPrint(heading: heading)))

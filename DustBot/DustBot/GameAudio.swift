@@ -17,8 +17,9 @@ import AVFoundation
 /// one unbroken sound. The effects player carries the snap click, the pick-up,
 /// the tune for a finished clean and the pop of a parcel opening, so a short
 /// effect never cuts the hum off. The signals player carries the robot's own
-/// notes, heading home and connecting to its dock, and the dock emptying its
-/// bin, so they never cut a pick-up or the tune short.
+/// notes, heading home and connecting to its dock, the dock emptying its bin,
+/// and the squelch and ticks of sticky wheels, so they never cut a pick-up or
+/// the tune short.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
 /// set up, the game carries on in silence.
@@ -44,6 +45,8 @@ final class GameAudio {
     private let headingHome = GameAudio.makeHeadingHome()
     private let connection = GameAudio.makeConnection()
     private let emptying = GameAudio.makeEmptying()
+    private let squelch = GameAudio.makeSquelch()
+    private let printTick = GameAudio.makePrintTick()
     private let revUp = GameAudio.makeRevUp()
     private let running = GameAudio.makeRunning()
     private let windDown = GameAudio.makeWindDown()
@@ -334,6 +337,47 @@ final class GameAudio {
         return buffer
     }
 
+    /// The robot driving into a sticky spill: a short soft wet sound, a falling
+    /// tone and a puff of air that both wobble as they die away. Mono, at the
+    /// given sample rate.
+    static func makeSquelch(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        let duration = 0.25
+        let startFrequency = 520.0
+        let endFrequency = 220.0
+        let wobbleRate = 16.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return nil }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        let noise = airflow(frames: count)
+        var phase = 0.0
+        for frame in 0..<count {
+            let time = Double(frame) / sampleRate
+            let progress = Double(frame) / Double(count)
+            // The wobble in pitch and loudness is what makes it sound wet.
+            let wobble = sin(2 * .pi * wobbleRate * time)
+            let frequency = (startFrequency + (endFrequency - startFrequency) * progress) * (1 + 0.3 * wobble)
+            phase += 2 * .pi * frequency / sampleRate
+            let envelope = min(1, time / 0.015) * (1 - progress) * (1 - progress) * (0.75 + 0.25 * wobble)
+            samples[frame] = Float(envelope * (0.32 * sin(phase) + 0.25 * noise[frame]))
+        }
+        return buffer
+    }
+
+    /// The pitch of the tick for each wheel print, in hertz: below the whole
+    /// of the pick-up's chirp, so making mess never sounds like catching it.
+    static let printTickFrequency = 360.0
+
+    /// Sticky wheels laying a print: a very short quiet click. Mono, at the
+    /// given sample rate.
+    static func makePrintTick(sampleRate: Double = 44_100) -> AVAudioPCMBuffer? {
+        makeNotes([(printTickFrequency, 0)], duration: 0.05, level: 0.22, overtone: 0.3,
+                  attack: 0.002, decay: 60, tail: 0.01, sampleRate: sampleRate)
+    }
+
     /// A run of notes, each ringing on under the next. `overtone` is how
     /// strong the octave over each note is, `attack` how many seconds a note
     /// takes to swell in, `decay` how fast it dies away, and `tail` how many
@@ -446,6 +490,18 @@ final class GameAudio {
     /// anything else sounding. Does nothing if audio is unavailable.
     func playEmptying() {
         play(emptying, on: signals)
+    }
+
+    /// Plays the squelch of the robot driving into a spill at once, over any
+    /// pick-up sounding. Does nothing if audio is unavailable.
+    func playSquelch() {
+        play(squelch, on: signals)
+    }
+
+    /// Plays the tick of a wheel print being laid at once, over any pick-up
+    /// sounding. Does nothing if audio is unavailable.
+    func playPrintTick() {
+        play(printTick, on: signals)
     }
 
     /// Starts the motor: the rev-up, then the running hum on loop straight
