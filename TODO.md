@@ -403,7 +403,7 @@
   - Implementation notes: add to DustBot/DustBotTests/HomeWorldTests.swift: stickiness is 0 before the spill, 1 inside it, falls to 0 by 150 points after leaving, and is 0 on leaving once 12 prints have been laid; the count of prints laid rises by one for each print. In DustBot/DustBotTests/CameraControlsTests.swift: for screens of 568 × 320, 844 × 390 and 932 × 430 every splash lies inside the bumper and clear of the bin window and the light. In DustBot/DustBotTests/GameAudioTests.swift: the squelch and the tick exist, have the stated lengths within 0.02 seconds, are not silent, never pass full scale, and start and end near zero. In DustBot/DustBotTests/GameHapticsTests.swift: the two new moments have styles. Add no audio file and no text.
   <!-- id: 3954f0d0-b514-4892-8cb8-f557a5c4795d -->
 
-- [ ] **[LOW]** Document what DustBotApp sets up before the first screen
+- [x] **[LOW]** Document what DustBotApp sets up before the first screen — Completed: 2026-12-23
   - Type: feature
   - Description: `DustBotApp` in DustBot/DustBot/DustBotApp.swift has no doc comment. Add a short doc comment above the struct saying that it is the app's entry point and that its `init` configures the audio session and prepares the haptics before the first screen appears. Comment only: change no code.
   - File: `DustBot/DustBot/DustBotApp.swift`
