@@ -2484,3 +2484,173 @@ struct SpillTests {
         #expect(world.binFill == 1)
     }
 }
+
+/// The crumbs in fresh spots at the start of every clean.
+@MainActor
+struct ScatterTests {
+
+    private let frame = 1.0 / 60
+
+    /// A generator that gives the same numbers for the same seed (SplitMix64).
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    private static let scenes = ["home", "living room only", "loading bay"]
+
+    private func plan(_ scene: String) -> FloorPlan {
+        switch scene {
+        case "home": .standard
+        case "living room only": FloorPlan.standard.opening(only: [.livingRoom])
+        default: FloorPlan.warehouse.opening(only: [.loadingBay])
+        }
+    }
+
+    private func scattered(_ plan: FloorPlan, seed: UInt64) -> FloorPlan {
+        var generator = SeededGenerator(state: seed)
+        return plan.scatteringCrumbs(using: &generator)
+    }
+
+    private func crumbCounts(_ plan: FloorPlan) -> [RoomKind?: Int] {
+        Dictionary(grouping: plan.messPositions) { plan.room(containing: $0)?.kind }.mapValues(\.count)
+    }
+
+    /// The same plan with its crumbs at `spots`.
+    private func plan(_ plan: FloorPlan, withCrumbsAt spots: [HomePoint],
+                      furniture: [Furniture]? = nil) -> FloorPlan {
+        FloorPlan(
+            size: plan.size, rooms: plan.rooms, walls: plan.walls, doorways: plan.doorways,
+            openRooms: plan.openRooms, furniture: furniture ?? plan.furniture,
+            dockPosition: plan.dockPosition, dockHeading: plan.dockHeading,
+            parcelPosition: plan.parcelPosition, messPositions: spots, spills: plan.spills
+        )
+    }
+
+    /// Every safe-spot rule the crumb at `spot` breaks.
+    private func brokenRules(at spot: HomePoint, in plan: FloorPlan, world: HomeWorld) -> [String] {
+        let radius = HomeWorld.robotRadius
+        var broken: [String] = []
+        if let room = plan.room(containing: spot) {
+            if !plan.openRooms.contains(room.kind) { broken.append("in a closed room") }
+        } else {
+            broken.append("in no room")
+        }
+        if plan.walls.contains(where: { $0.closestPoint(to: spot).distance(to: spot) < radius }) {
+            broken.append("near a wall")
+        }
+        if plan.doorways.contains(where: { $0.span.closestPoint(to: spot).distance(to: spot) < radius }) {
+            broken.append("near a doorway")
+        }
+        if plan.furniture.contains(where: { $0.footprint.closestPoint(to: spot).distance(to: spot) < radius }) {
+            broken.append("near furniture")
+        }
+        if plan.parcelFootprint.closestPoint(to: spot).distance(to: spot) < radius {
+            broken.append("near the parcel's place")
+        }
+        if spot.distance(to: plan.dockPosition) < 80 { broken.append("near the dock") }
+        if plan.spills.contains(where: { $0.centre.distance(to: spot) <= $0.radius }) {
+            broken.append("in a spill")
+        }
+        if world.isBlocked(at: spot) { broken.append("where the robot does not fit") }
+        if world.route(to: spot) == nil { broken.append("with no route to it") }
+        return broken
+    }
+
+    @Test(arguments: scenes)
+    func theSameSeedGivesTheSameSpotsAndAnotherSeedOthers(scene: String) {
+        let written = plan(scene)
+        let first = scattered(written, seed: 1)
+        #expect(scattered(written, seed: 1) == first)
+
+        let second = scattered(written, seed: 2)
+        #expect(Set(first.messPositions).isDisjoint(with: second.messPositions))
+        #expect(Set(first.messPositions).isDisjoint(with: written.messPositions))
+    }
+
+    @Test(arguments: scenes)
+    func everyScatteredCrumbLiesInASafeSpot(scene: String) {
+        let written = plan(scene)
+        for seed in UInt64(0)..<50 {
+            let fresh = scattered(written, seed: seed)
+            #expect(crumbCounts(fresh) == crumbCounts(written), "seed \(seed)")
+            #expect(fresh.spills == written.spills)
+            // Nothing but the crumbs has moved.
+            #expect(plan(fresh, withCrumbsAt: written.messPositions) == written)
+
+            let world = HomeWorld(plan: fresh)
+            for spot in fresh.messPositions {
+                let broken = brokenRules(at: spot, in: fresh, world: world)
+                #expect(broken.isEmpty, "seed \(seed): the crumb at \(spot.x), \(spot.y) is \(broken)")
+            }
+        }
+    }
+
+    @Test(arguments: scenes)
+    func scatteredCrumbsLieInGroupsButNotOnTopOfEachOther(scene: String) {
+        for seed in UInt64(0)..<10 {
+            let spots = scattered(plan(scene), seed: seed).messPositions
+            for (index, spot) in spots.enumerated() {
+                let others = spots.enumerated().filter { $0.offset != index }.map { $0.element.distance(to: spot) }
+                let nearest = others.min() ?? .infinity
+                #expect(nearest <= FloorPlan.crumbGroupSpread, "seed \(seed): a crumb lies on its own")
+                #expect(nearest >= FloorPlan.crumbSpacing, "seed \(seed): two crumbs lie on one another")
+            }
+        }
+    }
+
+    @Test func aSpotWhoseRouteEndsBeyondAWallIsOutOfReach() throws {
+        let world = HomeWorld()
+        // In the tight gap between the kitchen table and the outside wall: the
+        // robot fits, but the nearest square a route passes is in the bedroom.
+        let spot = HomePoint(x: 546, y: 135)
+        #expect(!world.isBlocked(at: spot))
+        #expect(world.route(to: spot) != nil)
+        #expect(!world.canReach(spot))
+        #expect(world.canReach(HomePoint(x: 420, y: 100)))
+    }
+
+    @Test func crumbsWithNoSafeSpotStayWhereTheyAreWritten() {
+        let home = FloorPlan.standard
+        // The bedroom's floor is all bed.
+        let bedroom = home.rooms.first { $0.kind == .bedroom }!.frame
+        let full = plan(home, withCrumbsAt: home.messPositions,
+                        furniture: home.furniture + [Furniture(kind: .bed, footprint: bedroom)])
+        let fresh = scattered(full, seed: 1)
+        #expect(fresh.messPositions.count == full.messPositions.count)
+        for (before, after) in zip(full.messPositions, fresh.messPositions) {
+            #expect((before == after) == bedroom.contains(before))
+        }
+    }
+
+    @Test func aPlanWithoutCrumbsStaysAsItIs() {
+        let bare = plan(.warehouse, withCrumbsAt: [])
+        #expect(scattered(bare, seed: 1) == bare)
+    }
+
+    @Test(arguments: scenes)
+    func aScatteredCleanEndsWithAFullBinTheHomeButtonAndTheParcel(scene: String) {
+        for seed in UInt64(0)..<3 {
+            let world = HomeWorld(plan: scattered(plan(scene), seed: seed))
+            world.driveOff()
+            while let mess = world.messes.first {
+                guard world.go(to: mess.position) else { break }
+                for _ in 0..<(60 * 60) where world.messes.contains(mess) { world.tick(dt: frame) }
+                guard !world.messes.contains(mess) else { break }
+            }
+            #expect(world.isAllClean, "seed \(seed): \(world.messes.count) left")
+            #expect(world.isHomeButtonShowing)
+            #expect(world.parcelSpot == world.plan.parcelPosition)
+            for _ in 0..<(60 * 60) where !world.isDocked { world.tick(dt: frame) }
+            #expect(world.isDocked)
+            #expect(world.binLevel == 1)
+        }
+    }
+}

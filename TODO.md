@@ -411,7 +411,7 @@
     - `DustBotApp` has a doc comment and no line of code has changed.
   <!-- id: 2037fa42-0acd-4cb3-bd95-a2b8becbf320 -->
 
-- [ ] **[MEDIUM]** Scatter the crumbs in fresh spots at the start of every clean
+- [x] **[MEDIUM]** Scatter the crumbs in fresh spots at the start of every clean — Completed: 2026-12-23
   - Type: feature
   - Description: Every clean puts the crumbs in the same spots, because `HomeWorld` reads them straight from `FloorPlan.messPositions`, so the fifth clean of a place plays exactly like the first. Give each clean its own scatter: the same amount of mess in each open room, in new places every time. The sticky spill, the furniture and the dock stay where they are, and nothing about how a clean ends changes.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
