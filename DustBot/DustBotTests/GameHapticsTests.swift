@@ -10,8 +10,29 @@ import Testing
 @MainActor
 struct GameHapticsTests {
 
-    @Test func thereAreTwelveMoments() {
-        #expect(HapticMoment.allCases.count == 12)
+    @Test func thereAreFourteenMoments() {
+        #expect(HapticMoment.allCases.count == 14)
+    }
+
+    @Test func drivingIntoASpillIsASoftTapUnlikeTheOtherSoftOnes() {
+        guard case .impact(.soft, _) = HapticStyle.of(.spillEntered) else {
+            Issue.record("driving into a spill should be a soft tap")
+            return
+        }
+        #expect(HapticStyle.of(.spillEntered) != HapticStyle.of(.messCleaned))
+        #expect(HapticStyle.of(.spillEntered) != HapticStyle.of(.bump))
+    }
+
+    @Test func aPrintLaidIsTheLightestTapOfAll() {
+        guard case .impact(.light, let lightest) = HapticStyle.of(.printLaid) else {
+            Issue.record("a print laid should be a light tap")
+            return
+        }
+        for moment in HapticMoment.allCases where moment != .printLaid {
+            if case .impact(_, let intensity) = HapticStyle.of(moment) {
+                #expect(intensity > lightest)
+            }
+        }
     }
 
     @Test func theBinEmptyingIsAMediumTapUnlikeTheOtherTwo() {

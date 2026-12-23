@@ -19,6 +19,10 @@ enum HapticMoment: CaseIterable, Equatable {
     case lastMess
     /// The robot bumped into something it was not already running along.
     case bump
+    /// The robot drove into a sticky spill, with the squelch.
+    case spillEntered
+    /// Sticky wheels laid a print, with its tick.
+    case printLaid
     /// The home button sent the robot home, with its two notes.
     case headingHome
     /// The robot drove back onto its dock.
@@ -55,6 +59,8 @@ enum HapticStyle: Equatable {
         case .messCleaned: .impact(.soft, intensity: 0.75)
         case .lastMess: .success
         case .bump: .impact(.soft, intensity: 0.4)
+        case .spillEntered: .impact(.soft, intensity: 0.6)
+        case .printLaid: .impact(.light, intensity: 0.3)
         case .headingHome: .impact(.medium, intensity: 0.8)
         case .docking: .impact(.medium, intensity: 1)
         case .connected: .success

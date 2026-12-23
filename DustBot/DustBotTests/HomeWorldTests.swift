@@ -2286,6 +2286,96 @@ struct SpillTests {
         #expect(hasSpill(world))
     }
 
+    // MARK: - What the screen reacts to
+
+    @Test func theWheelsAreFullyStickyInTheSpillAndRunCleanEvenlyOver150() {
+        let world = HomeWorld(plan: bay)
+        let spill = bay.spills[0]
+        world.place(at: HomePoint(x: 66, y: 345), heading: 0)
+        #expect(world.wheelStickiness == 0)
+        let left = spill.centre.x + (34.0 * 34 - 25 * 25).squareRoot()
+        var wasInside = false
+        for _ in 0..<600 {
+            world.tick(dt: frame)
+            let x = world.robotPosition.x
+            if world.robotPosition.distance(to: spill.centre) <= spill.radius {
+                wasInside = true
+                #expect(world.wheelStickiness == 1)
+            } else if !wasInside {
+                #expect(world.wheelStickiness == 0)
+            } else {
+                // The robot is seen to leave the spill within one step.
+                #expect(abs(world.wheelStickiness - max(0, 1 - (x - left) / 150)) <= 2.0 / 150)
+                if !world.areWheelsSticky { break }
+            }
+        }
+        #expect(wasInside)
+        #expect(world.bumpCount == 0)
+        #expect(abs(world.robotPosition.x - (left + 150)) <= 2)
+        #expect(world.wheelStickiness == 0)
+    }
+
+    @Test func theCountOfPrintsLaidRisesByOneForEach() {
+        let world = HomeWorld(plan: bay)
+        world.place(at: HomePoint(x: 66, y: 345), heading: 0)
+        #expect(world.printsLaidCount == 0)
+        for _ in 0..<240 {
+            let before = world.printsLaidCount
+            world.tick(dt: frame)
+            #expect(world.printsLaidCount - before <= 1)
+            #expect(world.printsLaidCount == printsLaid(world))
+        }
+        #expect(world.printsLaidCount == 6)
+    }
+
+    @Test func aSpentSpillLeavesTheWheelsCleanButIsStillDrivenInto() {
+        let world = HomeWorld(plan: bay)
+        crossTheEdge(world)
+        #expect(world.spillEntryCount == 1)
+
+        // The second crossing uses the prints up, and the wheels are clean as
+        // the last one is laid.
+        world.place(at: HomePoint(x: 66, y: 345), heading: 0)
+        for _ in 0..<600 where world.printsLaidCount < 12 {
+            world.tick(dt: frame)
+            #expect(world.printsLaidCount == 12 || !world.areWheelsSticky || world.wheelStickiness > 0)
+        }
+        #expect(world.printsLaidCount == 12)
+        #expect(world.wheelStickiness == 0)
+        #expect(world.spillEntryCount == 2)
+
+        // Through it once more, from outside to well past it.
+        world.place(at: HomePoint(x: 66, y: 345), heading: 0)
+        for _ in 0..<240 {
+            world.tick(dt: frame)
+            #expect(world.wheelStickiness == 0)
+        }
+        #expect(world.printsLaidCount == 12)
+        #expect(world.spillEntryCount == 3)
+    }
+
+    @Test func drivingOverTheMiddleIsOneEntry() {
+        let world = HomeWorld(plan: bay)
+        world.place(at: HomePoint(x: 110, y: 370), heading: -.pi / 2)
+        #expect(world.spillEntryCount == 0)
+        for _ in 0..<120 where hasSpill(world) { world.tick(dt: frame) }
+        #expect(!hasSpill(world))
+        #expect(world.spillEntryCount == 1)
+        run(world, for: 1)
+        #expect(world.spillEntryCount == 1)
+    }
+
+    @Test func theHomeHasNothingSticky() {
+        let world = HomeWorld()
+        world.driveOff()
+        for _ in 0..<(20 * 60) {
+            world.tick(dt: frame)
+            #expect(world.wheelStickiness == 0)
+        }
+        #expect(world.spillEntryCount == 0)
+        #expect(world.printsLaidCount == 0)
+    }
+
     // MARK: - The end of the clean
 
     @Test func theCleanIsNotOverWhileASpillOrAPrintRemains() {

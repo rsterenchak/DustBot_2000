@@ -656,6 +656,21 @@ struct CameraBumperLayout: Equatable {
     static let binWindowHeight: CGFloat = 24
     /// The width of the teal light.
     static let lightDiameter: CGFloat = 8
+    /// How far the splashes stay from the bottom of the screen, and from the
+    /// window beside them.
+    private static let splashMargin: CGFloat = 3
+    private static let splashGap: CGFloat = 6
+    /// The splashes on each side of the window, from the window outward. `at`
+    /// is where a splash's middle is and `width` how wide it is, as shares of
+    /// the room between the window and the bumper's end; `height` and `lift`,
+    /// how far it sits above the lowest it can, are shares of the band the
+    /// splashes lie in. The two sides differ, so they look splashed on.
+    private static let leftSplashes: [(at: CGFloat, width: CGFloat, height: CGFloat, lift: CGFloat)] = [
+        (0.16, 0.30, 0.80, 0.10), (0.51, 0.24, 0.55, 0), (0.83, 0.32, 0.75, 0.05),
+    ]
+    private static let rightSplashes: [(at: CGFloat, width: CGFloat, height: CGFloat, lift: CGFloat)] = [
+        (0.14, 0.24, 0.60, 0), (0.48, 0.34, 0.85, 0.15), (0.85, 0.24, 0.55, 0.05),
+    ]
 
     /// The whole ellipse the bumper is the top of; the rest of it dips below
     /// the screen.
@@ -664,6 +679,9 @@ struct CameraBumperLayout: Equatable {
     let binWindow: CGRect
     /// The teal light, just above the window.
     let light: CGRect
+    /// The splashes sticky wheels throw up: a few along the bumper's lower
+    /// edge on both sides of the window.
+    let splashes: [CGRect]
 
     init(size: CGSize) {
         // As wide as in the mockup, but leaving the stick its corner.
@@ -676,6 +694,59 @@ struct CameraBumperLayout: Equatable {
                            width: windowWidth, height: Self.binWindowHeight)
         light = CGRect(x: midX - Self.lightDiameter / 2, y: binWindow.minY - 2 - Self.lightDiameter,
                        width: Self.lightDiameter, height: Self.lightDiameter)
+
+        // The room for splashes ends where the top of their band meets the
+        // bumper's curve, so every splash lies inside it.
+        let band = min(20, width * 0.07)
+        let floor = size.height - Self.splashMargin
+        let inner = windowWidth / 2 + Self.splashGap
+        let rise = arc.height > 0 ? (arc.midY - (floor - band)) / (arc.height / 2) : 1
+        let outer = width / 2 * max(0, 1 - rise * rise).squareRoot()
+        let room = max(0, outer - inner)
+        func frames(_ splashes: [(at: CGFloat, width: CGFloat, height: CGFloat, lift: CGFloat)],
+                    side: CGFloat) -> [CGRect] {
+            splashes.map { splash in
+                let size = CGSize(width: room * splash.width, height: band * splash.height)
+                return CGRect(x: midX + side * (inner + room * splash.at) - size.width / 2,
+                              y: floor - band * splash.lift - size.height, width: size.width, height: size.height)
+            }
+        }
+        self.splashes = frames(Self.leftSplashes, side: -1) + frames(Self.rightSplashes, side: 1)
+    }
+}
+
+/// A splash of a sticky spill on the robot's bumper: a lumpy blob with a drop
+/// beside it, in the colours of the spill itself.
+enum SplashArt {
+    /// The round parts of a splash, as shares of its frame.
+    private static let parts = [
+        CGRect(x: 0.14, y: 0.12, width: 0.58, height: 0.76), CGRect(x: 0, y: 0.45, width: 0.38, height: 0.48),
+        CGRect(x: 0.46, y: 0.42, width: 0.42, height: 0.58), CGRect(x: 0.82, y: 0.04, width: 0.18, height: 0.26),
+    ]
+    /// The lighter sheen on the blob, as a share of its frame.
+    private static let sheen = CGRect(x: 0.26, y: 0.24, width: 0.26, height: 0.22)
+
+    /// The splash's outline, filling `frame` and never leaving it.
+    static func path(in frame: CGRect) -> Path {
+        var path = Path()
+        for part in parts { path.addEllipse(in: place(part, in: frame)) }
+        return path
+    }
+
+    /// Draws a splash over each of `frames`, `strength` from 0, unseen, to 1.
+    static func draw(in frames: [CGRect], strength: Double, in context: GraphicsContext) {
+        guard strength > 0 else { return }
+        var layer = context
+        layer.opacity = min(strength, 1)
+        for frame in frames {
+            layer.fill(path(in: frame), with: .color(SpillArt.colour))
+            layer.fill(Path(ellipseIn: place(sheen, in: frame)), with: .color(SpillArt.sheenColour))
+        }
+    }
+
+    private static func place(_ share: CGRect, in frame: CGRect) -> CGRect {
+        CGRect(x: frame.minX + frame.width * share.minX, y: frame.minY + frame.height * share.minY,
+               width: frame.width * share.width, height: frame.height * share.height)
     }
 }
 
@@ -741,14 +812,17 @@ enum DustBinArt {
 /// The front of the robot's own bumper, seen from on top of it: a wide,
 /// shallow arc in the robot's colour rising from the bottom edge, with the
 /// clear window of its dust bin in the middle and a teal light above that.
-/// Drawn flat over the scene; it takes no touches.
+/// While the wheels are sticky, splashes of the spill show either side of the
+/// window and fade as the wheels run clean. Drawn flat over the scene; it takes no touches.
 private struct CameraBumper: View {
     let world: HomeWorld
     let colour: RobotColour
 
     var body: some View {
-        // Read here, in the body, so the window redraws as the bin fills.
+        // Read here, in the body, so the window redraws as the bin fills and
+        // the splashes as the wheels run clean.
         let fill = world.binFill
+        let stickiness = world.wheelStickiness
         GeometryReader { geometry in
             let shell = colour.shell
             let layout = CameraBumperLayout(size: geometry.size)
@@ -762,6 +836,7 @@ private struct CameraBumper: View {
                     .frame(width: arc.width, height: arc.height)
                     .position(x: arc.midX, y: arc.midY)
                 Canvas { context, _ in
+                    SplashArt.draw(in: layout.splashes, strength: stickiness, in: context)
                     DustBinArt.draw(fill: fill, in: layout.binWindow, cornerRadius: 8, edgeWidth: 1.5, in: context)
                 }
                 Circle()

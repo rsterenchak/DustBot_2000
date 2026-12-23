@@ -314,7 +314,7 @@ enum HintRing {
 /// the Map view and the mini map.
 enum SpillArt {
     static let colour = Color(hex: CameraScene.spillHex)
-    private static let sheenColour = Color(hex: CameraScene.spillSheenHex)
+    static let sheenColour = Color(hex: CameraScene.spillSheenHex)
 
     /// The puddle's outline where `layout` puts it, `size` of its full size.
     static func puddle(centre: HomePoint, radius: Double, size: Double = 1, in layout: MapLayout) -> Path {

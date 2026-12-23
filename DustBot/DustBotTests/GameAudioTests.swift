@@ -307,6 +307,43 @@ struct HomeAndDockSoundTests {
     }
 }
 
+@MainActor
+struct StickySoundTests {
+
+    /// Checks what both sounds share: the length asked for, loud enough to
+    /// hear without passing full scale, and no click at either end.
+    private func check(_ buffer: AVAudioPCMBuffer, lasts expected: Double) throws {
+        let seconds = Double(buffer.frameLength) / buffer.format.sampleRate
+        #expect(abs(seconds - expected) <= 0.02)
+        let values = try samples(of: buffer)
+        let peak = values.map(abs).max() ?? 0
+        #expect(peak > 0.1)
+        #expect(peak <= 1)
+        #expect(abs(try #require(values.first)) < 0.001)
+        #expect(abs(try #require(values.last)) < 0.001)
+        #expect(buffer.format == (try #require(GameAudio.makeClick())).format)
+    }
+
+    @Test
+    func theSquelchIsShortAudibleAndClickFree() throws {
+        try check(try #require(GameAudio.makeSquelch()), lasts: 0.25)
+    }
+
+    @Test
+    func thePrintTickIsVeryShortAudibleAndClickFree() throws {
+        try check(try #require(GameAudio.makePrintTick()), lasts: 0.05)
+    }
+
+    @Test
+    func thePrintTickIsQuieterAndLowerThanThePickUp() throws {
+        let tick = try samples(of: try #require(GameAudio.makePrintTick())).map(abs).max() ?? 0
+        let pickUp = try samples(of: try #require(GameAudio.makePickUp())).map(abs).max() ?? 0
+        #expect(tick < pickUp)
+        // The pick-up's chirp climbs from 420 hertz.
+        #expect(GameAudio.printTickFrequency < 420)
+    }
+}
+
 struct MotorStateTests {
 
     @Test
