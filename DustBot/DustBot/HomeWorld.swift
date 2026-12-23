@@ -242,7 +242,8 @@ struct FloorPlan: Equatable {
     /// beside the dock, against the same wall, clear of the robot's way onto
     /// the dock.
     let parcelPosition: HomePoint
-    /// Where each crumb of mess starts.
+    /// Where each crumb of mess starts: as written here, or in fresh spots from
+    /// `scatteringCrumbs(using:)`, as every clean the player starts has them.
     let messPositions: [HomePoint]
     /// The sticky spills on the floor when a clean starts.
     var spills: [Spill] = []
@@ -435,6 +436,110 @@ struct FloorPlan: Equatable {
             messPositions: messPositions.filter(isOpen),
             spills: spills.filter { isOpen($0.centre) }
         )
+    }
+
+    /// How many times a group of crumbs is started somewhere new before its
+    /// crumbs are left where they are written.
+    private static let crumbGroupTries = 20
+
+    /// How many spots are tried for each crumb of a group.
+    private static let crumbSpotTries = 100
+
+    /// How far apart two crumbs of one scattered group lie at most.
+    static let crumbGroupSpread = 16.0
+
+    /// How far apart two scattered crumbs lie at least, so each is seen as
+    /// one of its own.
+    static let crumbSpacing = 6.0
+
+    /// How far from the dock scattered crumbs stay, out of the mouth's reach
+    /// as the robot drives off.
+    static let crumbDockClearance = 80.0
+
+    /// This plan with its crumbs in fresh spots picked by `generator`: as many
+    /// in each room as before, in groups of two to four, all of them where the
+    /// robot can get at them. A crumb no spot is found for stays where it is,
+    /// as does one that lies in no room. Everything else is unchanged.
+    func scatteringCrumbs(using generator: inout some RandomNumberGenerator) -> FloorPlan {
+        // A clean of this plan that never starts, to ask where the robot fits.
+        let world = HomeWorld(plan: self)
+        var spots = messPositions
+        var placed: [HomePoint] = []
+        for room in rooms {
+            var waiting = messPositions.indices.filter { self.room(containing: messPositions[$0]) == room }
+            while !waiting.isEmpty {
+                let count = Self.crumbGroupSize(from: waiting.count, using: &generator)
+                for _ in 0..<Self.crumbGroupTries {
+                    guard let group = freshCrumbGroup(of: count, in: room, clearOf: placed, world: world,
+                                                      using: &generator) else { continue }
+                    for (index, spot) in zip(waiting, group) { spots[index] = spot }
+                    placed += group
+                    break
+                }
+                waiting.removeFirst(count)
+            }
+        }
+        return FloorPlan(
+            size: size,
+            rooms: rooms,
+            walls: walls,
+            doorways: doorways,
+            openRooms: openRooms,
+            furniture: furniture,
+            dockPosition: dockPosition,
+            dockHeading: dockHeading,
+            parcelPosition: parcelPosition,
+            messPositions: spots,
+            spills: spills
+        )
+    }
+
+    /// How many of the `count` crumbs still to scatter fall together next: two
+    /// to four, never leaving one on its own unless there is only one.
+    private static func crumbGroupSize(from count: Int, using generator: inout some RandomNumberGenerator) -> Int {
+        (2...4).filter { $0 == count || $0 <= count - 2 }.randomElement(using: &generator) ?? count
+    }
+
+    /// Spots on the floor of `room` for `count` crumbs lying together, clear of
+    /// those `placed` already, or nil when one of them finds no room.
+    private func freshCrumbGroup(of count: Int, in room: HomeRoom, clearOf placed: [HomePoint], world: HomeWorld,
+                                 using generator: inout some RandomNumberGenerator) -> [HomePoint]? {
+        let spread = Self.crumbGroupSpread
+        var group: [HomePoint] = []
+        // Anywhere in the room for the first crumb, then around it.
+        var area = room.frame
+        for _ in 0..<count {
+            var found: HomePoint?
+            for _ in 0..<Self.crumbSpotTries where found == nil {
+                let spot = HomePoint(x: .random(in: area.minX...area.maxX, using: &generator),
+                                     y: .random(in: area.minY...area.maxY, using: &generator))
+                if room.frame.contains(spot),
+                   group.allSatisfy({ $0.distance(to: spot) <= spread }),
+                   (placed + group).allSatisfy({ $0.distance(to: spot) >= Self.crumbSpacing }),
+                   isSafeForCrumb(spot, in: world) {
+                    found = spot
+                }
+            }
+            guard let found else { return nil }
+            if group.isEmpty {
+                area = HomeRect(x: found.x - spread, y: found.y - spread, width: 2 * spread, height: 2 * spread)
+            }
+            group.append(found)
+        }
+        return group
+    }
+
+    /// Whether a scattered crumb may lie at `spot`: the robot of `world` can
+    /// stand there and get there from its dock, and it is clear of the
+    /// doorways, the parcel's place, the dock and every spill.
+    private func isSafeForCrumb(_ spot: HomePoint, in world: HomeWorld) -> Bool {
+        let clearance = HomeWorld.robotRadius
+        return spot.distance(to: dockPosition) >= Self.crumbDockClearance
+            && parcelFootprint.closestPoint(to: spot).distance(to: spot) >= clearance
+            && doorways.allSatisfy { $0.span.closestPoint(to: spot).distance(to: spot) >= clearance }
+            && spills.allSatisfy { $0.centre.distance(to: spot) > $0.radius }
+            // Last, as finding a route takes far longer than the rest.
+            && world.canReach(spot)
     }
 }
 
@@ -1518,6 +1623,16 @@ final class HomeWorld {
             points.append(target)
         }
         return points
+    }
+
+    /// Whether a route leads the robot right up to `point`. Its own square of
+    /// the floor grid must be one that routes pass: next to a gap too tight
+    /// for them, `route(to:)` heads for the nearest square that is, which can
+    /// lie on the far side of a wall.
+    func canReach(_ point: HomePoint) -> Bool {
+        let square = center(of: cell(containing: point))
+        return !isBlocked(at: point) && collisionNormal(at: square, clearance: Self.routeClearance) == nil
+            && route(to: point) != nil
     }
 
     /// Whether the robot could drive the straight line from `a` to `b` without
