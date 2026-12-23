@@ -7,6 +7,8 @@
 
 import SwiftUI
 
+/// The app's entry point. Its `init` configures the audio session and prepares
+/// the haptics before the first screen appears.
 @main
 struct DustBotApp: App {
     init() {
