@@ -615,6 +615,11 @@ enum DockingHold {
 /// so many prints, and none are laid once no mess is left, so a finished
 /// clean stays finished.
 ///
+/// The player can also leave the driving to auto clean, which only chooses
+/// where to go: to the mess with the shortest route, then the next, and home
+/// once none is left. Taking the stick, tapping a spot or pressing the home
+/// button ends it.
+///
 /// What the robot catches collects in its dust bin, which starts each clean
 /// empty, only ever fills while the robot cleans, and is full once the last
 /// mess is in. Back on the dock, the bin is sucked empty as `DockingHold` says.
@@ -624,7 +629,8 @@ final class HomeWorld {
     enum Driving: Equatable {
         /// Straight ahead along its heading, as the stick last pointed.
         case free
-        /// Along a route to a spot the player tapped.
+        /// Along a route to a spot the player tapped or a mess auto clean
+        /// picked.
         case route([HomePoint])
         /// Along a route to the spot in front of its dock.
         case home([HomePoint])
@@ -795,6 +801,14 @@ final class HomeWorld {
     /// straight up where the turn is 0. While it is, a bump runs the robot
     /// along what it touched rather than bouncing it off.
     private(set) var isSteering = false
+    /// Whether the robot is choosing its own way to every mess and then home.
+    /// It stays on until the robot docks or the player takes over.
+    private(set) var isAutoCleaning = false
+    /// The mess auto clean last set out for, by its id.
+    private var autoCleanTarget: Int?
+    /// The messes auto clean drove all the way to without catching them, by
+    /// id. It leaves them be, so it never circles one it cannot get.
+    private var autoCleanMissed: Set<Int> = []
     /// The driving time since mess was last picked up, or since the clean
     /// began if none has been yet.
     private(set) var timeSinceLastPickUp: TimeInterval = 0
@@ -883,6 +897,10 @@ final class HomeWorld {
     /// robot is on its dock.
     var isHomeButtonShowing: Bool { isAllClean && !isDocked }
 
+    /// Whether the auto clean button shows: while there is mess to drive to
+    /// and the robot is off its dock.
+    var isAutoButtonShowing: Bool { !isAllClean && !isDocked }
+
     /// Whether the leftover mess should be pointed out: some remains and none
     /// has been picked up for `hintDelay`.
     var isHintShowing: Bool { !isAllClean && timeSinceLastPickUp >= Self.hintDelay }
@@ -955,6 +973,7 @@ final class HomeWorld {
     /// so letting go leaves the robot driving the way it was going.
     func steer(_ stick: HomePoint) {
         guard stick.length > Self.stickDeadZone else { return }
+        isAutoCleaning = false
         heading = stick.angle
         turnAmount = 0
         isSteering = false
@@ -966,10 +985,11 @@ final class HomeWorld {
     /// steering wheel: `amount` runs from −1 (full left) to +1 (full right)
     /// and is held until changed, so 0 drives straight on. A positive turn
     /// raises the heading, which is the robot's right because the map's y
-    /// points down. Taking the stick ends any route or trip home and drives
-    /// freely. Does nothing while the robot sits on its dock.
+    /// points down. Taking the stick ends auto clean and any route or trip
+    /// home and drives freely. Does nothing while the robot sits on its dock.
     func turn(_ amount: Double) {
         guard driving != .docked else { return }
+        isAutoCleaning = false
         turnAmount = min(max(amount, -1), 1)
         isSteering = true
         restTime = 0
@@ -984,17 +1004,39 @@ final class HomeWorld {
         isSteering = false
     }
 
-    /// The player tapped a spot. The robot drives a route around the furniture
-    /// to it, then carries on freely. Returns false, changing nothing, when no
-    /// route exists.
+    /// The player tapped a spot, which ends auto clean. The robot drives a
+    /// route around the furniture to it, then carries on freely. Returns
+    /// false, changing nothing else, when no route exists.
     @discardableResult
     func go(to target: HomePoint) -> Bool {
+        isAutoCleaning = false
         guard let points = route(to: target) else { return false }
+        follow(points)
+        return true
+    }
+
+    /// Sets the robot off along the route through `points`.
+    private func follow(_ points: [HomePoint]) {
         driving = .route(points)
         turnAmount = 0
         isSteering = false
         refreshTrail()
-        return true
+    }
+
+    /// The player pressed the auto clean button. Turned on, the robot drives
+    /// itself to every mess and then home, once any route it is already on
+    /// ends. Turned off, it drives on freely the way it is facing. Does
+    /// nothing while the robot sits on its dock.
+    func setAutoCleaning(_ isOn: Bool) {
+        guard isOn != isAutoCleaning, driving != .docked else { return }
+        isAutoCleaning = isOn
+        autoCleanTarget = nil
+        autoCleanMissed = []
+        letGo()
+        if !isOn {
+            driving = .free
+            refreshTrail()
+        }
     }
 
     /// The trip home: the robot drives to the spot in front of its dock,
@@ -1014,11 +1056,12 @@ final class HomeWorld {
         return true
     }
 
-    /// The player pressed the home button. Sends the robot home and returns
-    /// whether that started a trip: a press while it is already on its way,
+    /// The player pressed the home button, which ends auto clean. Sends the
+    /// robot home and returns whether that started a trip: a press while it is already on its way,
     /// docking or docked, or with no route to the dock, changes nothing.
     @discardableResult
     func pressHome() -> Bool {
+        isAutoCleaning = false
         switch driving {
         case .free, .route: return sendHome()
         case .home, .turningToDock, .backingIn, .docked: return false
@@ -1043,6 +1086,7 @@ final class HomeWorld {
         timeSinceLastPickUp += dt
         var remaining = dt * Self.driveSpeed
         cleanUnderRobot()
+        chooseAutoCleanRoute()
         while remaining > 0, driving != .docked {
             let step = min(remaining, Self.maxStep)
             remaining -= step
@@ -1062,6 +1106,60 @@ final class HomeWorld {
         } else {
             headHomeIfLeftAlone(for: dt)
         }
+    }
+
+    // MARK: - Auto clean
+
+    /// While auto clean is on and the robot is not on its way anywhere, sends
+    /// it to the mess left with the shortest route, or home when there is none
+    /// it can get to. While a spill is still shrinking away or a print still
+    /// lies under the robot, and nothing else is left, it just drives on.
+    private func chooseAutoCleanRoute() {
+        guard isAutoCleaning, driving == .free else { return }
+        if let target = autoCleanTarget, messes.contains(where: { $0.id == target }) {
+            autoCleanMissed.insert(target)
+        }
+        autoCleanTarget = nil
+        let waiting = restingMesses.filter { !printsUnderRobot.contains($0.id) && !autoCleanMissed.contains($0.id) }
+        if let nearest = shortestRoute(toAnyOf: waiting) {
+            autoCleanTarget = nearest.id
+            follow(nearest.points)
+        } else if spillAges.isEmpty, printsUnderRobot.isEmpty {
+            sendHome()
+        }
+    }
+
+    /// The shortest of the routes to `messes`, with the id of the mess it leads
+    /// to, or nil when none of them has one.
+    private func shortestRoute(toAnyOf messes: [Mess]) -> (id: Int, points: [HomePoint])? {
+        let nearestFirst = messes
+            .map { (mess: $0, distance: $0.position.distance(to: robotPosition)) }
+            .sorted { $0.distance < $1.distance }
+        var best: (id: Int, points: [HomePoint], length: Double)?
+        for (mess, distance) in nearestFirst {
+            // No route is shorter than the straight line, so nothing further
+            // off than this can beat the best so far.
+            if let best, distance >= best.length { break }
+            guard let route = routeAndLength(to: mess) else { continue }
+            if best.map({ route.length < $0.length }) ?? true {
+                best = (id: mess.id, points: route.points, length: route.length)
+            }
+        }
+        return best.map { (id: $0.id, points: $0.points) }
+    }
+
+    /// The route to `mess` and how long it is, all the way to the mess even
+    /// when the robot cannot stand right on it. Nil when there is no route, or
+    /// when it only leads to the other side of something solid.
+    private func routeAndLength(to mess: Mess) -> (points: [HomePoint], length: Double)? {
+        guard let points = route(to: mess.position) else { return nil }
+        var stops = [robotPosition] + points
+        if points.last != mess.position { stops.append(mess.position) }
+        let approach = stops[stops.count - 2]
+        guard approach.distance(to: mess.position) <= Self.robotRadius
+                || isClearLine(from: approach, to: mess.position) else { return nil }
+        let length = zip(stops, stops.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }
+        return (points, length)
     }
 
     // MARK: - The trail home
@@ -1165,6 +1263,7 @@ final class HomeWorld {
             robotPosition = plan.dockPosition
             driving = .docked
             dockedAge = 0
+            isAutoCleaning = false
         }
     }
 

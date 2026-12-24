@@ -72,8 +72,8 @@ enum MapTouch {
         return destination(in: world)
     }
 
-    /// The spot the teal ring marks: the end of the route the player sent the
-    /// robot on. Nil once the robot gets there, while it drives freely, and
+    /// The spot the teal ring marks: the end of the route the player or auto
+    /// clean sent the robot on. Nil once the robot gets there, while it drives freely, and
     /// while it heads home, since the dock itself marks that end.
     static func destination(in world: HomeWorld) -> HomePoint? {
         guard case .route(let points) = world.driving else { return nil }
