@@ -250,6 +250,7 @@ struct HomeAgainTests {
         #expect(ParcelReveal.spokenName(for: .room(.bedroom)) == "Bedroom")
         #expect(ParcelReveal.spokenName(for: .room(.loadingBay)) == "Loading bay")
         #expect(ParcelReveal.spokenName(for: .room(.aisles)) == "Aisles")
+        #expect(ParcelReveal.spokenName(for: .room(.racking)) == "Racking")
         #expect(ParcelReveal.spokenName(for: .colour(.white)) == "White")
         #expect(ParcelReveal.spokenName(for: .sticker(.star)) == "Star")
         #expect(ParcelReveal.spokenName(for: .sticker(.house)) == "House")

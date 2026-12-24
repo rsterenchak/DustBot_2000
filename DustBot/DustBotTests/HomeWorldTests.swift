@@ -243,18 +243,28 @@ struct HomeWorldTests {
             HomeWall(start: HomePoint(x: 300, y: 100), end: HomePoint(x: 300, y: 170)),
             HomeWall(start: HomePoint(x: 300, y: 360), end: HomePoint(x: 300, y: 430)),
         ])
-        #expect(Set(plan.furniture.map(\.kind)) == [.palletOfBoxes, .crateStack, .barrel, .shelfUnit])
-        #expect(plan.furniture.count == 9)
+        #expect(Set(plan.furniture.map(\.kind)) == [.palletOfBoxes, .crateStack, .barrel, .shelfUnit, .forklift])
+        #expect(plan.furniture.count == 15)
         #expect(plan.furniture.filter { $0.kind == .shelfUnit }.map(\.footprint) == [
             HomeRect(x: 410, y: 0, width: 44, height: 190),
             HomeRect(x: 560, y: 80, width: 44, height: 190),
             HomeRect(x: 710, y: 0, width: 44, height: 190),
+            HomeRect(x: 350, y: 270, width: 280, height: 44),
+            HomeRect(x: 836, y: 310, width: 44, height: 190),
+        ])
+        let racking = roomFrame(.racking, in: plan)
+        #expect(plan.furniture.filter { $0.kind != .shelfUnit && racking.contains($0.footprint.center) } == [
+            Furniture(kind: .forklift, footprint: HomeRect(x: 556, y: 372, width: 104, height: 56)),
+            Furniture(kind: .palletOfBoxes, footprint: HomeRect(x: 380, y: 448, width: 90, height: 60)),
+            Furniture(kind: .barrel, footprint: HomeRect(x: 750, y: 456, width: 40, height: 40)),
+            Furniture(kind: .barrel, footprint: HomeRect(x: 704, y: 464, width: 40, height: 40)),
         ])
         #expect(plan.dockPosition == HomePoint(x: 24, y: 470))
         #expect(plan.dockHeading == 0)
         #expect(plan.parcelPosition == HomePoint(x: 20, y: 425))
-        #expect(plan.messPositions.count == 24)
-        #expect(plan.spills == [Spill(centre: HomePoint(x: 110, y: 320), radius: 34)])
+        #expect(plan.messPositions.count == 38)
+        #expect(plan.spills == [Spill(centre: HomePoint(x: 110, y: 320), radius: 34),
+                                Spill(centre: HomePoint(x: 740, y: 396), radius: 28)])
         #expect(Place.warehouse.plan == plan)
         #expect(Place.home.plan == FloorPlan.standard)
         #expect(RoomKind.allCases.allSatisfy { $0.place.rooms.contains($0) })
@@ -322,11 +332,12 @@ struct HomeWorldTests {
             let f = piece.footprint
             let touched = (plan.walls + plan.doorways.map(\.span)).map(rect).filter { gap(f, $0) == 0 }
             if piece.kind == .shelfUnit {
-                // A shelf unit stands with one end right against a wall that
-                // runs across it, and reaches no further.
+                // A shelf unit stands with one side right against a wall, and
+                // reaches no further.
                 #expect(touched.count == 1, "the shelf unit at \(f.x), \(f.y) touches \(touched.count) walls")
                 for wall in touched {
-                    #expect(wall.height == 0 && (wall.minY == f.minY || wall.minY == f.maxY),
+                    #expect((wall.height == 0 && (wall.minY == f.minY || wall.minY == f.maxY))
+                            || (wall.width == 0 && (wall.minX == f.minX || wall.minX == f.maxX)),
                             "the shelf unit at \(f.x), \(f.y) runs through a wall")
                 }
             } else {
@@ -1506,10 +1517,12 @@ struct AislesTests {
     private let plan = FloorPlan.warehouse.opening(only: [.loadingBay, .aisles])
 
     private var aisles: HomeRect { plan.rooms.first { $0.kind == .aisles }!.frame }
-    private var shelves: [HomeRect] { plan.furniture.filter { $0.kind == .shelfUnit }.map(\.footprint) }
+    private var shelves: [HomeRect] {
+        plan.furniture.filter { $0.kind == .shelfUnit && aisles.contains($0.footprint.center) }.map(\.footprint)
+    }
     private var crumbs: [HomePoint] { plan.messPositions.filter(aisles.contains) }
 
-    private struct SeededGenerator: RandomNumberGenerator {
+    fileprivate struct SeededGenerator: RandomNumberGenerator {
         var state: UInt64
 
         mutating func next() -> UInt64 {
@@ -1521,9 +1534,9 @@ struct AislesTests {
         }
     }
 
-    /// Every spot on a grid `step` apart the robot can drive to from its dock,
-    /// one step along the grid at a time.
-    private func drivableSpots(step: Double) -> Set<HomePoint> {
+    /// Every spot on a grid `step` apart the robot can drive to from the dock
+    /// of `plan`, one step along the grid at a time.
+    fileprivate static func drivableSpots(in plan: FloorPlan, step: Double) -> Set<HomePoint> {
         let world = HomeWorld(plan: plan)
         var reached: Set<HomePoint> = [plan.dockPosition]
         var waiting = [plan.dockPosition]
@@ -1606,7 +1619,7 @@ struct AislesTests {
 
     @Test func everyScatterKeepsFifteenCrumbsInTheAislesWhereTheRobotCanGetThem() {
         let step = 4.0
-        let drivable = drivableSpots(step: step)
+        let drivable = Self.drivableSpots(in: plan, step: step)
         let world = HomeWorld(plan: plan)
         func isDrivable(_ spot: HomePoint) -> Bool {
             // The corners of the grid square round the spot.
@@ -1675,6 +1688,239 @@ struct AislesTests {
                 }
             }
         }
+    }
+}
+
+/// The warehouse's racking once it is earned: the racks along its walls, the
+/// parked forklift, the second spill and the crumbs round them.
+@MainActor
+struct RackingTests {
+
+    private let frame = 1.0 / 60
+    private let plan = FloorPlan.warehouse.opening(only: [.loadingBay, .aisles, .racking])
+
+    private var racking: HomeRect { plan.rooms.first { $0.kind == .racking }!.frame }
+    private var pieces: [Furniture] { plan.furniture.filter { racking.contains($0.footprint.center) } }
+    private var forklift: HomeRect { pieces.first { $0.kind == .forklift }!.footprint }
+    private var crumbs: [HomePoint] { plan.messPositions.filter(racking.contains) }
+    private var spill: Spill { plan.spills.first { racking.contains($0.centre) }! }
+
+    /// Open floor on each side of the forklift: above, right, below and left.
+    private var roundTheForklift: [HomePoint] {
+        let f = forklift
+        return [HomePoint(x: f.center.x, y: f.minY - 28), HomePoint(x: f.maxX + 24, y: f.center.y),
+                HomePoint(x: f.center.x, y: f.maxY + 40), HomePoint(x: f.minX - 40, y: f.center.y)]
+    }
+
+    private func distance(from piece: HomeRect, to point: HomePoint) -> Double {
+        piece.closestPoint(to: point).distance(to: point)
+    }
+
+    private func isInside(_ part: HomeRect, _ footprint: HomeRect) -> Bool {
+        part.width > 0 && part.height > 0 && part.minX >= footprint.minX && part.maxX <= footprint.maxX
+            && part.minY >= footprint.minY && part.maxY <= footprint.maxY
+    }
+
+    @Test func withEverythingEarnedNoDoorIsShut() {
+        #expect(plan == FloorPlan.warehouse)
+        #expect(plan.closedDoorways.isEmpty)
+        #expect(!HomeWorld(plan: plan).isBlocked(at: HomePoint(x: 300, y: 395)))
+    }
+
+    @Test func aRouteLeadsFromTheDockToEveryCrumbAndEachSideOfTheForklift() throws {
+        #expect(crumbs.count == 14)
+        let world = HomeWorld(plan: plan)
+        for spot in crumbs + roundTheForklift + [spill.centre] {
+            #expect(world.canReach(spot), "\(spot.x), \(spot.y) is out of reach")
+            let route = try #require(world.route(to: spot))
+            #expect(route.last == spot)
+        }
+        for spot in crumbs {
+            #expect(spot.distance(to: spill.centre) > spill.radius)
+        }
+    }
+
+    @Test func theRobotDrivesAllTheWayRoundTheForkliftAndHome() {
+        let world = HomeWorld(plan: plan)
+        world.driveOff()
+        var stayedClear = true
+        func tick() {
+            world.tick(dt: frame)
+            stayedClear = stayedClear && pieces.allSatisfy {
+                distance(from: $0.footprint, to: world.robotPosition) >= HomeWorld.robotRadius - 1e-9
+            }
+        }
+        for spot in roundTheForklift + [roundTheForklift[0]] {
+            #expect(world.go(to: spot))
+            var hasArrived = false
+            for _ in 0..<(60 * 60) where !hasArrived {
+                tick()
+                hasArrived = world.robotPosition.distance(to: spot) < 4
+            }
+            #expect(hasArrived, "never got to \(spot.x), \(spot.y)")
+        }
+        #expect(world.sendHome())
+        for _ in 0..<(60 * 60) where !world.isDocked { tick() }
+        #expect(world.isDocked)
+        #expect(stayedClear)
+    }
+
+    @Test func everyScatterKeepsFourteenCrumbsInTheRackingWhereTheRobotCanGetThem() {
+        // With the racking's crumbs alone, as the other rooms' take far longer
+        // to scatter than these.
+        let plan = FloorPlan(
+            size: plan.size, rooms: plan.rooms, walls: plan.walls, doorways: plan.doorways,
+            openRooms: plan.openRooms, furniture: plan.furniture,
+            dockPosition: plan.dockPosition, dockHeading: plan.dockHeading,
+            parcelPosition: plan.parcelPosition, messPositions: crumbs, spills: plan.spills
+        )
+        let step = 4.0
+        let drivable = AislesTests.drivableSpots(in: plan, step: step)
+        let world = HomeWorld(plan: plan)
+        func isDrivable(_ spot: HomePoint) -> Bool {
+            // The corners of the grid square round the spot.
+            let origin = plan.dockPosition
+            let left = origin.x + ((spot.x - origin.x) / step).rounded(.down) * step
+            let top = origin.y + ((spot.y - origin.y) / step).rounded(.down) * step
+            return !world.isBlocked(at: spot) && [(0.0, 0.0), (step, 0), (0, step), (step, step)].contains {
+                drivable.contains(HomePoint(x: left + $0.0, y: top + $0.1))
+            }
+        }
+        for seed in UInt64(0)..<50 {
+            var generator = AislesTests.SeededGenerator(state: seed)
+            let spots = plan.scatteringCrumbs(using: &generator).messPositions
+            #expect(spots.count == 14)
+            #expect(spots.allSatisfy(racking.contains), "seed \(seed): a crumb left the racking")
+            for spot in spots {
+                #expect(isDrivable(spot), "seed \(seed): \(spot.x), \(spot.y) is out of reach")
+                #expect(pieces.allSatisfy { distance(from: $0.footprint, to: spot) >= HomeWorld.robotRadius },
+                        "seed \(seed): \(spot.x), \(spot.y) is against the furniture")
+                #expect(spot.distance(to: spill.centre) > spill.radius, "seed \(seed): a crumb lies in the spill")
+            }
+        }
+    }
+
+    @Test func anAutoCleanCatchesEveryMessAndDocks() {
+        for seed in [nil, 1, 2] as [UInt64?] {
+            var fresh = plan
+            if let seed {
+                var generator = AislesTests.SeededGenerator(state: seed)
+                fresh = plan.scatteringCrumbs(using: &generator)
+            }
+            let world = HomeWorld(plan: fresh)
+            world.driveOff()
+            world.setAutoCleaning(true)
+            for _ in 0..<(60 * 300) where !world.isDocked { world.tick(dt: frame) }
+            #expect(world.isDocked)
+            #expect(world.isAllClean, "\(world.messes.count) left")
+        }
+    }
+
+    @Test func whileShutItHoldsNoMessAndNoSpill() {
+        let shut = FloorPlan.warehouse.opening(only: [.loadingBay, .aisles])
+        #expect(!shut.messPositions.contains(where: racking.contains))
+        #expect(shut.messPositions == Array(FloorPlan.warehouse.messPositions.prefix(24)))
+        #expect(shut.spills == [Spill(centre: HomePoint(x: 110, y: 320), radius: 34)])
+        #expect(HomeWorld(plan: shut).isBlocked(at: crumbs[0]))
+        #expect(HomeWorld(plan: shut).isBlocked(at: HomePoint(x: 300, y: 395)))
+    }
+
+    // MARK: - The spill
+
+    @Test func theSpillLaysPrintsAsTheLoadingBaysDoes() {
+        let world = HomeWorld(plan: plan)
+        // Up across its left edge, clear of its middle.
+        world.place(at: HomePoint(x: spill.centre.x - 20, y: spill.centre.y + 40), heading: -.pi / 2)
+        for _ in 0..<60 { world.tick(dt: frame) }
+        #expect(world.spillEntryCount == 1)
+        for _ in 0..<600 where world.areWheelsSticky { world.tick(dt: frame) }
+        #expect(world.printsLaidCount == 6)
+        #expect(world.messes.contains { $0.kind == .spill(radius: 28) })
+
+        // Over the middle it shrinks away, and is caught.
+        let caught = world.caughtCount
+        world.place(at: HomePoint(x: spill.centre.x, y: spill.centre.y - 40), heading: .pi / 2)
+        for _ in 0..<60 { world.tick(dt: frame) }
+        #expect(!world.messes.contains { $0.kind == .spill(radius: 28) })
+        #expect(world.caughtCount > caught)
+        #expect(world.spillEntryCount == 2)
+        // The loading bay's is still there.
+        #expect(world.messes.contains { $0.kind == .spill(radius: 34) })
+    }
+
+    @Test func theRobotGetsPastTheSpillAboveItAndToItsRight() {
+        let c = spill.centre, r = spill.radius
+        for piece in pieces { #expect(distance(from: piece.footprint, to: c) > r) }
+        let lanes = [(from: HomePoint(x: c.x - 60, y: c.y - r - 24), heading: 0.0, length: 110.0),
+                     (from: HomePoint(x: c.x + r + 24, y: c.y - 60), heading: Double.pi / 2, length: 70)]
+        for lane in lanes {
+            let world = HomeWorld(plan: plan)
+            world.place(at: lane.from, heading: lane.heading)
+            for _ in 0..<Int(lane.length) { world.tick(dt: frame) }
+            #expect(world.robotPosition.distance(to: lane.from) > lane.length - 1)
+            #expect(world.bumpCount == 0)
+            #expect(world.spillEntryCount == 0)
+        }
+    }
+
+    // MARK: - The parts of a rack and of the forklift
+
+    @Test func aUnitWiderThanDeepIsLaidOutAlongItsLength() {
+        let units = pieces.filter { $0.kind == .shelfUnit }.map(\.footprint)
+        #expect(units.map(ShelfUnitShape.runsAcross) == [true, false])
+        for unit in units {
+            let uprights = ShelfUnitShape.uprights(in: unit)
+            #expect(uprights.count == 6)
+            #expect(isInside(ShelfUnitShape.board(in: unit), unit))
+            for isUpper in [true, false] {
+                let boxes = ShelfUnitShape.boxes(in: unit, isUpper: isUpper)
+                #expect(boxes.count == 4)
+                #expect((boxes + uprights).allSatisfy { isInside($0, unit) })
+            }
+        }
+        // Three pairs of uprights along the wall, and the boxes in one row.
+        let rack = units[0]
+        #expect(Set(ShelfUnitShape.uprights(in: rack).map(\.x)) == [350, 488, 626])
+        #expect(Set(ShelfUnitShape.uprights(in: rack).map(\.y)) == [270, 310])
+        for isUpper in [true, false] {
+            let boxes = ShelfUnitShape.boxes(in: rack, isUpper: isUpper)
+            #expect(Set(boxes.map(\.y)) == [276] && Set(boxes.map(\.height)) == [32])
+            #expect(zip(boxes, boxes.dropFirst()).allSatisfy { $0.maxX < $1.minX })
+        }
+    }
+
+    /// Turned on its side, a unit is the same unit.
+    @Test func aUnitThatRunsAcrossIsOneThatRunsDownTurned() {
+        let down = HomeRect(x: 410, y: 0, width: 44, height: 190)
+        let across = HomeRect(x: 0, y: 410, width: 190, height: 44)
+        func turned(_ rects: [HomeRect]) -> [HomeRect] {
+            rects.map { HomeRect(x: $0.y, y: $0.x, width: $0.height, height: $0.width) }
+        }
+        #expect(ShelfUnitShape.uprights(in: across) == turned(ShelfUnitShape.uprights(in: down)))
+        for isUpper in [true, false] {
+            #expect(ShelfUnitShape.boxes(in: across, isUpper: isUpper)
+                    == turned(ShelfUnitShape.boxes(in: down, isUpper: isUpper)))
+        }
+        // The aisles' own units: uprights at both ends and the middle, and a
+        // column of boxes down the map.
+        #expect(ShelfUnitShape.uprights(in: down).map(\.y) == [0, 0, 93, 93, 186, 186])
+        #expect(ShelfUnitShape.boxes(in: down, isUpper: true).allSatisfy { $0.x == 416 && $0.width == 32 })
+    }
+
+    @Test func theForkliftsPartsLieInsideItWithTheForksInFront() {
+        let f = forklift
+        let forks = ForkliftShape.forks(in: f), rails = ForkliftShape.mastRails(in: f)
+        let body = ForkliftShape.body(in: f), seat = ForkliftShape.seat(in: f)
+        let weight = ForkliftShape.counterweight(in: f), wheels = ForkliftShape.wheels(in: f)
+        #expect(forks.count == 2 && rails.count == 2 && wheels.count == 4)
+        for part in forks + rails + wheels + [ForkliftShape.mastBar(in: f), body, weight, seat.cushion, seat.back] {
+            #expect(isInside(part, f))
+        }
+        #expect(isInside(weight, body) && isInside(seat.cushion, body) && isInside(seat.back, body))
+        #expect(forks.allSatisfy { $0.minX == f.minX && $0.maxX <= rails[0].minX })
+        #expect(rails.allSatisfy { $0.maxX <= body.minX })
+        #expect(seat.cushion.maxX <= seat.back.minX && seat.back.maxX <= weight.minX)
+        #expect(forks[0].maxY < forks[1].minY)
     }
 }
 
@@ -2317,7 +2563,7 @@ struct SpillTests {
     @Test func onlyTheWarehouseHasASpillAndOnlyWithItsZoneOpen() {
         #expect(FloorPlan.standard.spills.isEmpty)
         #expect(HomeWorld().messes.allSatisfy { $0.kind == .crumb })
-        #expect(bay.spills == FloorPlan.warehouse.spills)
+        #expect(bay.spills == [Spill(centre: HomePoint(x: 110, y: 320), radius: 34)])
         #expect(FloorPlan.warehouse.opening(only: [.aisles]).spills.isEmpty)
 
         let world = HomeWorld(plan: bay)

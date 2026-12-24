@@ -133,6 +133,8 @@ enum FurnitureKind: CaseIterable {
     case barrel
     /// A long steel shelf unit with cardboard boxes on its two boards.
     case shelfUnit
+    /// A parked forklift truck, its forks flat on the floor.
+    case forklift
 }
 
 /// A gap in a wall that leads into a room. While that room is closed a door
@@ -201,17 +203,23 @@ enum WheelPrint {
 }
 
 /// The parts of a shelf unit on the floor plan, the same in every view. A unit
-/// runs down the map: steel uprights in pairs at both ends and the middle, with
-/// a row of four boxes along each board, two in each half.
+/// runs along the longer side of its footprint: steel uprights in pairs at both
+/// ends and the middle, with a row of four boxes along each board, two in each
+/// half.
 enum ShelfUnitShape {
     /// How wide each upright is, each way.
     static let uprightSide = 4.0
 
+    /// Whether the unit on `footprint` runs across the map rather than down it.
+    static func runsAcross(_ footprint: HomeRect) -> Bool { footprint.width > footprint.height }
+
     /// The six uprights of the unit standing on `footprint`, against its edges.
     static func uprights(in footprint: HomeRect) -> [HomeRect] {
         let side = uprightSide
-        return [footprint.minY, footprint.center.y - side / 2, footprint.maxY - side].flatMap { y in
-            [footprint.minX, footprint.maxX - side].map { HomeRect(x: $0, y: y, width: side, height: side) }
+        return laidOut(in: footprint) { unit in
+            [unit.minY, unit.center.y - side / 2, unit.maxY - side].flatMap { y in
+                [unit.minX, unit.maxX - side].map { HomeRect(x: $0, y: y, width: side, height: side) }
+            }
         }
     }
 
@@ -222,20 +230,94 @@ enum ShelfUnitShape {
     }
 
     /// The boxes on the upper board, or on the lower one, from the top of the
-    /// map down. The long and the short ones lie the other way about below.
+    /// map down, or from its left on a unit that runs across. The long and the
+    /// short ones lie the other way about below.
     static func boxes(in footprint: HomeRect, isUpper: Bool) -> [HomeRect] {
         let gap = 3.0
         let inset = uprightSide + 2
-        // From one pair of uprights to the next, less the gaps.
-        let half = (footprint.height - 3 * uprightSide) / 2
-        let room = half - 3 * gap
         let firstShares = isUpper ? [0.56, 0.42] : [0.44, 0.58]
-        return firstShares.enumerated().flatMap { index, share -> [HomeRect] in
-            let top = footprint.minY + uprightSide + gap + Double(index) * (half + uprightSide)
-            let first = room * share
-            return [(top, first), (top + first + gap, room - first)].map { y, length in
-                HomeRect(x: footprint.minX + inset, y: y, width: footprint.width - 2 * inset, height: length)
+        return laidOut(in: footprint) { unit in
+            // From one pair of uprights to the next, less the gaps.
+            let half = (unit.height - 3 * uprightSide) / 2
+            let room = half - 3 * gap
+            return firstShares.enumerated().flatMap { index, share -> [HomeRect] in
+                let top = unit.minY + uprightSide + gap + Double(index) * (half + uprightSide)
+                let first = room * share
+                return [(top, first), (top + first + gap, room - first)].map { y, length in
+                    HomeRect(x: unit.minX + inset, y: y, width: unit.width - 2 * inset, height: length)
+                }
             }
+        }
+    }
+
+    /// The parts `layout` gives a unit running down the map, for the one on
+    /// `footprint`: turned on its side when that runs across.
+    private static func laidOut(in footprint: HomeRect, _ layout: (HomeRect) -> [HomeRect]) -> [HomeRect] {
+        guard runsAcross(footprint) else { return layout(footprint) }
+        return layout(onItsSide(footprint)).map { onItsSide($0) }
+    }
+
+    /// `rect` with its x and its y swapped. Done twice, it is itself again.
+    private static func onItsSide(_ rect: HomeRect) -> HomeRect {
+        HomeRect(x: rect.y, y: rect.x, width: rect.height, height: rect.width)
+    }
+}
+
+/// The parts of a parked forklift on the floor plan, the same in every view.
+/// It faces left on the map: its two forks, then the mast they ride on, then
+/// the body on four wheels with the seat in front of the counterweight. All of
+/// it lies inside its footprint.
+enum ForkliftShape {
+    /// How far the forks reach out in front of the mast.
+    static let forkLength = 40.0
+    /// How thick the mast is, front to back.
+    static let mastDepth = 6.0
+
+    /// The two forks, reaching to the front edge of `footprint`.
+    static func forks(in footprint: HomeRect) -> [HomeRect] {
+        let width = 8.0
+        return [-15.0, 7].map {
+            HomeRect(x: footprint.minX, y: footprint.center.y + $0, width: forkLength, height: width)
+        }
+    }
+
+    /// The two upright rails of the mast.
+    static func mastRails(in footprint: HomeRect) -> [HomeRect] {
+        [-20.0, 14].map {
+            HomeRect(x: footprint.minX + forkLength, y: footprint.center.y + $0, width: mastDepth, height: mastDepth)
+        }
+    }
+
+    /// The bars that cross from one rail of the mast to the other.
+    static func mastBar(in footprint: HomeRect) -> HomeRect {
+        HomeRect(x: footprint.minX + forkLength + 1, y: footprint.center.y - 14, width: mastDepth - 2, height: 28)
+    }
+
+    /// The body, from the mast to the back edge of `footprint`.
+    static func body(in footprint: HomeRect) -> HomeRect {
+        let front = footprint.minX + forkLength + mastDepth
+        return HomeRect(x: front, y: footprint.minY + 8, width: footprint.maxX - front, height: footprint.height - 16)
+    }
+
+    /// The counterweight standing on the back of the body.
+    static func counterweight(in footprint: HomeRect) -> HomeRect {
+        let body = body(in: footprint)
+        return HomeRect(x: body.maxX - 18, y: body.minY, width: 18, height: body.height)
+    }
+
+    /// The seat's cushion, and its back against the counterweight.
+    static func seat(in footprint: HomeRect) -> (cushion: HomeRect, back: HomeRect) {
+        let end = counterweight(in: footprint).minX
+        let y = footprint.center.y - 11
+        return (HomeRect(x: end - 22, y: y, width: 18, height: 22), HomeRect(x: end - 4, y: y, width: 4, height: 22))
+    }
+
+    /// The four wheels, standing out from the sides of the body.
+    static func wheels(in footprint: HomeRect) -> [HomeRect] {
+        let body = body(in: footprint)
+        let across = 20.0, width = 10.0
+        return [body.minX + 3, body.maxX - across - 3].flatMap { x in
+            [footprint.minY, footprint.maxY - width].map { HomeRect(x: x, y: $0, width: across, height: width) }
         }
     }
 }
@@ -378,7 +460,8 @@ struct FloorPlan: Equatable {
     /// doorway leads from the loading bay into each of the other zones, and
     /// the aisles and the racking have no way between them. Three shelf units
     /// stand in the aisles, open at the bottom, the top and the bottom again,
-    /// so the lanes between them zigzag.
+    /// so the lanes between them zigzag. Two more line the racking's top and
+    /// right walls, round a parked forklift in the middle of its floor.
     static let warehouse: FloorPlan = {
         let width = 880.0
         let height = 520.0
@@ -427,6 +510,13 @@ struct FloorPlan: Equatable {
                 Furniture(kind: .shelfUnit, footprint: HomeRect(x: 410, y: 0, width: 44, height: 190)),
                 Furniture(kind: .shelfUnit, footprint: HomeRect(x: 560, y: 80, width: 44, height: 190)),
                 Furniture(kind: .shelfUnit, footprint: HomeRect(x: 710, y: 0, width: 44, height: 190)),
+                // The racking.
+                Furniture(kind: .shelfUnit, footprint: HomeRect(x: 350, y: 270, width: 280, height: 44)),
+                Furniture(kind: .shelfUnit, footprint: HomeRect(x: 836, y: 310, width: 44, height: 190)),
+                Furniture(kind: .forklift, footprint: HomeRect(x: 556, y: 372, width: 104, height: 56)),
+                Furniture(kind: .palletOfBoxes, footprint: HomeRect(x: 380, y: 448, width: 90, height: 60)),
+                Furniture(kind: .barrel, footprint: HomeRect(x: 750, y: 456, width: 40, height: 40)),
+                Furniture(kind: .barrel, footprint: HomeRect(x: 704, y: 464, width: 40, height: 40)),
             ],
             dockPosition: HomePoint(x: 24, y: 470),
             dockHeading: 0,
@@ -448,9 +538,22 @@ struct FloorPlan: Equatable {
                 HomePoint(x: 650, y: 150), HomePoint(x: 662, y: 158), HomePoint(x: 646, y: 162),
                 // and up the far right one.
                 HomePoint(x: 820, y: 60), HomePoint(x: 832, y: 70),
+                // The racking: by the doorway, in front of the top rack,
+                HomePoint(x: 340, y: 388), HomePoint(x: 352, y: 398), HomePoint(x: 338, y: 402),
+                HomePoint(x: 440, y: 340), HomePoint(x: 452, y: 348), HomePoint(x: 438, y: 354),
+                // beside the forklift, between it and the pallet,
+                HomePoint(x: 600, y: 466), HomePoint(x: 612, y: 474), HomePoint(x: 598, y: 480),
+                HomePoint(x: 510, y: 440), HomePoint(x: 520, y: 450),
+                // and by the right rack.
+                HomePoint(x: 806, y: 380), HomePoint(x: 814, y: 392), HomePoint(x: 802, y: 396),
             ],
-            // Between the crates and the dock, with room to pass either side.
-            spills: [Spill(centre: HomePoint(x: 110, y: 320), radius: 34)]
+            spills: [
+                // Between the crates and the dock, with room to pass either side.
+                Spill(centre: HomePoint(x: 110, y: 320), radius: 34),
+                // Between the forklift and the right rack, with room to pass
+                // above it and to its right.
+                Spill(centre: HomePoint(x: 740, y: 396), radius: 28),
+            ]
         )
     }()
 

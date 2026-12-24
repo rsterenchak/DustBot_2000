@@ -154,7 +154,7 @@ struct CameraSceneTests {
 
     @Test func everyNewFurnitureKindHasSolidsInTheWarehouse() {
         let solids = CameraScene.solids(for: FloorPlan.warehouse)
-        for kind in [FurnitureKind.palletOfBoxes, .crateStack, .barrel, .shelfUnit] {
+        for kind in [FurnitureKind.palletOfBoxes, .crateStack, .barrel, .shelfUnit, .forklift] {
             #expect(solids.filter { $0.kind == .furniture(kind) }.count >= 2, "\(kind) is too plain")
         }
     }
@@ -208,7 +208,7 @@ struct CameraSceneTests {
         let plan = FloorPlan.warehouse
         let shelves = plan.furniture.filter { $0.kind == .shelfUnit }.map(\.footprint)
         let solids = CameraScene.solids(for: plan).filter { $0.kind == .furniture(.shelfUnit) }
-        #expect(shelves.count == 3)
+        #expect(shelves.count == 5)
         for shelf in shelves {
             let parts = solids.filter { shelf.contains($0.centre.onMap) }
             // Six uprights, two boards and four boxes on each.
@@ -228,7 +228,35 @@ struct CameraSceneTests {
                 })
             }
         }
-        #expect(solids.count == 3 * 16)
+        #expect(solids.count == 5 * 16)
+    }
+
+    @Test func theForkliftIsInsideItsFootprintWithATallMastAndForksOnTheFloor() throws {
+        let plan = FloorPlan.warehouse
+        let f = try #require(plan.furniture.first { $0.kind == .forklift }).footprint
+        let solids = CameraScene.solids(for: plan).filter { $0.kind == .furniture(.forklift) }
+        for solid in solids {
+            #expect(solid.bottom >= 0 && solid.top <= CameraScene.forkliftHeight + tolerance)
+            #expect(solid.floorCorners.allSatisfy {
+                $0.x >= f.minX - tolerance && $0.x <= f.maxX + tolerance
+                    && $0.y >= f.minY - tolerance && $0.y <= f.maxY + tolerance
+            })
+        }
+        func parts(_ hex: UInt32) -> [SceneSolid] { solids.filter { $0.colour == SceneColour(hex: hex) } }
+        let forks = parts(CameraScene.forkliftForkHex)
+        #expect(forks.count == 2)
+        #expect(forks.allSatisfy { $0.bottom == 0 && $0.top < 5 })
+        let mast = parts(CameraScene.forkliftMastHex)
+        #expect(mast.filter { $0.bottom == 0 && abs($0.top - 200) < tolerance }.count == 2)
+        let wheels = parts(CameraScene.forkliftWheelHex)
+        #expect(wheels.count == 4)
+        #expect(wheels.allSatisfy { abs($0.bottom) < tolerance })
+        #expect(parts(CameraScene.forkliftBodyHex).count == 1)
+        #expect(parts(CameraScene.forkliftSeatHex).count == 2)
+        // The mast stands in front of the body, the forks in front of it.
+        let body = try #require(parts(CameraScene.forkliftBodyHex).first)
+        #expect(mast.allSatisfy { $0.centre.x < body.centre.x })
+        #expect(forks.allSatisfy { fork in mast.allSatisfy { fork.centre.x < $0.centre.x } })
     }
 
     /// Wherever the robot can be in the loading bay, nothing standing at the
@@ -383,19 +411,21 @@ struct CameraSceneTests {
 
     @Test func theSpillIsAFlatPuddleInsideItsRadius() throws {
         let plan = FloorPlan.warehouse
-        let spill = try #require(plan.spills.first)
         let clusters = CameraScene.crumbClusters(for: HomeWorld(plan: plan).messes)
-        let puddle = try #require(clusters.last).crumbs
-        #expect(puddle.allSatisfy { $0.kind == .spill && $0.shape == .cylinder })
-        #expect(clusters.dropLast().allSatisfy { $0.crumbs.allSatisfy { $0.kind == .crumb } })
-        for solid in puddle {
-            #expect(solid.bottom >= -tolerance && solid.top <= 1)
-            #expect(solid.size.x == solid.size.z)
-            #expect(solid.centre.onMap.distance(to: spill.centre) + solid.size.x / 2 <= spill.radius + tolerance)
+        try #require(plan.spills.count == 2)
+        #expect(clusters.dropLast(2).allSatisfy { $0.crumbs.allSatisfy { $0.kind == .crumb } })
+        for (spill, cluster) in zip(plan.spills, clusters.suffix(2)) {
+            let puddle = cluster.crumbs
+            #expect(puddle.allSatisfy { $0.kind == .spill && $0.shape == .cylinder })
+            for solid in puddle {
+                #expect(solid.bottom >= -tolerance && solid.top <= 1)
+                #expect(solid.size.x == solid.size.z)
+                #expect(solid.centre.onMap.distance(to: spill.centre) + solid.size.x / 2 <= spill.radius + tolerance)
+            }
+            // The puddle itself fills the spill.
+            #expect(puddle.contains { $0.centre.onMap == spill.centre && $0.size.x == 2 * spill.radius
+                && $0.colour == SceneColour(hex: CameraScene.spillHex) })
         }
-        // The puddle itself fills the spill.
-        #expect(puddle.contains { $0.centre.onMap == spill.centre && $0.size.x == 2 * spill.radius
-            && $0.colour == SceneColour(hex: CameraScene.spillHex) })
     }
 
     @Test(arguments: [0, 0.7, Double.pi / 2, -2.4])
@@ -887,6 +917,36 @@ struct FollowCameraTests {
         }
     }
 
+    @Test(arguments: headings)
+    func inTheRackingItStaysOutOfTheForkliftAndTheRacks(heading: Double) throws {
+        let plan = FloorPlan.warehouse
+        let world = HomeWorld(plan: plan)
+        let footprints = plan.furniture.map(\.footprint)
+        let forklift = try #require(plan.furniture.first { $0.kind == .forklift }).footprint
+        // Right up against the forklift all the way round, and a little out.
+        var spots: [HomePoint] = []
+        for gap in [16.0, 26] {
+            for x in stride(from: forklift.minX, through: forklift.maxX, by: 26) {
+                spots += [HomePoint(x: x, y: forklift.minY - gap), HomePoint(x: x, y: forklift.maxY + gap)]
+            }
+            for y in stride(from: forklift.minY, through: forklift.maxY, by: 14) {
+                spots += [HomePoint(x: forklift.minX - gap, y: y), HomePoint(x: forklift.maxX + gap, y: y)]
+            }
+        }
+        // Along the racks on the top wall and the right one.
+        spots += stride(from: 350.0, through: 630, by: 40).map { HomePoint(x: $0, y: 330) }
+        spots += stride(from: 310.0, through: 500, by: 38).map { HomePoint(x: 820, y: $0) }
+        for robot in spots {
+            #expect(!world.isBlocked(at: robot), "\(robot.x), \(robot.y) is no open floor")
+            let camera = followPose(robot: robot, heading: heading, in: plan).position.onMap
+            for step in 0...40 {
+                let point = robot + (camera - robot) * (Double(step) / 40)
+                #expect(!footprints.contains { $0.closestPoint(to: point).distance(to: point) < CameraScene.nearReach - 1e-9 },
+                        "robot at \(robot.x), \(robot.y): something is in the way")
+            }
+        }
+    }
+
     /// Turning on the spot just past a doorway swings the camera past the end
     /// of the wall, where the way back changes from long to short.
     @Test func theCameraGlidesInRatherThanJumpingAsTheViewSwingsPastAWallsEnd() {
@@ -1134,6 +1194,18 @@ struct AutoCleanFilmTests {
             #expect(kind(film) == (time.truncatingRemainder(dividingBy: 10) < 6 ? "follow" : "eye"), "at \(time) s")
         }
         #expect(RoomKind.allCases.filter { !AutoCleanFilm.hasCornerShot(in: $0) } == [.aisles])
+    }
+
+    @Test func theRackingKeepsItsCornerShot() throws {
+        let plan = FloorPlan.warehouse
+        let racking = try #require(plan.rooms.first { $0.kind == .racking })
+        let robot = HomePoint(x: 510, y: 400)
+        #expect(AutoCleanFilm.hasCornerShot(in: .racking))
+        var film = AutoCleanFilm()
+        for time in [0.0, 6] {
+            film.advance(to: time, robot: robot, isOnTripHome: false, elapsed: frame, reduceMotion: false, in: plan)
+        }
+        #expect(film.shot == .corner(room: .racking, spot: CameraScene.farthestCorner(of: racking, from: robot)))
     }
 
     @Test func drivingIntoTheAislesEndsACornerShotOfTheLoadingBay() {
