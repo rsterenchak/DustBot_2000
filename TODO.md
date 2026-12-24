@@ -472,3 +472,16 @@
   - Out of scope: no new buttons and no way to pick a shot by hand. No change to how the robot drives, to sounds or to haptics. No numbers, timers or text on screen.
   - Implementation notes: keep the rule and the corner pose in DustBot/DustBot/CameraScene.swift as pure Swift with no RealityKit import, taking the time auto clean has been running as a plain value so tests can step it; DustBot/DustBot/CameraView.swift only asks which shot and pose to show each frame. Add to DustBot/DustBotTests/CameraSceneTests.swift: the shot at each moment of one full round and the start of the next; a room change during a corner shot gives the follow shot; the trip home gives the follow shot; for every room of `FloorPlan.standard` and the warehouse plan and a robot at several spots in it, the corner pose is inside that room, at least `nearReach` from every wall, below `wallHeight`, and its forward direction points at the robot. Do not render the app during the run.
   <!-- id: 746f176f-fb5d-439f-aadb-12bb7a2d4344 -->
+
+- [ ] **[LOW]** Move the auto clean button next to the pause button
+  - Type: feature
+  - Description: In the Camera view the auto clean button sits a long way right of the pause button, because `CleanButtonsLayout.autoFrame` in DustBot/DustBot/CameraControls.swift places it past the home button's place and its widest pulse ring. That gap is empty for nearly the whole clean, since the home button only shows once no mess is left. Move the auto clean button so it sits right beside the pause button.
+  - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
+  - Behavior: `autoFrame` starts about 10 points right of the pause button's right edge and stays level with it, the same size as now. The home button's place does not move, so the auto clean button's place now overlaps the home button's place and rings. That is safe because the two never show together: `HomeWorld.isAutoButtonShowing` is true only while mess is left and `HomeWorld.isHomeButtonShowing` only once none is. When the last mess is caught the auto clean button fades out as it does today and the home button pops in over that spot. The row's `size` still covers the home button. The Map view, which has no auto clean button, is unchanged.
+  - Acceptance criteria:
+    - During a clean the play button sits right beside the pause button with a small even gap and never touches it.
+    - When the last mess is caught the play button goes and the home button pops in where it does today, with its rings clear of the pause button.
+    - Pressing play, pause and home each still does what it does today.
+    - The Map view's buttons have not moved.
+  - Implementation notes: in DustBot/DustBotTests/CameraControlsTests.swift replace the check that the auto clean button clears the home button's widest ring with checks that it sits within 12 points of the pause button without overlapping it and that the row's size still contains the home button. Add a check in DustBot/DustBotTests/HomeWorldTests.swift only if none exists already that the two buttons' showing flags are never both true. Do not render the app during the run.
+  <!-- id: 5e0defa1-15f3-4aec-bf16-c6df63a13b7b -->
