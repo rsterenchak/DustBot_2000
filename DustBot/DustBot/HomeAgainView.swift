@@ -223,7 +223,8 @@ struct ParcelReveal: Equatable {
         }
     }
 
-    private static func symbol(for sticker: Sticker) -> String {
+    /// The name of the picture symbol a sticker is drawn with.
+    static func symbol(for sticker: Sticker) -> String {
         switch sticker {
         case .star: "star.fill"
         case .heart: "heart.fill"
@@ -724,13 +725,19 @@ struct HomeAgainView: View {
 // MARK: - Sound
 
 /// The sound of a parcel opening: the pop, felt as a firm thump too, then the
-/// reward's name spoken in the voice the Build bench uses for part names.
+/// reward's name spoken in the voice the Build bench uses for part names. The
+/// Shelf speaks the names of what is on it the same way.
 final class RevealAudio {
     private let speech = AVSpeechSynthesizer()
 
     func reveal(_ name: String) {
         GameAudio.shared.playPop()
         GameHaptics.shared.play(.parcelOpen)
+        say(name)
+    }
+
+    /// Speaks `name`, cutting short any name still being spoken.
+    func say(_ name: String) {
         let utterance = AVSpeechUtterance(string: name)
         utterance.preUtteranceDelay = 0.25
         speech.stopSpeaking(at: .immediate)
@@ -853,16 +860,8 @@ private struct RewardCard: View {
     private func content(side: CGFloat) -> some View {
         switch picture {
         case .room(let kind):
-            Canvas { context, size in
-                let plan = kind.place.plan
-                guard let room = plan.rooms.first(where: { $0.kind == kind }) else { return }
-                let scale = min(size.width / room.frame.width, size.height / room.frame.height)
-                context.translateBy(x: (size.width - room.frame.width * scale) / 2,
-                                    y: (size.height - room.frame.height * scale) / 2)
-                context.scaleBy(x: scale, y: scale)
-                MapArt.drawRoom(kind, of: plan, in: context)
-            }
-            .frame(width: side, height: side)
+            RoomPicture(kind: kind)
+                .frame(width: side, height: side)
         case .robot(let shape, let colour):
             Canvas { context, size in
                 context.scaleBy(x: size.width / 300, y: size.height / 300)
@@ -876,6 +875,24 @@ private struct RewardCard: View {
                 .scaledToFit()
                 .foregroundStyle(Color.accentTeal)
                 .frame(width: side * 0.8, height: side * 0.8)
+        }
+    }
+}
+
+/// One room from above, as the Map view draws it, as large as fits and centred
+/// in whatever space it is given. Shown on Home again's card and on the Shelf.
+struct RoomPicture: View {
+    let kind: RoomKind
+
+    var body: some View {
+        Canvas { context, size in
+            let plan = kind.place.plan
+            guard let room = plan.rooms.first(where: { $0.kind == kind }) else { return }
+            let scale = min(size.width / room.frame.width, size.height / room.frame.height)
+            context.translateBy(x: (size.width - room.frame.width * scale) / 2,
+                                y: (size.height - room.frame.height * scale) / 2)
+            context.scaleBy(x: scale, y: scale)
+            MapArt.drawRoom(kind, of: plan, in: context)
         }
     }
 }

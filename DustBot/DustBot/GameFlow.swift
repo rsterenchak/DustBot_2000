@@ -12,6 +12,8 @@ enum GameScreen: Equatable {
     case entrance
     case buildBench
     case dock
+    /// Everything collected, a side trip from the Dock.
+    case shelf
     case camera
     case map
     case homeAgain
@@ -22,9 +24,10 @@ enum GameScreen: Equatable {
 /// The app opens on the entrance, whose play button leads to the Build bench.
 /// One play then runs Build bench → Dock → Camera view (with the Map view a toggle
 /// away) → Home again → Build bench. A clean can also be left part-way, from
-/// the Camera view or the Map view back to the Dock. Each method moves on only
-/// from the screen it belongs to; called from anywhere else it does nothing, so
-/// a stray tap can never jump the player into the middle of the loop.
+/// the Camera view or the Map view back to the Dock. The Shelf opens from the
+/// Dock and leads only back to it. Each method moves on only from the screen it
+/// belongs to; called from anywhere else it does nothing, so a stray tap can
+/// never jump the player into the middle of the loop.
 @Observable
 final class GameFlow {
     private(set) var screen: GameScreen
@@ -47,6 +50,16 @@ final class GameFlow {
     /// The start button on the dock sends the robot off to clean.
     func start() {
         move(from: [.dock], to: .camera)
+    }
+
+    /// The shelf button on the dock shows everything collected.
+    func openShelf() {
+        move(from: [.dock], to: .shelf)
+    }
+
+    /// The Shelf's back button returns to the dock.
+    func closeShelf() {
+        move(from: [.shelf], to: .dock)
     }
 
     /// Swaps the camera view for the overhead map.

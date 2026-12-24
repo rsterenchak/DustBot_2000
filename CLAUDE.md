@@ -74,7 +74,7 @@ The in-app Claude assistant's chat (Sonnet) gets context through three distinct 
 App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift type that holds its rules and can be tested without a screen, and a SwiftUI view that only draws.
 
 **The game's rules (no drawing)**
-- `DustBot/DustBot/GameFlow.swift` — which screen is showing and the only moves between screens: entrance → Build bench → Dock → Camera view ⇄ Map view → Home again → Build bench, plus Camera view or Map view → Dock for a clean left part-way from the pause screen. Every screen change goes through here.
+- `DustBot/DustBot/GameFlow.swift` — which screen is showing and the only moves between screens: entrance → Build bench → Dock → Camera view ⇄ Map view → Home again → Build bench, plus Camera view or Map view → Dock for a clean left part-way from the pause screen, and Dock ⇄ Shelf. Every screen change goes through here.
 - `DustBot/DustBot/HomeWorld.swift` — the home and the robot in it: `FloorPlan` (rooms, walls, doorways, closed doors, furniture, dock, mess), driving, bump-and-turn, running along walls while steered, route finding, cleaning, the trip home and the leftover-mess hint. The Camera view, Map view and mini map all read this one model; `FloorPlan.standard` is the only place the home's geometry is written down.
 - `DustBot/DustBot/RobotCatalog.swift` — the three robot models: body outline, parts and where each part's outline sits.
 - `DustBot/DustBot/Collection.swift` — what the player owns and has selected (models, colours, rooms, stickers), the reward order, and saving to a JSON file. Old saves must keep loading.
@@ -86,6 +86,7 @@ App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift 
 - `DustBot/DustBot/EntranceView.swift` — the entrance with the play button; `EntranceLayout` places everything by screen size.
 - `DustBot/DustBot/BuildBenchView.swift` — the Build bench: dragging parts onto outlines, the spoken part names.
 - `DustBot/DustBot/DockView.swift` — the Dock and its one start button; also `DockArt` and `RobotTopArt`, the floor and the robot from above that other screens reuse.
+- `DustBot/DustBot/ShelfView.swift` — the Shelf, everything collected on three boards, where touching an owned robot, colour or room picks it; `ShelfContents` holds what it shows and `ShelfLayout` where each thing sits.
 - `DustBot/DustBot/CameraView.swift` — turns `CameraScene` into RealityKit entities in a `RealityView` with a virtual camera.
 - `DustBot/DustBot/CameraControls.swift` — the Camera view's thumb stick (`ThumbStick` holds its maths), home button, mini map and bumper.
 - `DustBot/DustBot/MapView.swift` — the home from above with touch-to-send; `MapLayout` and `MapTouch` hold the screen-to-home maths, `MapArt` the drawing.

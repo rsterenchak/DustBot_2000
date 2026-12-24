@@ -14,6 +14,8 @@ struct GameFlowTests {
         ("play", { $0.play() }),
         ("finishBuild", { $0.finishBuild() }),
         ("start", { $0.start() }),
+        ("openShelf", { $0.openShelf() }),
+        ("closeShelf", { $0.closeShelf() }),
         ("showMap", { $0.showMap() }),
         ("showCamera", { $0.showCamera() }),
         ("returnHome", { $0.returnHome() }),
@@ -26,7 +28,8 @@ struct GameFlowTests {
     private static let table: [GameScreen: [String: GameScreen]] = [
         .entrance: ["play": .buildBench],
         .buildBench: ["finishBuild": .dock],
-        .dock: ["start": .camera],
+        .dock: ["start": .camera, "openShelf": .shelf],
+        .shelf: ["closeShelf": .dock],
         .camera: ["showMap": .map, "returnHome": .homeAgain, "backToDock": .dock],
         .map: ["showCamera": .camera, "returnHome": .homeAgain, "backToDock": .dock],
         .homeAgain: ["finishClean": .buildBench],
@@ -91,6 +94,27 @@ struct GameFlowTests {
         #expect(flow.screen == .dock)
     }
 
+    @Test func theShelfOpensFromTheDockAndGoesBackToItReadyToStart() {
+        let flow = GameFlow(screen: .dock)
+        flow.openShelf()
+        #expect(flow.screen == .shelf)
+        flow.start()
+        #expect(flow.screen == .shelf)
+        flow.closeShelf()
+        #expect(flow.screen == .dock)
+        flow.start()
+        #expect(flow.screen == .camera)
+    }
+
+    @Test(arguments: [GameScreen.entrance, .buildBench, .camera, .map, .homeAgain])
+    func neitherShelfMoveWorksFromAnyOtherScreen(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        flow.openShelf()
+        #expect(flow.screen == screen)
+        flow.closeShelf()
+        #expect(flow.screen == screen)
+    }
+
     @Test func returnHomeWorksFromTheMap() {
         let flow = GameFlow(screen: .map)
         flow.returnHome()
@@ -106,7 +130,7 @@ struct GameFlowTests {
         #expect(flow.screen == .camera)
     }
 
-    @Test(arguments: [GameScreen.entrance, .buildBench, .dock, .homeAgain])
+    @Test(arguments: [GameScreen.entrance, .buildBench, .dock, .shelf, .homeAgain])
     func leavingACleanDoesNothingAwayFromTheCleaningScreens(screen: GameScreen) {
         let flow = GameFlow(screen: screen)
         flow.backToDock()

@@ -73,11 +73,11 @@ struct DockChoices: Equatable {
 
 /// Where everything on the Dock sits for a screen size: the robot against its
 /// dock on the left, the start button on the right, the colour dots in one
-/// row under the robot and the place tiles side by side above the start
-/// button.
+/// row under the robot, the place tiles side by side above the start button
+/// and the shelf button in the top left corner, in the space beside the dock.
 ///
 /// With no dots and no tiles the robot and the start button sit exactly as
-/// they always have. Dots and tiles each give a touch area of at least
+/// they always have. Every control gives a touch area of at least
 /// `minimumTouch` points.
 struct DockLayout: Equatable {
     static let minimumTouch: CGFloat = 44
@@ -94,6 +94,8 @@ struct DockLayout: Equatable {
     /// The charging dock, against the robot's left side.
     let dockFrame: CGRect
     let startFrame: CGRect
+    /// The round button that opens the Shelf.
+    let shelfFrame: CGRect
     /// The touch area of each colour dot, left to right.
     let colourFrames: [CGRect]
     /// Each place tile, left to right.
@@ -127,6 +129,9 @@ struct DockLayout: Equatable {
                             width: robotSize, height: robotSize)
         dockFrame = CGRect(x: robotCentreX - robotSize * 0.74, y: robotCentreY - robotSize * 0.55,
                            width: robotSize * 0.3, height: robotSize * 1.1)
+
+        let shelfSide = max(Self.minimumTouch, min(72, height * 0.17, dockFrame.minX - gap - margin))
+        shelfFrame = CGRect(x: margin, y: margin, width: shelfSide, height: shelfSide)
 
         // The tiles sit above the button, the two together centred on the
         // screen's height, and kept off the screen's right edge.
@@ -183,17 +188,21 @@ struct DockLayout: Equatable {
 /// teal ring moves to it; the robot is repainted at once, and the place is
 /// where the next clean happens.
 ///
+/// A smaller frosted button in the top left corner, with a picture of a shelf,
+/// runs `onShowShelf`.
+///
 /// Pressing start plays the rev-up while the robot shakes and glows teal, then
 /// the robot drives off the right of the screen and `onStart` runs. The
 /// running hum takes over from the rev-up before the robot leaves the dock.
-/// While it revs the dots and plans fade with the start button and take no
-/// touches.
+/// While it revs the dots, plans and shelf button fade with the start button
+/// and take no touches.
 struct DockView: View {
     let model: RobotModel
     let colour: RobotColour
     var choices = DockChoices(.starting)
     var onPickColour: (RobotColour) -> Void = { _ in }
     var onPickPlace: (Place) -> Void = { _ in }
+    var onShowShelf: () -> Void = {}
     let onStart: () -> Void
 
     @State private var launch = DockLaunch()
@@ -219,6 +228,12 @@ struct DockView: View {
                 ForEach(Array(choices.colours.enumerated()), id: \.element.colour) { index, choice in
                     colourDot(choice, frame: layout.colourFrames[index], diameter: layout.dotDiameter)
                 }
+                FrostedRoundButton(size: layout.shelfFrame.width, spokenLabel: "Shelf", action: showShelf) {
+                    ShelfGlyph()
+                        .frame(width: layout.shelfFrame.width * 0.48, height: layout.shelfFrame.width * 0.48)
+                }
+                .choiceFade(launch.isRevving)
+                .position(x: layout.shelfFrame.midX, y: layout.shelfFrame.midY)
                 dockedRobot(size: layout.robotFrame.width, screenWidth: geometry.size.width)
                     .frame(width: docked.width, height: docked.height)
                     .position(x: docked.midX, y: docked.midY)
@@ -378,6 +393,13 @@ struct DockView: View {
         withAnimation(.easeOut(duration: 0.2)) { choose() }
     }
 
+    private func showShelf() {
+        guard !launch.isRevving else { return }
+        GameAudio.shared.playClick()
+        GameHaptics.shared.play(.choicePicked)
+        onShowShelf()
+    }
+
     private func press() {
         guard launch.press() else { return }
         revStarted = .now
@@ -453,8 +475,9 @@ enum RobotTopArt {
         )
     }
 
-    /// The body's outline from above, pulled in by `inset` on every side.
-    private static func outline(_ shape: BodyShape, inset: CGFloat) -> Path {
+    /// The body's outline from above, pulled in by `inset` on every side, or
+    /// pushed out by a negative one.
+    static func outline(_ shape: BodyShape, inset: CGFloat) -> Path {
         switch shape {
         case .round:
             return Path(ellipseIn: CGRect(x: 8, y: 8, width: 284, height: 284).insetBy(dx: inset, dy: inset))
@@ -503,8 +526,8 @@ extension RobotColour {
 }
 
 private extension View {
-    /// Fades a dot or tile and stops its touches while the robot revs, as the
-    /// start button fades.
+    /// Fades a dot, tile or the shelf button and stops its touches while the
+    /// robot revs, as the start button fades.
     func choiceFade(_ isRevving: Bool) -> some View {
         opacity(isRevving ? 0.45 : 1)
             .allowsHitTesting(!isRevving)

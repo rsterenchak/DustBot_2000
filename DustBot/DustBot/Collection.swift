@@ -260,6 +260,14 @@ final class PlayerCollection {
     /// there from the next play on. Any other room or a sticker changes no
     /// selection.
     func selectEarned(_ reward: Reward) {
+        selectOwned(reward)
+    }
+
+    /// Picks something on the Shelf for the next play: a model, a colour, or
+    /// for a room the place it is part of. Ignored unless it is owned. A
+    /// sticker changes no selection.
+    func selectOwned(_ reward: Reward) {
+        guard owns(reward) else { return }
         switch reward {
         case .model(let id): selectModel(id)
         case .colour(let colour): selectColour(colour)

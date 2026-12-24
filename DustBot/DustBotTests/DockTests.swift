@@ -156,4 +156,21 @@ struct DockLayoutTests {
             }
         }
     }
+
+    @Test(arguments: screens + [CGSize(width: 667, height: 375), CGSize(width: 712, height: 354),
+                                CGSize(width: 1024, height: 768), CGSize(width: 1366, height: 1024)])
+    func theShelfButtonIsInTheTopLeftClearOfEverythingElse(size: CGSize) {
+        let screen = CGRect(origin: .zero, size: size)
+        for (colours, places) in [(0, 0), (2, 0), (6, 0), (0, 2), (6, 2)] {
+            let layout = DockLayout(size: size, colourCount: colours, placeCount: places)
+            let shelf = layout.shelfFrame
+            #expect(screen.contains(shelf))
+            #expect(shelf.width >= DockLayout.minimumTouch && shelf.height >= DockLayout.minimumTouch)
+            #expect(shelf.maxX < layout.dockedRobotFrame.minX)
+            #expect(shelf.maxY < size.height / 2)
+            for frame in [layout.dockedRobotFrame, layout.startFrame] + layout.colourFrames + layout.placeFrames {
+                #expect(!shelf.intersects(frame), "\(shelf) overlaps \(frame) on \(size)")
+            }
+        }
+    }
 }
