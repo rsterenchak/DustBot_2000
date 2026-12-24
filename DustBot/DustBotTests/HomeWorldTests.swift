@@ -3349,3 +3349,173 @@ struct AutoCleanTests {
         #expect(!world.isAutoButtonShowing)
     }
 }
+
+/// The wet stripe a mopping robot leaves behind it.
+@MainActor
+struct MoppingTests {
+
+    private let frame = 1.0 / 60
+
+    private var bay: FloorPlan { FloorPlan.warehouse.opening(only: [.loadingBay]) }
+
+    private func run(_ world: HomeWorld, for seconds: Double) {
+        for _ in 0..<Int((seconds / frame).rounded()) { world.tick(dt: frame) }
+    }
+
+    // MARK: - Laying it
+
+    @Test func aRobotDrivingOffItsDockLeavesAStripeReachingItsBack() throws {
+        let world = HomeWorld(mops: true)
+        #expect(world.wetPatches.isEmpty)
+        run(world, for: 1)
+        #expect(world.wetPatches.isEmpty, "a docked robot lays nothing")
+
+        world.driveOff()
+        run(world, for: 1)
+        #expect(abs(world.robotPosition.distance(to: world.plan.dockPosition) - 60) < 1e-6)
+        let ahead = HomePoint(angle: world.plan.dockHeading)
+        // One on the dock and one every 12 until the robot is still over them.
+        #expect(world.wetPatches.count == 4)
+        for (index, patch) in world.wetPatches.enumerated() {
+            let spot = world.plan.dockPosition + ahead * (HomeWorld.wetPatchSpacing * Double(index))
+            #expect(patch.position.distance(to: spot) < 1e-6)
+            #expect(patch.heading == world.plan.dockHeading)
+            #expect(patch.wetness > 0 && patch.wetness <= 1)
+        }
+        let newest = try #require(world.wetPatches.last)
+        let back = world.robotPosition - ahead * HomeWorld.robotRadius
+        #expect(newest.position.distance(to: back) < HomeWorld.wetPatchSpacing)
+        #expect(HomeWorld.wetPatchLength > HomeWorld.wetPatchSpacing)
+    }
+
+    @Test func aPatchIsLaidAsTheRobotsBackLeavesTheSpot() {
+        let world = HomeWorld(mops: true)
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        run(world, for: 0.25)
+        #expect(world.wetPatches.isEmpty)
+        run(world, for: 0.05)
+        #expect(world.wetPatches.map(\.position) == [HomePoint(x: 60, y: 210)])
+    }
+
+    @Test func aLongFrameLaysTheSamePatchesAsManyShortOnes() {
+        let short = HomeWorld(mops: true), long = HomeWorld(mops: true)
+        for world in [short, long] { world.driveOff() }
+        run(short, for: 1)
+        long.tick(dt: 1)
+        #expect(short.wetPatches.count == long.wetPatches.count)
+        #expect(zip(short.wetPatches, long.wetPatches).allSatisfy { $0.position.distance(to: $1.position) < 1e-6 })
+    }
+
+    @Test func bumpsLeaveNoGapInTheStripeAndNoPatchInAWall() {
+        let world = HomeWorld(mops: true)
+        world.place(at: HomePoint(x: 60, y: 210), heading: .pi)
+        for _ in 0..<(60 * 10) {
+            world.tick(dt: frame)
+            for (a, b) in zip(world.wetPatches, world.wetPatches.dropFirst()) {
+                #expect(a.position.distance(to: b.position) <= HomeWorld.wetPatchSpacing + 1e-6)
+            }
+            #expect(world.wetPatches.allSatisfy { !world.isBlocked(at: $0.position) })
+        }
+        #expect(world.bumpCount > 0)
+        // No corner of a patch lies beyond the floor under the robot.
+        let corner = HomePoint(x: HomeWorld.wetPatchLength, y: HomeWorld.wetPatchWidth).length / 2
+        #expect(corner <= HomeWorld.robotRadius)
+    }
+
+    @Test func turningInFrontOfTheDockLaysNothingAndDockingEndsTheStripe() {
+        let world = HomeWorld(mops: true)
+        world.place(at: world.plan.dockApproach + HomePoint(angle: world.plan.dockHeading) * 40,
+                    heading: world.plan.dockHeading)
+        run(world, for: 0.5)
+        #expect(world.pressHome())
+        for _ in 0..<(60 * 30) where world.driving != .turningToDock { world.tick(dt: frame) }
+        #expect(world.driving == .turningToDock)
+        let newest = world.wetPatches.last?.id
+        #expect(newest != nil)
+        world.tick(dt: frame)
+        while world.driving == .turningToDock {
+            #expect(world.wetPatches.last?.id == newest)
+            world.tick(dt: frame)
+        }
+        for _ in 0..<(60 * 5) where !world.isDocked { world.tick(dt: frame) }
+        #expect(world.isDocked)
+        #expect(world.wetPatches.isEmpty)
+        run(world, for: 1)
+        #expect(world.wetPatches.isEmpty)
+    }
+
+    // MARK: - Drying
+
+    @Test func aPatchOnlyDriesAndIsGoneAfterSixSecondsOfDriving() {
+        let world = HomeWorld(mops: true)
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        var wetness: [Int: Double] = [:]
+        var framesSeen: [Int: Int] = [:]
+        for _ in 0..<(60 * 10) {
+            world.tick(dt: frame)
+            for patch in world.wetPatches {
+                #expect(patch.wetness > 0 && patch.wetness <= 1)
+                if let before = wetness[patch.id] { #expect(patch.wetness < before) }
+                wetness[patch.id] = patch.wetness
+                framesSeen[patch.id, default: 0] += 1
+            }
+        }
+        let wet = Set(world.wetPatches.map(\.id))
+        let dried = framesSeen.filter { !wet.contains($0.key) }
+        #expect(dried.count > 10)
+        for (id, frames) in dried {
+            #expect(abs(Double(frames) * frame - 6) <= 1.5 * frame, "patch \(id) lasted \(frames) frames")
+        }
+        // Never more than six seconds' worth at once.
+        #expect(Double(wet.count) <= HomeWorld.wetPatchLifetime * HomeWorld.driveSpeed / HomeWorld.wetPatchSpacing + 1)
+    }
+
+    @Test func aPausedCleanHoldsTheStripeStill() {
+        let world = HomeWorld(mops: true)
+        world.driveOff()
+        run(world, for: 1)
+        let before = world.wetPatches
+        let pause = CleanPause()
+        #expect(pause.pause(world))
+        for _ in 0..<600 { pause.tick(world, dt: frame) }
+        #expect(!before.isEmpty)
+        #expect(world.wetPatches == before)
+    }
+
+    // MARK: - What it leaves alone
+
+    /// The same auto clean by a robot with a mop and one without, in the home
+    /// and in the loading bay, where both first drive through the spill's edge.
+    @Test(arguments: Place.allCases)
+    func aMopChangesNothingElseAboutAClean(place: Place) {
+        let plan = place == .home ? FloorPlan.standard : bay
+        let mopping = HomeWorld(plan: plan, mops: true), dry = HomeWorld(plan: plan)
+        for world in [mopping, dry] {
+            if let spill = plan.spills.first {
+                world.place(at: spill.centre + HomePoint(x: -spill.radius - 10, y: 25), heading: 0)
+                run(world, for: 2)
+                #expect(world.printsLaidCount > 0)
+            } else {
+                world.driveOff()
+            }
+            world.setAutoCleaning(true)
+        }
+        var mostWet = 0
+        for _ in 0..<(60 * 300) where !(mopping.isDocked && dry.isDocked) {
+            mopping.tick(dt: frame)
+            dry.tick(dt: frame)
+            mostWet = max(mostWet, mopping.wetPatches.count)
+            let isSame = mopping.robotPosition == dry.robotPosition && mopping.heading == dry.heading
+                && mopping.driving == dry.driving && mopping.messes == dry.messes
+                && mopping.caughtCount == dry.caughtCount && mopping.binLevel == dry.binLevel
+                && mopping.printsLaidCount == dry.printsLaidCount
+                && mopping.cleanedCells.count == dry.cleanedCells.count
+            #expect(isSame)
+            #expect(dry.wetPatches.isEmpty)
+            if !isSame { break }
+        }
+        #expect(mostWet > 0)
+        #expect(mopping.isDocked && mopping.isAllClean)
+        #expect(mopping.cleanedCells == dry.cleanedCells)
+    }
+}

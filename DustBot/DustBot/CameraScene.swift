@@ -75,6 +75,9 @@ struct SceneSolid: Equatable {
         case spill
         /// One of the two bars of a print left by sticky wheels, drawn glossy.
         case wheelPrint
+        /// A stretch of floor left wet by a mopping robot, drawn glossy and
+        /// see-through.
+        case wetShine
         /// The reward parcel waiting beside the dock: its box, lid and tape.
         case parcel
         /// The soft teal glow on the floor under the waiting parcel, drawn
@@ -110,6 +113,9 @@ struct SceneSolid: Equatable {
     /// map's +x axis, turning the same way as `HomeWorld.heading`.
     let yaw: Double
     let colour: SceneColour
+    /// How strongly a `wetShine` covers what is under it, from 0 to 1. Every
+    /// other solid leaves it at 1.
+    var opacity = 1.0
 
     var bottom: Double { centre.y - size.y / 2 }
     var top: Double { centre.y + size.y / 2 }
@@ -365,6 +371,8 @@ enum CameraScene {
     /// 0xRRGGBB, and the lighter sheen on the puddle, in every view.
     static let spillHex: UInt32 = 0xBF8C3C
     static let spillSheenHex: UInt32 = 0xD9B26C
+    /// The pale blue-white of a wet floor's shine.
+    static let wetShineHex: UInt32 = 0xE3F1FA
     /// The dark steel of a shelf unit's uprights and the paler steel of its
     /// boards as 0xRRGGBB, in every view.
     static let shelfUprightHex: UInt32 = 0x566170
@@ -404,6 +412,7 @@ enum CameraScene {
         static let crumb = SceneColour(hex: crumbHex)
         static let spill = SceneColour(hex: spillHex)
         static let spillSheen = SceneColour(hex: spillSheenHex)
+        static let wetShine = SceneColour(hex: wetShineHex)
         static let cardboard = SceneColour(hex: ParcelColours.cardboardTop)
         static let lid = SceneColour(hex: ParcelColours.flapTop)
         static let tape = SceneColour(hex: ParcelColours.tape)
@@ -522,6 +531,31 @@ enum CameraScene {
         }
     }
 
+    /// How strongly a wet patch shows while it is wettest.
+    static let wetShineStrength = 0.35
+    /// How high the shine lies on bare floor: over the warehouse's painted
+    /// line and under every spill and print.
+    private static let wetShineTop = 0.35
+    private static let wetShineThickness = 0.04
+
+    /// One flat shine for each of `patches`, in the same order, fading as its
+    /// patch dries.
+    static func wetShines(for patches: [WetPatch], in plan: FloorPlan) -> [SceneSolid] {
+        let rugs = plan.rooms.filter { $0.kind == .livingRoom }.map { rug(in: $0.frame) }
+        let reach = HomePoint(x: HomeWorld.wetPatchLength, y: HomeWorld.wetPatchWidth).length / 2
+        return patches.map { patch in
+            let isOnRug = rugs.contains { $0.closestPoint(to: patch.position).distance(to: patch.position) < reach }
+            // Neighbours lie a hair apart in height, so where they overlap
+            // one is plainly on top and they do not flicker.
+            let top = wetShineTop + (isOnRug ? rugHeight : 0) + (patch.id.isMultiple(of: 2) ? 0 : 0.01)
+            return SceneSolid(
+                kind: .wetShine, shape: .box, centre: ScenePoint(patch.position, height: top - wetShineThickness / 2),
+                size: ScenePoint(x: HomeWorld.wetPatchLength, y: wetShineThickness, z: HomeWorld.wetPatchWidth),
+                yaw: patch.heading, colour: Colours.wetShine, opacity: wetShineStrength * patch.wetness
+            )
+        }
+    }
+
     /// How to move and shrink the crumbs of the mess in `flight` so they
     /// follow it into the robot, or a spill so it shrinks where it lies.
     static func clusterPlacement(for flight: PickUpFlight) -> ClusterPlacement {
@@ -579,6 +613,9 @@ enum CameraScene {
         HomeRect(x: livingRoom.minX + 36, y: livingRoom.minY + 90, width: 180, height: 104)
     }
 
+    /// How thick the rug is.
+    private static let rugHeight = 0.6
+
     /// How wide the warehouse's yellow floor line is.
     static let floorLineWidth = 4.0
     /// How far in from the walls the warehouse's yellow floor line runs,
@@ -597,7 +634,7 @@ enum CameraScene {
             }
             solids.append(block(.floor(room.kind), room.frame, from: -1, to: 0, colour))
             if room.kind == .livingRoom {
-                solids.append(block(.rug, rug(in: room.frame), from: 0, to: 0.6, Colours.rug))
+                solids.append(block(.rug, rug(in: room.frame), from: 0, to: rugHeight, Colours.rug))
             }
             if room.kind.place == .warehouse && plan.openRooms.contains(room.kind) {
                 solids += floorLine(in: room.frame)
