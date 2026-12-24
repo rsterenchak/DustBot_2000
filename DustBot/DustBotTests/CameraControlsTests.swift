@@ -223,6 +223,39 @@ struct CleanPauseTests {
         #expect(CGRect(origin: .zero, size: layout.size).contains(layout.pauseFrame.union(layout.homeFrame)))
     }
 
+    @Test func theAutoButtonIsEasyToTouchAndClearOfTheHomeButtonsWidestRing() throws {
+        let layout = CleanButtonsLayout.camera
+        let auto = try #require(layout.autoFrame)
+        #expect(auto.width >= 44)
+        #expect(auto.height >= 44)
+        #expect(auto.minX > layout.widestRingFrame.maxX)
+        #expect(!auto.intersects(layout.widestRingFrame))
+        #expect(!auto.intersects(layout.homeFrame))
+        #expect(!auto.intersects(layout.pauseFrame))
+        #expect(auto.midY == layout.pauseFrame.midY)
+        #expect(CGRect(origin: .zero, size: layout.size).contains(auto))
+        // The Map view has none, and its row takes no more room than before.
+        #expect(CleanButtonsLayout.map.autoFrame == nil)
+        #expect(CleanButtonsLayout.map.size.width == CleanButtonsLayout.map.homeFrame.maxX)
+    }
+
+    /// On a screen with nothing cut out of it, and on one that loses 62 points
+    /// to the camera on each side and 21 to the home indicator.
+    @Test(arguments: [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390), CGSize(width: 932, height: 430)],
+          [CGSize.zero, CGSize(width: 62, height: 21)])
+    func theAutoButtonIsClearOfTheMiniMapAndTheThumbStick(size: CGSize, safeArea: CGSize) throws {
+        let margin = CleanButtonsLayout.margin
+        let auto = try #require(CleanButtonsLayout.camera.autoFrame)
+            .offsetBy(dx: safeArea.width + margin, dy: margin)
+        // The mini map's card is 140 wide and 96 tall.
+        let miniMap = CGRect(x: size.width - safeArea.width - margin - 140, y: margin, width: 140, height: 96)
+        let ring = ThumbStick.ringDiameter
+        let stick = CGRect(x: safeArea.width + ThumbStick.leadingInset,
+                           y: size.height - safeArea.height - margin - ring, width: ring, height: ring)
+        #expect(!auto.intersects(miniMap))
+        #expect(!auto.intersects(stick))
+    }
+
     @Test(arguments: [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390), CGSize(width: 932, height: 430)])
     func thePauseScreensButtonsSitSideBySideInTheMiddle(size: CGSize) {
         let layout = PauseLayout(size: size)

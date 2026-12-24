@@ -2653,4 +2653,216 @@ struct ScatterTests {
             #expect(world.binLevel == 1)
         }
     }
+
+    @Test(arguments: scenes)
+    func anAutoCleanOfAScatteredPlanCatchesEveryMessAndDocks(scene: String) {
+        for seed in UInt64(0)..<5 {
+            let world = HomeWorld(plan: scattered(plan(scene), seed: seed))
+            world.driveOff()
+            world.setAutoCleaning(true)
+            for _ in 0..<(60 * 300) where !world.isDocked { world.tick(dt: frame) }
+            #expect(world.isDocked, "seed \(seed): still out with \(world.messes.count) left")
+            #expect(world.isAllClean, "seed \(seed): \(world.messes.count) left")
+            #expect(world.binLevel == 1)
+        }
+    }
+}
+
+/// Auto clean: the robot driving itself to every mess and then home.
+@MainActor
+struct AutoCleanTests {
+
+    private let frame = 1.0 / 60
+
+    /// `plan` with its crumbs at `spots`.
+    private func plan(_ plan: FloorPlan, withCrumbsAt spots: [HomePoint]) -> FloorPlan {
+        FloorPlan(
+            size: plan.size, rooms: plan.rooms, walls: plan.walls, doorways: plan.doorways,
+            openRooms: plan.openRooms, furniture: plan.furniture,
+            dockPosition: plan.dockPosition, dockHeading: plan.dockHeading,
+            parcelPosition: plan.parcelPosition, messPositions: spots, spills: plan.spills
+        )
+    }
+
+    /// A clean of the home under way with every mess still there and the robot
+    /// on its way to one of them by itself.
+    private func autoCleaning() -> HomeWorld {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        world.setAutoCleaning(true)
+        world.tick(dt: frame)
+        #expect(world.isAutoCleaning)
+        #expect(isOnRoute(world))
+        return world
+    }
+
+    private func isOnRoute(_ world: HomeWorld) -> Bool {
+        if case .route = world.driving { true } else { false }
+    }
+
+    private func runUntilDocked(_ world: HomeWorld) {
+        for _ in 0..<(60 * 300) where !world.isDocked { world.tick(dt: frame) }
+    }
+
+    // MARK: - A whole clean
+
+    @Test(arguments: Place.allCases)
+    func itCatchesEveryMessAndDocksWithNoHandOnTheStick(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        for _ in 0..<(60 * 300) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(world.isAutoCleaning == !world.isDocked)
+            #expect(!world.isSteering)
+        }
+
+        #expect(world.isDocked)
+        #expect(world.robotPosition == world.plan.dockPosition)
+        #expect(world.isAllClean)
+        #expect(world.binLevel == 1)
+        #expect(world.binFill == 1)
+        #expect(world.parcelSpot == world.plan.parcelPosition)
+    }
+
+    @Test func itCleansUpTheSpillAndThePrintsItLays() {
+        let bay = FloorPlan.warehouse.opening(only: [.loadingBay])
+        let world = HomeWorld(plan: plan(bay, withCrumbsAt: []))
+        // Across the spill's edge, by hand, until a print lies under the robot.
+        let spill = bay.spills[0]
+        world.place(at: spill.centre + HomePoint(x: -spill.radius - 10, y: 25), heading: 0)
+        for _ in 0..<600 where world.printsLaidCount == 0 { world.tick(dt: frame) }
+        #expect(world.printsLaidCount == 1)
+
+        world.setAutoCleaning(true)
+        runUntilDocked(world)
+        #expect(world.isDocked)
+        #expect(world.isAllClean)
+        #expect(world.caughtCount == 1 + world.printsLaidCount)
+    }
+
+    @Test func aMessThatCannotBeReachedIsSkipped() {
+        // The first is where the robot fits but the nearest route ends beyond
+        // the wall; the second lies in the open.
+        let unreachable = HomePoint(x: 546, y: 135)
+        let world = HomeWorld(plan: plan(.standard, withCrumbsAt: [unreachable, HomePoint(x: 366, y: 278)]))
+        world.place(at: HomePoint(x: 526, y: 178), heading: .pi)
+        world.setAutoCleaning(true)
+        runUntilDocked(world)
+        #expect(world.isDocked)
+        #expect(world.messes.map(\.position) == [unreachable])
+        #expect(!world.isAutoCleaning)
+    }
+
+    // MARK: - Choosing the next mess
+
+    @Test func theNextMessIsTheOneWithTheShortestRouteNotTheShortestLine() {
+        // The first is just beyond the kitchen wall, a long way round by the
+        // doorway; the second is further off across open floor.
+        let beyondTheWall = HomePoint(x: 330, y: 140)
+        let acrossTheFloor = HomePoint(x: 260, y: 250)
+        let robot = HomePoint(x: 270, y: 150)
+        #expect(robot.distance(to: beyondTheWall) < robot.distance(to: acrossTheFloor))
+
+        for spots in [[beyondTheWall, acrossTheFloor], [acrossTheFloor, beyondTheWall]] {
+            let world = HomeWorld(plan: plan(.standard, withCrumbsAt: spots))
+            world.place(at: robot, heading: 0)
+            world.setAutoCleaning(true)
+            world.tick(dt: frame)
+            #expect(world.plannedRoute.last == acrossTheFloor)
+        }
+    }
+
+    @Test func aRouteAlreadyUnderWayIsFinishedFirst() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        let spot = HomePoint(x: 100, y: 280)
+        #expect(world.go(to: spot))
+        world.setAutoCleaning(true)
+        world.tick(dt: frame)
+        #expect(world.plannedRoute.last == spot)
+        #expect(world.isAutoCleaning)
+    }
+
+    // MARK: - Taking over
+
+    @Test func theStickTakesOverAtOnce() {
+        let world = autoCleaning()
+        world.turn(0.5)
+        #expect(!world.isAutoCleaning)
+        #expect(world.driving == .free)
+        let heading = world.heading
+        world.tick(dt: frame)
+        #expect(abs(world.heading - heading - 0.5 * HomeWorld.turnRate * frame) < 1e-9)
+
+        // Letting go does not hand it back.
+        world.letGo()
+        for _ in 0..<60 { world.tick(dt: frame) }
+        #expect(world.driving == .free)
+    }
+
+    @Test func aTappedSpotTakesOver() {
+        let world = autoCleaning()
+        let spot = HomePoint(x: 100, y: 280)
+        #expect(MapTouch.send(world, to: spot) == spot)
+        #expect(!world.isAutoCleaning)
+        #expect(world.plannedRoute.last == spot)
+    }
+
+    @Test func theHomeButtonTakesOver() {
+        let world = autoCleaning()
+        #expect(world.pressHome())
+        #expect(!world.isAutoCleaning)
+        if case .home = world.driving {} else { Issue.record("the robot is not on its way home") }
+    }
+
+    @Test func turnedOffTheRobotDrivesOnFreely() {
+        let world = autoCleaning()
+        let heading = world.heading
+        world.setAutoCleaning(false)
+        #expect(!world.isAutoCleaning)
+        #expect(world.driving == .free)
+        let before = world.robotPosition
+        world.tick(dt: frame)
+        #expect(world.driving == .free)
+        #expect(world.heading == heading)
+        #expect(world.robotPosition != before)
+    }
+
+    @Test func pausingLeavesItOn() {
+        let world = autoCleaning()
+        let pause = CleanPause()
+        #expect(pause.pause(world))
+        #expect(pause.end())
+        pause.tick(world, dt: frame)
+        #expect(world.isAutoCleaning)
+        #expect(isOnRoute(world))
+    }
+
+    // MARK: - The button
+
+    @Test func itIsOffUntilTurnedOnAndStaysOffOnTheDock() {
+        let world = HomeWorld()
+        world.setAutoCleaning(true)
+        #expect(!world.isAutoCleaning)
+        #expect(world.isDocked)
+        world.driveOff()
+        world.tick(dt: frame)
+        #expect(!world.isAutoCleaning)
+        #expect(world.driving == .free)
+    }
+
+    @Test func theButtonShowsOnlyWithMessLeftAndTheRobotOffItsDock() {
+        let world = HomeWorld(plan: plan(.standard, withCrumbsAt: [HomePoint(x: 150, y: 250)]))
+        #expect(!world.isAutoButtonShowing)
+        world.driveOff()
+        #expect(world.isAutoButtonShowing)
+        world.setAutoCleaning(true)
+        for _ in 0..<(60 * 300) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(world.isAutoButtonShowing == !world.isAllClean)
+        }
+        #expect(world.isDocked)
+        #expect(!world.isAutoButtonShowing)
+    }
 }

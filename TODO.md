@@ -425,7 +425,7 @@
   - Implementation notes: the scatter is a plain rule in DustBot/DustBot/HomeWorld.swift; the views draw what the world reports. Add to DustBot/DustBotTests/HomeWorldTests.swift, using a seeded generator: the same seed gives the same spots and two seeds give different ones; and for 50 seeds, on the home, the home with only the living room open and the warehouse's loading bay: the count per room matches the plan's, no crumb is in a closed room, every crumb passes each safe-spot rule above, `isBlocked(at:)` is false and `route(to:)` is not nil for every crumb, and the spills are unchanged. Leave the tests that read the written spots as they are. Add no sound, no vibration, no new art and no text.
   <!-- id: a8446847-b92a-43a7-b0ef-cd974371d56b -->
 
-- [ ] **[MEDIUM]** Add an auto clean button that drives the robot to every mess and home
+- [x] **[MEDIUM]** Add an auto clean button that drives the robot to every mess and home — Completed: 2026-12-24
   - Type: feature
   - Description: Add a way to watch a clean instead of steering it. A new picture button in the Camera view turns auto clean on: the robot drives itself to the nearest mess left, then the next, and when none is left it goes home and docks, so the clean ends exactly as a steered one does. Touching the thumb stick hands control straight back. `HomeWorld` already has what this needs: `route(to:)` and `go(to:)` for driving to a spot, `sendHome()` for the trip back, and `turn(_:)`, which already ends any route when the stick is taken.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
