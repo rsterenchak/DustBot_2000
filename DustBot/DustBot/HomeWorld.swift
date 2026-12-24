@@ -131,6 +131,8 @@ enum FurnitureKind: CaseIterable {
     /// Wooden crates, one on top of another.
     case crateStack
     case barrel
+    /// A long steel shelf unit with cardboard boxes on its two boards.
+    case shelfUnit
 }
 
 /// A gap in a wall that leads into a room. While that room is closed a door
@@ -195,6 +197,46 @@ enum WheelPrint {
     static func barCentres(at position: HomePoint, heading: Double) -> [HomePoint] {
         let right = HomePoint(angle: heading + .pi / 2)
         return [position - right * wheelWidth, position + right * wheelWidth]
+    }
+}
+
+/// The parts of a shelf unit on the floor plan, the same in every view. A unit
+/// runs down the map: steel uprights in pairs at both ends and the middle, with
+/// a row of four boxes along each board, two in each half.
+enum ShelfUnitShape {
+    /// How wide each upright is, each way.
+    static let uprightSide = 4.0
+
+    /// The six uprights of the unit standing on `footprint`, against its edges.
+    static func uprights(in footprint: HomeRect) -> [HomeRect] {
+        let side = uprightSide
+        return [footprint.minY, footprint.center.y - side / 2, footprint.maxY - side].flatMap { y in
+            [footprint.minX, footprint.maxX - side].map { HomeRect(x: $0, y: y, width: side, height: side) }
+        }
+    }
+
+    /// The floor under each of the two boards, set in a little so the
+    /// uprights stand proud of them.
+    static func board(in footprint: HomeRect) -> HomeRect {
+        HomeRect(x: footprint.minX + 1, y: footprint.minY + 1, width: footprint.width - 2, height: footprint.height - 2)
+    }
+
+    /// The boxes on the upper board, or on the lower one, from the top of the
+    /// map down. The long and the short ones lie the other way about below.
+    static func boxes(in footprint: HomeRect, isUpper: Bool) -> [HomeRect] {
+        let gap = 3.0
+        let inset = uprightSide + 2
+        // From one pair of uprights to the next, less the gaps.
+        let half = (footprint.height - 3 * uprightSide) / 2
+        let room = half - 3 * gap
+        let firstShares = isUpper ? [0.56, 0.42] : [0.44, 0.58]
+        return firstShares.enumerated().flatMap { index, share -> [HomeRect] in
+            let top = footprint.minY + uprightSide + gap + Double(index) * (half + uprightSide)
+            let first = room * share
+            return [(top, first), (top + first + gap, room - first)].map { y, length in
+                HomeRect(x: footprint.minX + inset, y: y, width: footprint.width - 2 * inset, height: length)
+            }
+        }
     }
 }
 
@@ -334,7 +376,9 @@ struct FloorPlan: Equatable {
     /// The warehouse: the loading bay down the left side with the dock on its
     /// left wall, the aisles top right and the racking bottom right. One
     /// doorway leads from the loading bay into each of the other zones, and
-    /// the aisles and the racking have no way between them.
+    /// the aisles and the racking have no way between them. Three shelf units
+    /// stand in the aisles, open at the bottom, the top and the bottom again,
+    /// so the lanes between them zigzag.
     static let warehouse: FloorPlan = {
         let width = 880.0
         let height = 520.0
@@ -379,6 +423,10 @@ struct FloorPlan: Equatable {
                 Furniture(kind: .crateStack, footprint: HomeRect(x: 196, y: 230, width: 64, height: 64)),
                 Furniture(kind: .barrel, footprint: HomeRect(x: 236, y: 400, width: 40, height: 40)),
                 Furniture(kind: .barrel, footprint: HomeRect(x: 190, y: 410, width: 40, height: 40)),
+                // The aisles.
+                Furniture(kind: .shelfUnit, footprint: HomeRect(x: 410, y: 0, width: 44, height: 190)),
+                Furniture(kind: .shelfUnit, footprint: HomeRect(x: 560, y: 80, width: 44, height: 190)),
+                Furniture(kind: .shelfUnit, footprint: HomeRect(x: 710, y: 0, width: 44, height: 190)),
             ],
             dockPosition: HomePoint(x: 24, y: 470),
             dockHeading: 0,
@@ -391,6 +439,15 @@ struct FloorPlan: Equatable {
                 HomePoint(x: 270, y: 190),
                 // By the barrels.
                 HomePoint(x: 176, y: 372), HomePoint(x: 186, y: 384), HomePoint(x: 268, y: 480),
+                // The aisles: by the doorway, at the top of the first lane,
+                HomePoint(x: 340, y: 128), HomePoint(x: 352, y: 138), HomePoint(x: 338, y: 144),
+                HomePoint(x: 350, y: 36), HomePoint(x: 362, y: 44), HomePoint(x: 372, y: 34),
+                // part-way along the second and the third,
+                HomePoint(x: 500, y: 100), HomePoint(x: 512, y: 108), HomePoint(x: 498, y: 114),
+                HomePoint(x: 516, y: 95),
+                HomePoint(x: 650, y: 150), HomePoint(x: 662, y: 158), HomePoint(x: 646, y: 162),
+                // and up the far right one.
+                HomePoint(x: 820, y: 60), HomePoint(x: 832, y: 70),
             ],
             // Between the crates and the dock, with room to pass either side.
             spills: [Spill(centre: HomePoint(x: 110, y: 320), radius: 34)]

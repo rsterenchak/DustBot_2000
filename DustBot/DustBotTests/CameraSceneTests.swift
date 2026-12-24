@@ -154,7 +154,7 @@ struct CameraSceneTests {
 
     @Test func everyNewFurnitureKindHasSolidsInTheWarehouse() {
         let solids = CameraScene.solids(for: FloorPlan.warehouse)
-        for kind in [FurnitureKind.palletOfBoxes, .crateStack, .barrel] {
+        for kind in [FurnitureKind.palletOfBoxes, .crateStack, .barrel, .shelfUnit] {
             #expect(solids.filter { $0.kind == .furniture(kind) }.count >= 2, "\(kind) is too plain")
         }
     }
@@ -202,6 +202,33 @@ struct CameraSceneTests {
         let warehouseWalls = CameraScene.solids(for: FloorPlan.warehouse).filter { $0.kind == .wall }
         #expect(!warehouseWalls.isEmpty)
         #expect(warehouseWalls.allSatisfy { $0.colour != homeWall })
+    }
+
+    @Test func everyShelfUnitIsUprightsAndTwoBoardsOfBoxesInsideItsFootprint() {
+        let plan = FloorPlan.warehouse
+        let shelves = plan.furniture.filter { $0.kind == .shelfUnit }.map(\.footprint)
+        let solids = CameraScene.solids(for: plan).filter { $0.kind == .furniture(.shelfUnit) }
+        #expect(shelves.count == 3)
+        for shelf in shelves {
+            let parts = solids.filter { shelf.contains($0.centre.onMap) }
+            // Six uprights, two boards and four boxes on each.
+            #expect(parts.count == 16)
+            #expect(parts.filter { $0.bottom == 0 && $0.top == 150 }.count == 6)
+            #expect(parts.filter { $0.colour == SceneColour(hex: CameraScene.shelfUprightHex) }.count == 6)
+            let boards = parts.filter { $0.colour == SceneColour(hex: CameraScene.shelfBoardHex) }
+            #expect(boards.count == 2)
+            for board in boards {
+                #expect(parts.filter { abs($0.bottom - board.top) < tolerance }.count == 4)
+            }
+            for part in parts {
+                #expect(part.bottom >= 0 && part.top <= 150)
+                #expect(part.floorCorners.allSatisfy {
+                    $0.x >= shelf.minX - tolerance && $0.x <= shelf.maxX + tolerance
+                        && $0.y >= shelf.minY - tolerance && $0.y <= shelf.maxY + tolerance
+                })
+            }
+        }
+        #expect(solids.count == 3 * 16)
     }
 
     /// Wherever the robot can be in the loading bay, nothing standing at the
@@ -840,6 +867,26 @@ struct FollowCameraTests {
         }
     }
 
+    @Test(arguments: headings)
+    func inEveryLaneOfTheAislesItStaysOutOfTheShelfUnits(heading: Double) {
+        let plan = FloorPlan.warehouse.opening(only: [.loadingBay, .aisles])
+        let world = HomeWorld(plan: plan)
+        let shelves = plan.furniture.filter { $0.kind == .shelfUnit }.map(\.footprint)
+        // The middle of each lane and both sides of it, up against the shelves.
+        for x in [316.0, 355, 394, 470, 507, 544, 620, 657, 694, 770, 817, 864] {
+            for y in stride(from: 16.0, through: 254, by: 34) {
+                let robot = HomePoint(x: x, y: y)
+                #expect(!world.isBlocked(at: robot))
+                let camera = followPose(robot: robot, heading: heading, in: plan).position.onMap
+                for step in 0...40 {
+                    let point = robot + (camera - robot) * (Double(step) / 40)
+                    #expect(!shelves.contains { $0.closestPoint(to: point).distance(to: point) < CameraScene.nearReach - 1e-9 },
+                            "robot at \(x), \(y): a shelf unit is in the way")
+                }
+            }
+        }
+    }
+
     /// Turning on the spot just past a doorway swings the camera past the end
     /// of the wall, where the way back changes from long to short.
     @Test func theCameraGlidesInRatherThanJumpingAsTheViewSwingsPastAWallsEnd() {
@@ -1075,6 +1122,30 @@ struct AutoCleanFilmTests {
         }
     }
 
+    @Test func inTheAislesTheRoundGoesBetweenTheFollowCameraAndTheEye() {
+        let plan = FloorPlan.warehouse.opening(only: [.loadingBay, .aisles])
+        let lane = HomePoint(x: 507, y: 135)
+        var film = AutoCleanFilm()
+        film.advance(to: nil, robot: lane, isOnTripHome: false, elapsed: frame, reduceMotion: false, in: plan)
+        for tick in 0..<200 {
+            let time = Double(tick) / 4
+            film.advance(to: time, robot: lane, isOnTripHome: false, elapsed: 0.25, reduceMotion: false, in: plan)
+            // Six seconds from behind, four from the eye, and round again.
+            #expect(kind(film) == (time.truncatingRemainder(dividingBy: 10) < 6 ? "follow" : "eye"), "at \(time) s")
+        }
+        #expect(RoomKind.allCases.filter { !AutoCleanFilm.hasCornerShot(in: $0) } == [.aisles])
+    }
+
+    @Test func drivingIntoTheAislesEndsACornerShotOfTheLoadingBay() {
+        let plan = FloorPlan.warehouse.opening(only: [.loadingBay, .aisles])
+        var film = AutoCleanFilm()
+        for (time, x) in [(0.0, 250.0), (6, 270), (7, 320)] {
+            film.advance(to: time, robot: HomePoint(x: x, y: 135), isOnTripHome: false, elapsed: frame,
+                         reduceMotion: false, in: plan)
+            #expect(kind(film) == (time == 6 ? "corner" : "follow"))
+        }
+    }
+
     // MARK: - Glides and cuts
 
     @Test func itStartsWithTheGlideOutToTheFollowCamera() {
@@ -1154,6 +1225,7 @@ struct AutoCleanFilmTests {
     ///
     /// The home is small enough that the robot is through a doorway before a
     /// corner shot is over, so only the warehouse gets as far as the eye shot.
+    /// In its aisles that follows straight on from the follow camera.
     @Test(arguments: Place.allCases)
     func aWholeAutoCleanKeepsToTheRoundAndEndsBehindTheRobot(place: Place) {
         let world = HomeWorld(plan: place.plan)
@@ -1169,16 +1241,17 @@ struct AutoCleanFilmTests {
             if kind(film) != before { changes.insert("\(before)>\(kind(film))") }
             if case .corner(let room, _) = film.shot {
                 #expect(world.plan.room(containing: world.robotPosition)?.kind == room)
+                #expect(room != .aisles)
             }
             if world.isOnTripHome { #expect(film.shot == .follow) }
         }
         #expect(world.isDocked)
-        #expect(changes.isSubset(of: ["off>follow", "follow>corner", "corner>eye", "corner>follow",
-                                      "eye>follow", "follow>off"]))
+        let round: Set = ["off>follow", "follow>corner", "corner>eye", "corner>follow", "eye>follow", "follow>off"]
+        #expect(changes.isSubset(of: place == .warehouse ? round.union(["follow>eye"]) : round))
         #expect(changes.isSuperset(of: ["off>follow", "follow>corner", "follow>off"]))
         switch place {
         case .home: #expect(changes.contains("corner>follow"))
-        case .warehouse: #expect(changes.isSuperset(of: ["corner>eye", "eye>follow"]))
+        case .warehouse: #expect(changes.isSuperset(of: ["corner>eye", "eye>follow", "follow>eye"]))
         }
         // The view then glides back into the robot's eye, as it does for any
         // clean.

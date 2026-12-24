@@ -719,12 +719,7 @@ enum MapArt {
                 x += 16
             }
             context.stroke(boards, with: .color(Color(hex: 0xA6875A)), lineWidth: 1.5)
-            for box in boxes(on: frame) {
-                context.fill(Path(roundedRect: box, cornerRadius: 2), with: vertical(cardboard, box))
-                context.stroke(Path(roundedRect: box, cornerRadius: 2), with: .color(Color(hex: 0x9C7C52)), lineWidth: 1)
-                context.fill(Path(CGRect(x: box.midX - 2.5, y: box.minY, width: 5, height: box.height)),
-                             with: .color(Color(hex: 0xE3D3B4)))
-            }
+            for box in boxes(on: frame) { drawBox(box, in: context) }
         case .crateStack:
             context.fill(Path(frame.offsetBy(dx: 4, dy: 6)), with: .color(shadow))
             context.fill(Path(frame), with: vertical(crateWood, frame))
@@ -750,7 +745,24 @@ enum MapArt {
             context.stroke(circle(centre, radius - 4), with: .color(Color(hex: 0x52626E)), lineWidth: 2)
             context.fill(circle(CGPoint(x: centre.x + radius * 0.4, y: centre.y - radius * 0.3), 3),
                          with: .color(Color(hex: 0x46535D)))
+        case .shelfUnit:
+            context.fill(Path(frame.offsetBy(dx: 4, dy: 6)), with: .color(shadow))
+            // The upper board with its boxes, between the tops of the uprights.
+            context.fill(Path(rect(ShelfUnitShape.board(in: piece.footprint))),
+                         with: .color(Color(hex: CameraScene.shelfBoardHex)))
+            for box in ShelfUnitShape.boxes(in: piece.footprint, isUpper: true) { drawBox(rect(box), in: context) }
+            for upright in ShelfUnitShape.uprights(in: piece.footprint) {
+                context.fill(Path(rect(upright)), with: .color(Color(hex: CameraScene.shelfUprightHex)))
+            }
         }
+    }
+
+    /// One closed cardboard box from above, a strip of tape down its middle.
+    private static func drawBox(_ box: CGRect, in context: GraphicsContext) {
+        context.fill(Path(roundedRect: box, cornerRadius: 2), with: vertical(cardboard, box))
+        context.stroke(Path(roundedRect: box, cornerRadius: 2), with: .color(Color(hex: 0x9C7C52)), lineWidth: 1)
+        context.fill(Path(CGRect(x: box.midX - 2.5, y: box.minY, width: 5, height: box.height)),
+                     with: .color(Color(hex: 0xE3D3B4)))
     }
 
     private static let cardboard = Gradient(colors: [Color(hex: 0xCFAE7E), Color(hex: 0xB8945F)])
