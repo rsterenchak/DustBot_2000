@@ -1,0 +1,17 @@
+//
+//  RobotCatalogTests.swift
+//  DustBotTests
+//
+
+import Testing
+@testable import DustBot
+
+@MainActor
+struct RobotCatalogTests {
+
+    @Test func theRoundAndSquareFrontModelsMopAndTheCompactDoesNot() {
+        #expect(RobotCatalog.round.mops)
+        #expect(RobotCatalog.squareFront.mops)
+        #expect(!RobotCatalog.compact.mops)
+    }
+}

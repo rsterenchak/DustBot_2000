@@ -202,6 +202,23 @@ enum WheelPrint {
     }
 }
 
+/// A stretch of floor a mopping robot has left wet. It is only something to
+/// look at, never mess, and it dries by itself.
+struct WetPatch: Identifiable, Equatable {
+    let id: Int
+    /// The middle of the patch.
+    let position: HomePoint
+    /// The way the robot faced as it drove over the spot, which the patch's
+    /// length runs along.
+    let heading: Double
+    /// The driving time since it was laid.
+    fileprivate(set) var age: TimeInterval = 0
+
+    /// How wet it still is, from 1 as it is laid evenly down to 0 once it has
+    /// dried.
+    var wetness: Double { max(0, 1 - age / HomeWorld.wetPatchLifetime) }
+}
+
 /// The parts of a shelf unit on the floor plan, the same in every view. A unit
 /// runs along the longer side of its footprint: steel uprights in pairs at both
 /// ends and the middle, with a row of four boxes along each board, two in each
@@ -775,6 +792,9 @@ enum DockingHold {
 /// so many prints, and none are laid once no mess is left, so a finished
 /// clean stays finished.
 ///
+/// A robot with a mop also leaves the floor wet behind it, in patches that
+/// dry within a few seconds. They are only to look at and change nothing else.
+///
 /// The player can also leave the driving to auto clean, which only chooses
 /// where to go: to the mess with the shortest route, then the next, and home
 /// once none is left. Taking the stick, tapping a spot or pressing the home
@@ -837,6 +857,21 @@ final class HomeWorld {
     /// crossed.
     static let maxPrintsPerSpill = 12
 
+    /// How far apart a mopping robot lays wet patches, along the way driven.
+    static let wetPatchSpacing = 12.0
+
+    /// How long each wet patch is along the way driven: a little more than
+    /// `wetPatchSpacing`, so patches overlap into one stripe.
+    static let wetPatchLength = 14.0
+
+    /// How wide each wet patch is: about as wide as the robot, but narrow
+    /// enough that a patch never reaches past the round floor the robot
+    /// itself covered, and so never through a wall.
+    static let wetPatchWidth = 28.0
+
+    /// The driving time a wet patch takes to dry away.
+    static let wetPatchLifetime: TimeInterval = 6
+
     /// How long the dust bin's fill takes to rise once mess has arrived in it.
     static let binRiseDuration: TimeInterval = 0.3
 
@@ -892,6 +927,8 @@ final class HomeWorld {
     private static let sameSurfaceLimit = 0.7
 
     let plan: FloorPlan
+    /// Whether the robot carries a mop, which leaves `wetPatches` behind it.
+    let mops: Bool
     let columns: Int
     let rows: Int
 
@@ -951,6 +988,14 @@ final class HomeWorld {
     private(set) var spillEntryCount = 0
     /// How many wheel prints have been laid, those caught since included.
     private(set) var printsLaidCount = 0
+    /// The floor a mopping robot has left wet and that has not dried yet, the
+    /// oldest first. Always empty while the robot sits on its dock and for a
+    /// robot with no mop.
+    private(set) var wetPatches: [WetPatch] = []
+    /// How many wet patches have been laid, those dried since included.
+    private var wetPatchesLaid = 0
+    /// The way driven that is still to be made wet.
+    private var mopTrail = MopTrail()
     /// The normal of the surface the robot is running along while steered,
     /// or nil when it is touching nothing that way.
     private var runningAlong: HomePoint?
@@ -996,8 +1041,23 @@ final class HomeWorld {
     /// How long the waiting parcel takes to pop in beside the dock.
     static let parcelPopDuration: TimeInterval = 0.25
 
-    init(plan: FloorPlan = .standard) {
+    /// The spots a mopping robot is about to leave wet: those it has driven
+    /// over but not yet cleared.
+    private struct MopTrail {
+        /// How far the robot has driven since it left its dock or was placed.
+        var travelled = 0.0
+        /// How far along that way the next spot is.
+        var nextSpot = 0.0
+        /// The spots passed, each with the way the robot faced there and how
+        /// far along the way it is, the first passed first.
+        var spots: [(position: HomePoint, heading: Double, at: Double)] = []
+    }
+
+    /// A fresh clean of `plan`, with the robot on its dock. `mops` says whether
+    /// that robot leaves the floor wet behind it.
+    init(plan: FloorPlan = .standard, mops: Bool = false) {
         self.plan = plan
+        self.mops = mops
         self.columns = Int((plan.size.x / Self.cellSize).rounded(.up))
         self.rows = Int((plan.size.y / Self.cellSize).rounded(.up))
         self.barriers = plan.walls + plan.closedDoorways.map(\.span)
@@ -1135,6 +1195,7 @@ final class HomeWorld {
         robotPosition = position
         self.heading = heading
         driving = .free
+        mopTrail = MopTrail()
         refreshTrail()
     }
 
@@ -1272,6 +1333,8 @@ final class HomeWorld {
             advance(by: step)
             shrinkSpills(by: step / Self.driveSpeed)
             trackWheels(from: before)
+            dryFloor(by: step / Self.driveSpeed)
+            mopFloor(from: before)
             cleanUnderRobot()
         }
         if caughtCount > caughtBefore {
@@ -1745,6 +1808,44 @@ final class HomeWorld {
         let id = caughtCount + messes.count
         messes.append(Mess(id: id, position: position, kind: .wheelPrint(heading: heading)))
         printsUnderRobot.insert(id)
+    }
+
+    // MARK: - Mopping
+
+    /// Dries every wet patch by `dt` more and lets go of those now dry.
+    private func dryFloor(by dt: TimeInterval) {
+        guard !wetPatches.isEmpty else { return }
+        for i in wetPatches.indices { wetPatches[i].age += dt }
+        wetPatches.removeAll { $0.age >= Self.wetPatchLifetime }
+    }
+
+    /// Lays a wet patch every `wetPatchSpacing` along the way just driven from
+    /// `before`, each once the back of the robot has reached it. The spots are
+    /// taken from the way the robot's middle went rather than from behind it
+    /// now, so a bump that turns it round leaves no gap in the stripe and puts
+    /// no patch in the wall. Back on the dock the floor is done with.
+    private func mopFloor(from before: HomePoint) {
+        guard mops else { return }
+        guard !isDocked else {
+            wetPatches = []
+            mopTrail = MopTrail()
+            return
+        }
+        let moved = robotPosition.distance(to: before)
+        guard moved > 0 else { return }
+        mopTrail.travelled += moved
+        while mopTrail.nextSpot <= mopTrail.travelled {
+            // Exactly on the spacing, which may be part-way through the step.
+            let back = (mopTrail.travelled - mopTrail.nextSpot) / moved
+            mopTrail.spots.append((position: robotPosition + (before - robotPosition) * back,
+                                   heading: heading, at: mopTrail.nextSpot))
+            mopTrail.nextSpot += Self.wetPatchSpacing
+        }
+        while let spot = mopTrail.spots.first, mopTrail.travelled - spot.at >= Self.robotRadius {
+            mopTrail.spots.removeFirst()
+            wetPatches.append(WetPatch(id: wetPatchesLaid, position: spot.position, heading: spot.heading))
+            wetPatchesLaid += 1
+        }
     }
 
     // MARK: - Pick-ups in flight

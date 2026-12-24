@@ -12,7 +12,8 @@ import UIKit
 /// robot every frame and swings after its heading rather than cutting, and
 /// crumbs the robot catches slide down into it and shrink away. A sticky spill
 /// lies on the floor as a glossy puddle, and prints appear behind the robot as
-/// its wheels lay them. Once the last
+/// its wheels lay them. A robot with a mop leaves a glossy wet stripe that
+/// dries away behind it. Once the last
 /// mess is caught the reward parcel pops in beside the dock, glowing teal,
 /// and while the way home is shown a teal glow under the dock swells and
 /// fades in time with the home button's rings, with a trail of faint teal
@@ -43,6 +44,7 @@ struct CameraView: View {
         let heading = world.heading
         let messes = world.messes
         let flights = world.pickUpFlights
+        let wetPatches = world.wetPatches
         let parcel = ParcelShown(spot: world.parcelSpot, scale: world.parcelScale)
         let wayHome = world.isShowingWayHome
         let trail = world.trailHome
@@ -63,12 +65,12 @@ struct CameraView: View {
                     content.camera = .virtual
                     content.add(stage.build(plan: world.plan, model: model, colour: colour))
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow, trail: trail, autoCleanTime: autoCleanTime,
-                                 isOnTripHome: isOnTripHome, reduceMotion: still)
+                                 wetPatches: wetPatches, parcel: parcel, dockGlow: dockGlow, trail: trail,
+                                 autoCleanTime: autoCleanTime, isOnTripHome: isOnTripHome, reduceMotion: still)
                 } update: { _ in
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow, trail: trail, autoCleanTime: autoCleanTime,
-                                 isOnTripHome: isOnTripHome, reduceMotion: still)
+                                 wetPatches: wetPatches, parcel: parcel, dockGlow: dockGlow, trail: trail,
+                                 autoCleanTime: autoCleanTime, isOnTripHome: isOnTripHome, reduceMotion: still)
                 }
             }
         }
@@ -89,13 +91,19 @@ private struct ParcelShown {
 
 /// The entities behind the Camera view, kept between frames so each frame
 /// only moves the camera and the robot's body, slides caught crumbs, drops
-/// cleaned ones, adds new wheel prints and pops the waiting parcel in.
+/// cleaned ones, adds new wheel prints, fades the wet floor and pops the
+/// waiting parcel in.
 @MainActor
 private final class CameraStage {
     private let root = Entity()
     private let camera = Entity()
     /// What is drawn for each mess, by its id.
     private var crumbs: [Int: Entity] = [:]
+    /// The shine drawn for each wet patch, by its id.
+    private var wetShines: [Int: ModelEntity] = [:]
+    /// Has the shines' depth drawn before their colour, so where two overlap
+    /// only the upper one shows and the stripe has no brighter bands.
+    private let wetShineOrder = ModelSortGroupComponent(group: ModelSortGroup(depthPass: .prePass), order: 0)
     /// The waiting parcel, made the first frame it is shown.
     private var parcel: Entity?
     /// The glow under the dock, made with the home and hidden until the way
@@ -174,12 +182,13 @@ private final class CameraStage {
     /// the view is from its eye, sets the width of
     /// view for the screen's shape, lays any of `messes` not on the floor yet, moves
     /// the crumbs in flight into the robot and shrinks a cleaned spill,
-    /// removes those that are gone, shows the waiting parcel and lights
+    /// removes those that are gone, shines the floor at each of `wetPatches`,
+    /// shows the waiting parcel and lights
     /// the dock's glow at `dockGlow` strength, or hides it when nil, and lays
     /// a dot on the floor at each point of `trail`.
     func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, messes: [Mess],
-                flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?, trail: [HomePoint],
-                autoCleanTime: TimeInterval?, isOnTripHome: Bool, reduceMotion: Bool) {
+                flights: [PickUpFlight], wetPatches: [WetPatch], parcel: ParcelShown, dockGlow strength: Double?,
+                trail: [HomePoint], autoCleanTime: TimeInterval?, isOnTripHome: Bool, reduceMotion: Bool) {
         let elapsed = lastFrame.map { time.timeIntervalSince($0) } ?? 0
         let shown: Double
         if let previous = shownHeading {
@@ -224,6 +233,22 @@ private final class CameraStage {
             } else {
                 group.removeFromParent()
                 crumbs[id] = nil
+            }
+        }
+
+        let wet = Set(wetPatches.map(\.id))
+        for (id, shine) in wetShines where !wet.contains(id) {
+            shine.removeFromParent()
+            wetShines[id] = nil
+        }
+        for (patch, solid) in zip(wetPatches, CameraScene.wetShines(for: wetPatches, in: plan)) {
+            if let shine = wetShines[patch.id] {
+                shine.model?.materials = [wetMaterial(for: solid.colour, opacity: solid.opacity)]
+            } else {
+                let shine = entity(for: solid)
+                shine.components.set(wetShineOrder)
+                wetShines[patch.id] = shine
+                root.addChild(shine)
             }
         }
 
@@ -291,6 +316,8 @@ private final class CameraStage {
             surface = UnlitMaterial(color: uiColour(solid.colour))
         } else if isGlow {
             surface = glowMaterial(for: solid.colour)
+        } else if solid.kind == .wetShine {
+            surface = wetMaterial(for: solid.colour, opacity: solid.opacity)
         } else {
             surface = material(for: solid.colour, isGlossy: isGlossy)
         }
@@ -305,15 +332,28 @@ private final class CameraStage {
         UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1)
     }
 
+    /// How rough anything wet or sticky is: smooth enough to catch the light.
+    private static let glossyRoughness: Float = 0.15
+
     private func material(for colour: SceneColour, isGlossy: Bool) -> SimpleMaterial {
         let surface = Surface(colour: colour, isGlossy: isGlossy)
         if let made = materials[surface] { return made }
         let made = SimpleMaterial(
             color: uiColour(colour),
-            roughness: isGlossy ? 0.15 : 0.85,
+            roughness: .float(isGlossy ? Self.glossyRoughness : 0.85),
             isMetallic: false
         )
         materials[surface] = made
+        return made
+    }
+
+    /// A see-through colour as glossy as a spill, for the wet floor.
+    private func wetMaterial(for colour: SceneColour, opacity: Double) -> PhysicallyBasedMaterial {
+        var made = PhysicallyBasedMaterial()
+        made.baseColor = .init(tint: uiColour(colour))
+        made.roughness = .init(scale: Self.glossyRoughness)
+        made.metallic = .init(scale: 0)
+        made.blending = .transparent(opacity: .init(scale: Float(opacity)))
         return made
     }
 

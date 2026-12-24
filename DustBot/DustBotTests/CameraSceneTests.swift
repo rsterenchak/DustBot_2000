@@ -456,6 +456,66 @@ struct CameraSceneTests {
         #expect(placement.place(ScenePoint(centre, height: 0)).onMap.distance(to: centre) < tolerance)
     }
 
+    // MARK: - The wet floor
+
+    @Test func eachWetPatchIsOneFlatShineThatFadesAsItDries() {
+        let world = HomeWorld(mops: true)
+        world.driveOff()
+        for _ in 0..<120 { world.tick(dt: 1.0 / 60) }
+        #expect(!world.wetPatches.isEmpty)
+        let shines = CameraScene.wetShines(for: world.wetPatches, in: plan)
+        #expect(shines.count == world.wetPatches.count)
+        for (patch, shine) in zip(world.wetPatches, shines) {
+            #expect(shine.kind == .wetShine)
+            #expect(shine.centre.onMap == patch.position)
+            #expect(shine.yaw == patch.heading)
+            #expect(shine.size.x == HomeWorld.wetPatchLength && shine.size.z == HomeWorld.wetPatchWidth)
+            #expect(shine.colour == SceneColour(hex: CameraScene.wetShineHex))
+            #expect(abs(shine.opacity - 0.35 * patch.wetness) < tolerance)
+        }
+        // The oldest, laid first, is the faintest.
+        #expect(zip(shines, shines.dropFirst()).allSatisfy { $0.opacity < $1.opacity })
+    }
+
+    @Test func aRobotWithNoMopLeavesNoShine() {
+        let world = HomeWorld()
+        world.driveOff()
+        for _ in 0..<120 { world.tick(dt: 1.0 / 60) }
+        #expect(CameraScene.wetShines(for: world.wetPatches, in: plan).isEmpty)
+        #expect(!CameraScene.solids(for: plan).contains { $0.kind == .wetShine })
+    }
+
+    @Test func theShineLiesOverTheFloorAndUnderCrumbsSpillsAndPrints() throws {
+        let warehouse = FloorPlan.warehouse
+        let line = try #require(CameraScene.solids(for: warehouse).first { $0.kind == .floorLine })
+        let spot = HomePoint(x: 110, y: 320)
+        let messes = [Mess(id: 0, position: spot), Mess(id: 1, position: spot, kind: .spill(radius: 34)),
+                      Mess(id: 2, position: spot, kind: .wheelPrint(heading: 0))]
+        let lowest = try #require(CameraScene.crumbClusters(for: messes).flatMap(\.crumbs).map(\.top).min())
+        let patches = [WetPatch(id: 0, position: spot, heading: 0),
+                       WetPatch(id: 1, position: spot + HomePoint(x: 12, y: 0), heading: 0)]
+        let shines = CameraScene.wetShines(for: patches, in: warehouse)
+        for shine in shines {
+            #expect(shine.bottom > line.top && shine.top < lowest)
+        }
+        // Where neighbours overlap, one is on top.
+        #expect(shines[0].top != shines[1].top)
+    }
+
+    @Test func theShineShowsOnTopOfTheRugAndUnderItsCrumbs() throws {
+        let rug = try #require(CameraScene.solids(for: plan).first { $0.kind == .rug })
+        let crumbs = CameraScene.crumbClusters(for: [Mess(id: 0, position: rug.centre.onMap)]).flatMap(\.crumbs)
+        let lowest = try #require(crumbs.map(\.top).min())
+        // In its middle, and lying half over its edge.
+        for spot in [rug.centre.onMap, rug.centre.onMap + HomePoint(x: rug.size.x / 2, y: 0)] {
+            for id in 0...1 {
+                let shine = try #require(CameraScene.wetShines(
+                    for: [WetPatch(id: id, position: spot, heading: 0.4)], in: plan).first)
+                #expect(shine.bottom > rug.top && shine.top < lowest)
+            }
+        }
+    }
+
     // MARK: - Swinging after the heading
 
     @Test func aSmallSwingReachesTheHeading() {

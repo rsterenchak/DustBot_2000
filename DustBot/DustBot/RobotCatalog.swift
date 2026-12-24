@@ -62,6 +62,9 @@ struct RobotModel: Identifiable, Equatable {
     let id: Int
     let bodyShape: BodyShape
     let parts: [RobotPart]
+
+    /// Whether the robot carries a mop, and so leaves the floor wet behind it.
+    var mops: Bool { parts.contains { $0.kind == .mopPad || $0.kind == .mopPlate } }
 }
 
 /// Every robot model in the game, in the order the player can earn them.

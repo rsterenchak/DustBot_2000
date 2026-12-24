@@ -187,10 +187,12 @@ struct ContentView: View {
     /// A fresh clean of the place picked in the collection for every play,
     /// with the robot leaving its dock. Only the rooms of that place in the
     /// collection are open; the rest stay behind closed doors. The crumbs lie
-    /// in new spots each time.
+    /// in new spots each time. A robot built with a mop leaves the floor wet
+    /// behind it.
     private func startClean() {
         var generator = SystemRandomNumberGenerator()
-        world = HomeWorld(plan: collection.state.planToClean.scatteringCrumbs(using: &generator))
+        let model = RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round
+        world = HomeWorld(plan: collection.state.planToClean.scatteringCrumbs(using: &generator), mops: model.mops)
         world.driveOff()
         flow.start()
     }
