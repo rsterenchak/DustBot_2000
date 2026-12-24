@@ -18,11 +18,17 @@ import UIKit
 /// fades in time with the home button's rings, with a trail of faint teal
 /// dots on the floor leading to it.
 ///
+/// While auto clean drives, the view glides out to follow the robot from
+/// behind and above, with the robot's own body in the picture, and glides back
+/// into its eye once auto clean ends. With Reduce Motion on it cuts instead.
+///
 /// Everything here is made on the device, with no camera feed and no camera
 /// permission. What to draw comes from `CameraScene`; this view only turns
 /// that description into entities.
 struct CameraView: View {
     let world: HomeWorld
+    let model: RobotModel
+    let colour: RobotColour
 
     @State private var stage = CameraStage()
 
@@ -38,6 +44,7 @@ struct CameraView: View {
         let parcel = ParcelShown(spot: world.parcelSpot, scale: world.parcelScale)
         let wayHome = world.isShowingWayHome
         let trail = world.trailHome
+        let isFollowing = world.isAutoCleaning
         let still = reduceMotion
 
         // Every frame, so a swing carries on even while the heading holds still.
@@ -51,19 +58,21 @@ struct CameraView: View {
                 let aspect = geometry.size.height > 0 ? geometry.size.width / geometry.size.height : 1
                 RealityView { content in
                     content.camera = .virtual
-                    content.add(stage.build(plan: world.plan))
+                    content.add(stage.build(plan: world.plan, model: model, colour: colour))
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow, trail: trail)
+                                 parcel: parcel, dockGlow: dockGlow, trail: trail, isFollowing: isFollowing,
+                                 reduceMotion: still)
                 } update: { _ in
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow, trail: trail)
+                                 parcel: parcel, dockGlow: dockGlow, trail: trail, isFollowing: isFollowing,
+                                 reduceMotion: still)
                 }
             }
         }
         .background(Color(hex: 0xE6E3DE))
         .ignoresSafeArea()
         .accessibilityElement()
-        .accessibilityLabel("The home seen from the robot")
+        .accessibilityLabel(isFollowing ? "The robot seen from behind" : "The home seen from the robot")
         .accessibilityAddTraits(.isImage)
     }
 }
@@ -76,8 +85,8 @@ private struct ParcelShown {
 }
 
 /// The entities behind the Camera view, kept between frames so each frame
-/// only moves the camera, slides caught crumbs, drops cleaned ones, adds new
-/// wheel prints and pops the waiting parcel in.
+/// only moves the camera and the robot's body, slides caught crumbs, drops
+/// cleaned ones, adds new wheel prints and pops the waiting parcel in.
 @MainActor
 private final class CameraStage {
     private let root = Entity()
@@ -99,6 +108,12 @@ private final class CameraStage {
     /// The way the camera looks now, swinging after the robot's heading.
     /// Unset until the first frame, which starts at the heading with no swing.
     private var shownHeading: Double?
+    /// How far the view has glided out behind the robot, as
+    /// `CameraScene.glided` says. Unset until the first frame, which starts
+    /// where the view belongs with no glide.
+    private var shownGlide: Double?
+    /// The robot's own body, hidden while the view is from its eye.
+    private let robotBody = Entity()
     private var lastFrame: Date?
 
     /// A solid's colour and whether it shines.
@@ -115,11 +130,15 @@ private final class CameraStage {
     /// Scene points are centimetres; the scene itself is in metres.
     private static let metres = 0.01
 
-    /// Builds the home, its lights and the camera once, and returns the root
-    /// that holds them. The mess is laid by `update`.
-    func build(plan: FloorPlan) -> Entity {
+    /// The home the scene was built for.
+    private var plan = FloorPlan.standard
+
+    /// Builds the home, the robot's body, the lights and the camera once, and
+    /// returns the root that holds them. The mess is laid by `update`.
+    func build(plan: FloorPlan, model: RobotModel, colour: RobotColour) -> Entity {
         guard !isBuilt else { return root }
         isBuilt = true
+        self.plan = plan
         for solid in CameraScene.solids(for: plan) {
             root.addChild(entity(for: solid))
         }
@@ -129,6 +148,13 @@ private final class CameraStage {
         dockGlowColour = glowSolid.colour
         root.addChild(glow)
         dockGlow = glow
+        // Built facing along the map's x on the origin; `update` moves and
+        // turns the whole of it.
+        for solid in CameraScene.robot(model.bodyShape, colour: colour, at: .zero, heading: 0) {
+            robotBody.addChild(entity(for: solid))
+        }
+        robotBody.isEnabled = false
+        root.addChild(robotBody)
         addLights(centre: ScenePoint(plan.size * 0.5, height: 0))
         camera.components.set(PerspectiveCameraComponent(
             near: Float(CameraScene.nearDistance * Self.metres),
@@ -139,29 +165,40 @@ private final class CameraStage {
         return root
     }
 
-    /// Puts the camera where the robot is now, swings it toward the robot's
-    /// heading for the time since the last frame, sets the width of view for
-    /// the screen's shape, lays any of `messes` not on the floor yet, moves
+    /// Puts the camera where the robot is now, or behind it while
+    /// `isFollowing`, swings it toward the robot's heading and glides it
+    /// between the two for the time since the last frame, puts the robot's
+    /// body in the picture unless the view is from its eye, sets the width of
+    /// view for the screen's shape, lays any of `messes` not on the floor yet, moves
     /// the crumbs in flight into the robot and shrinks a cleaned spill,
     /// removes those that are gone, shows the waiting parcel and lights
     /// the dock's glow at `dockGlow` strength, or hides it when nil, and lays
     /// a dot on the floor at each point of `trail`.
     func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, messes: [Mess],
-                flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?, trail: [HomePoint]) {
+                flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?, trail: [HomePoint],
+                isFollowing: Bool, reduceMotion: Bool) {
+        let elapsed = lastFrame.map { time.timeIntervalSince($0) } ?? 0
         let shown: Double
-        if let previous = shownHeading, let last = lastFrame {
-            shown = CameraScene.swung(from: previous, toward: heading, elapsed: time.timeIntervalSince(last))
+        if let previous = shownHeading {
+            shown = CameraScene.swung(from: previous, toward: heading, elapsed: elapsed)
         } else {
             shown = heading
         }
         shownHeading = shown
+        let glide = CameraScene.glided(from: shownGlide ?? (isFollowing ? 1 : 0), isFollowing: isFollowing,
+                                       elapsed: elapsed, reduceMotion: reduceMotion)
+        shownGlide = glide
         lastFrame = time
-        let pose = CameraScene.cameraPose(robot: robot, heading: shown)
+        let pose = CameraScene.cameraPose(robot: robot, heading: shown, glide: glide, in: plan)
+
+        robotBody.isEnabled = glide > 0
+        robotBody.position = Self.vector(ScenePoint(robot, height: 0))
+        robotBody.orientation = Self.turn(heading)
 
         camera.position = Self.vector(pose.position)
         // The camera looks along its own -z with +x to its right.
         let right = Self.direction(pose.right)
-        let up = Self.direction(.up)
+        let up = Self.direction(pose.up)
         let back = -Self.direction(pose.forward)
         camera.orientation = simd_quatf(simd_float3x3(columns: (right, up, back)))
         camera.components[PerspectiveCameraComponent.self]?.fieldOfViewInDegrees =
@@ -246,23 +283,31 @@ private final class CameraStage {
         }
         let isGlow = solid.kind == .parcelGlow || solid.kind == .dockGlow || solid.kind == .trailDot
         let isGlossy = solid.kind == .spill || solid.kind == .wheelPrint
-        let surface: any RealityKit.Material = isGlow
-            ? glowMaterial(for: solid.colour) as any RealityKit.Material
-            : material(for: solid.colour, isGlossy: isGlossy) as any RealityKit.Material
+        let surface: any RealityKit.Material
+        if solid.kind == .robotLight {
+            // Lit from within, but solid.
+            surface = UnlitMaterial(color: uiColour(solid.colour))
+        } else if isGlow {
+            surface = glowMaterial(for: solid.colour)
+        } else {
+            surface = material(for: solid.colour, isGlossy: isGlossy)
+        }
         let model = ModelEntity(mesh: mesh, materials: [surface])
         model.position = Self.vector(solid.centre)
         model.scale = Self.vector(solid.size)
-        // A turn about the up axis by θ takes +x to (cos θ, 0, -sin θ), but a
-        // map angle takes it to (cos, 0, +sin), so the turn is the negative.
-        model.orientation = simd_quatf(angle: Float(-solid.yaw), axis: SIMD3<Float>(0, 1, 0))
+        model.orientation = Self.turn(solid.yaw)
         return model
+    }
+
+    private func uiColour(_ colour: SceneColour) -> UIColor {
+        UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1)
     }
 
     private func material(for colour: SceneColour, isGlossy: Bool) -> SimpleMaterial {
         let surface = Surface(colour: colour, isGlossy: isGlossy)
         if let made = materials[surface] { return made }
         let made = SimpleMaterial(
-            color: UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1),
+            color: uiColour(colour),
             roughness: isGlossy ? 0.15 : 0.85,
             isMetallic: false
         )
@@ -273,7 +318,7 @@ private final class CameraStage {
     /// A see-through colour that lights itself, for the glows under the
     /// parcel and the dock and the dots of the trail home.
     private func glowMaterial(for colour: SceneColour, opacity: Double = 0.45) -> UnlitMaterial {
-        var made = UnlitMaterial(color: UIColor(red: colour.red, green: colour.green, blue: colour.blue, alpha: 1))
+        var made = UnlitMaterial(color: uiColour(colour))
         made.blending = .transparent(opacity: .init(scale: Float(opacity)))
         return made
     }
@@ -307,6 +352,13 @@ private final class CameraStage {
 
     private static func vector(_ point: ScenePoint) -> SIMD3<Float> {
         SIMD3(Float(point.x * metres), Float(point.y * metres), Float(point.z * metres))
+    }
+
+    /// The turn that points an entity's own x along the map angle `yaw`.
+    private static func turn(_ yaw: Double) -> simd_quatf {
+        // A turn about the up axis by θ takes +x to (cos θ, 0, -sin θ), but a
+        // map angle takes it to (cos, 0, +sin), so the turn is the negative.
+        simd_quatf(angle: Float(-yaw), axis: SIMD3<Float>(0, 1, 0))
     }
 
     private static func direction(_ point: ScenePoint) -> SIMD3<Float> {

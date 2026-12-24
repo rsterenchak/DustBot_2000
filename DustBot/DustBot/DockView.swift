@@ -486,13 +486,18 @@ extension RobotColour {
     /// The lit and shaded sides of the robot's shell in this colour, shared
     /// by every picture of the robot.
     var shell: (light: Color, dark: Color) {
+        (Color(hex: shellHex.light), Color(hex: shellHex.dark))
+    }
+
+    /// The same two as 0xRRGGBB, for the robot in the Camera view's 3D scene.
+    var shellHex: (light: UInt32, dark: UInt32) {
         switch self {
-        case .charcoal: (Color(hex: 0x5A6068), Color(hex: 0x2A2F36))
-        case .white: (Color(hex: 0xFCFCFD), Color(hex: 0xC9CED5))
-        case .teal: (Color(hex: 0x4FD1C3), Color(hex: 0x12867A))
-        case .sand: (Color(hex: 0xEADBC2), Color(hex: 0xB9A280))
-        case .red: (Color(hex: 0xE0675D), Color(hex: 0x9E2F27))
-        case .blue: (Color(hex: 0x6C95E0), Color(hex: 0x2C4F99))
+        case .charcoal: (0x5A6068, 0x2A2F36)
+        case .white: (0xFCFCFD, 0xC9CED5)
+        case .teal: (0x4FD1C3, 0x12867A)
+        case .sand: (0xEADBC2, 0xB9A280)
+        case .red: (0xE0675D, 0x9E2F27)
+        case .blue: (0x6C95E0, 0x2C4F99)
         }
     }
 }

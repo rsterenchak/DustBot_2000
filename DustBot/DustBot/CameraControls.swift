@@ -325,7 +325,8 @@ struct PauseScreen: View {
 
 /// The controls laid over the Camera view, as in docs/mockups/camera-view.html:
 /// the pause and auto clean buttons top left, the mini map top right, the thumb
-/// stick bottom left and the robot's own bumper along the bottom edge. Once no
+/// stick bottom left and the robot's own bumper along the bottom edge, which
+/// slides away while auto clean shows the robot from behind. Once no
 /// mess is left the auto clean button goes and the home button pops in beside
 /// the pause button, glowing teal as a hint. No text; each control has a spoken
 /// label only.
@@ -710,6 +711,9 @@ private enum MiniMapArt {
 struct CameraBumperLayout: Equatable {
     /// How far the bumper rises from the bottom of the screen.
     static let rise: CGFloat = 46
+    /// How far down the bumper slides, with all that is on it, to be out of
+    /// sight while the robot is seen from behind.
+    static let slide = rise + 4
     /// How tall the dust bin's window is.
     static let binWindowHeight: CGFloat = 24
     /// The width of the teal light.
@@ -871,12 +875,19 @@ enum DustBinArt {
 /// shallow arc in the robot's colour rising from the bottom edge, with the
 /// clear window of its dust bin in the middle and a teal light above that.
 /// While the wheels are sticky, splashes of the spill show either side of the
-/// window and fade as the wheels run clean. Drawn flat over the scene; it takes no touches.
+/// window and fade as the wheels run clean. It belongs to the view from the
+/// robot's eye, so it slides off the bottom of the screen while auto clean
+/// shows the robot from behind, in time with the view's glide, and back after;
+/// with Reduce Motion on it goes and comes at once. Drawn flat over the scene;
+/// it takes no touches.
 private struct CameraBumper: View {
     let world: HomeWorld
     let colour: RobotColour
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        let isAway = world.isAutoCleaning
         // Read here, in the body, so the window redraws as the bin fills and
         // the splashes as the wheels run clean.
         let fill = world.binFill
@@ -903,6 +914,8 @@ private struct CameraBumper: View {
                     .position(x: layout.light.midX, y: layout.light.midY)
             }
         }
+        .offset(y: isAway ? CameraBumperLayout.slide : 0)
+        .animation(reduceMotion ? nil : .easeInOut(duration: CameraScene.glideDuration), value: isAway)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

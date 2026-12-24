@@ -598,3 +598,304 @@ struct WaitingParcelSceneTests {
         #expect(CameraScene.trailDotStrength == 0.35)
     }
 }
+
+/// The robot's own body, seen from behind while auto clean drives.
+@MainActor
+struct RobotBodyTests {
+
+    private let spot = HomePoint(x: 210, y: 140)
+
+    /// How far the farthest point of `solid` is from `point` across the floor.
+    private func reach(of solid: SceneSolid, from point: HomePoint) -> Double {
+        switch solid.shape {
+        case .box: solid.floorCorners.map { $0.distance(to: point) }.max() ?? 0
+        case .cylinder, .sphere: solid.centre.onMap.distance(to: point) + max(solid.size.x, solid.size.z) / 2
+        }
+    }
+
+    @Test(arguments: BodyShape.allCases, [0, 0.7, Double.pi / 2, -2.4])
+    func everyPartLiesWithinTheRobotsRadius(shape: BodyShape, heading: Double) {
+        let solids = CameraScene.robot(shape, colour: .teal, at: spot, heading: heading)
+        #expect(!solids.isEmpty)
+        for solid in solids {
+            #expect(reach(of: solid, from: spot) <= HomeWorld.robotRadius, "\(shape) is wider than the robot")
+            #expect(solid.bottom >= 0)
+        }
+        // And it is about as large as the robot is.
+        #expect((solids.map { reach(of: $0, from: spot) }.max() ?? 0) > HomeWorld.robotRadius - 1)
+    }
+
+    @Test(arguments: RobotColour.allCases)
+    func theShellIsThePickedColourOverAGraphiteBase(colour: RobotColour) throws {
+        let solids = CameraScene.robot(.round, colour: colour, at: spot, heading: 0)
+        let widest = solids.sorted { $0.size.x > $1.size.x }
+        try #require(widest.count > 2)
+        let base = widest[0], shell = widest[1]
+        #expect(base.colour == SceneColour(hex: 0x2A2F36))
+        #expect(shell.colour == SceneColour(hex: colour.shellHex.light))
+        #expect(shell.size.x < base.size.x)
+        #expect(shell.bottom >= base.top)
+    }
+
+    @Test(arguments: BodyShape.allCases, [0, 0.7, Double.pi / 2, -2.4])
+    func theTealLightIsAtTheFrontAndTheRoundSensorOnTop(shape: BodyShape, heading: Double) throws {
+        let solids = CameraScene.robot(shape, colour: .white, at: spot, heading: heading)
+        let lights = solids.filter { $0.kind == .robotLight }
+        #expect(lights.count == 1)
+        let light = try #require(lights.first)
+        #expect(light.colour == SceneColour(hex: Palette.accentTealHex))
+        let offset = light.centre.onMap - spot
+        #expect(offset.dot(HomePoint(angle: heading)) > HomeWorld.robotRadius / 2)
+        #expect(abs(offset.dot(HomePoint(angle: heading + .pi / 2))) < 1e-9)
+
+        let highest = try #require(solids.max { $0.top < $1.top })
+        #expect(highest.shape == .cylinder)
+        #expect(highest.size.x == highest.size.z)
+    }
+
+    @Test func theThreeShapesLookDifferent() {
+        let shapes = BodyShape.allCases.map { CameraScene.robot($0, colour: .teal, at: .zero, heading: 0) }
+        for (index, solids) in shapes.enumerated() {
+            #expect(shapes.dropFirst(index + 1).allSatisfy { $0 != solids })
+        }
+        // The square front is wider across its front edge than the round one.
+        func frontWidth(_ solids: [SceneSolid]) -> Double {
+            solids.filter { $0.kind == .robotBody && $0.shape == .box && $0.bottom < 5 }
+                .filter { $0.centre.x + $0.size.x / 2 > 11 }.map(\.size.z).max() ?? 0
+        }
+        #expect(frontWidth(shapes[BodyShape.allCases.firstIndex(of: .squareFront)!]) > 15)
+        #expect(frontWidth(shapes[BodyShape.allCases.firstIndex(of: .round)!]) == 0)
+    }
+
+    /// Moving and turning the parts made at the origin, as the view does,
+    /// puts them where they would be made.
+    @Test func theBodyTurnsAsOnePiece() {
+        let heading = 1.1
+        let still = CameraScene.robot(.squareFront, colour: .red, at: .zero, heading: 0)
+        let turned = CameraScene.robot(.squareFront, colour: .red, at: spot, heading: heading)
+        let ahead = HomePoint(angle: heading), right = HomePoint(angle: heading + .pi / 2)
+        #expect(still.count == turned.count)
+        for (a, b) in zip(still, turned) {
+            let expected = spot + ahead * a.centre.x + right * a.centre.z
+            #expect(expected.distance(to: b.centre.onMap) < 1e-9)
+            #expect(a.centre.y == b.centre.y && a.size == b.size)
+            #expect(b.yaw == heading)
+        }
+    }
+
+    @Test func theBodyShowsOnTopOfTheDockButNotInTheRobotsEye() {
+        let solids = CameraScene.robot(.round, colour: .teal, at: .zero, heading: 0)
+        let dockTop = CameraScene.solids(for: .standard).filter { $0.kind == .dock }.map(\.top).max() ?? 0
+        #expect(solids.contains { $0.top > dockTop && $0.size.x > HomeWorld.robotRadius })
+        // The lowest the nearest drawn slice reaches from the robot's eye, on
+        // a screen no taller than it is wide.
+        let slice = CameraScene.nearDistance * tan(CameraScene.horizontalFieldOfView * .pi / 360)
+        #expect(solids.allSatisfy { $0.top < CameraScene.cameraHeight - slice })
+    }
+
+    @Test func theHomeItselfHasNoRobotInIt() {
+        for place in Place.allCases {
+            #expect(!CameraScene.solids(for: place.plan).contains { $0.kind == .robotBody || $0.kind == .robotLight })
+        }
+    }
+}
+
+/// The camera behind the robot, and the glide to it and back.
+@MainActor
+struct FollowCameraTests {
+
+    private static let headings = (0..<8).map { Double($0) * .pi / 4 }
+    /// Both places with every room open and with only their first one open.
+    private static let plans = Place.allCases.flatMap { place in
+        [place.plan, place.plan.opening(only: [place.rooms[0]])]
+    }
+    /// The middle of the living room, with nothing near it.
+    private let openFloor = HomePoint(x: 180, y: 250)
+
+    private func followPose(robot: HomePoint, heading: Double, in plan: FloorPlan? = nil) -> CameraPose {
+        CameraScene.cameraPose(robot: robot, heading: heading, glide: 1, in: plan ?? .standard)
+    }
+
+    private func dot(_ a: ScenePoint, _ b: ScenePoint) -> Double { a.x * b.x + a.y * b.y + a.z * b.z }
+
+    /// How far down from level the camera sees `point`, less how far down it
+    /// looks: how far below the middle of the picture the point is.
+    private func angleBelowCentre(of point: ScenePoint, from pose: CameraPose) -> Double {
+        let offset = ScenePoint(x: point.x - pose.position.x, y: point.y - pose.position.y, z: point.z - pose.position.z)
+        return atan2(-dot(offset, pose.up), dot(offset, pose.forward))
+    }
+
+    /// Everywhere the camera is most likely to be squeezed: on the dock, in
+    /// each open doorway, and up against both sides of each wall.
+    private func tightSpots(in plan: FloorPlan) -> [HomePoint] {
+        let doorways = plan.doorways.filter { plan.openRooms.contains($0.room) }
+            .map { ($0.span.start + $0.span.end) * 0.5 }
+        let world = HomeWorld(plan: plan)
+        let besideWalls = plan.walls.flatMap { wall -> [HomePoint] in
+            let along = wall.end - wall.start
+            let out = HomePoint(angle: along.angle + .pi / 2) * HomeWorld.robotRadius
+            return stride(from: 0.05, to: 1, by: 0.05).flatMap { share in
+                [wall.start + along * share + out, wall.start + along * share - out]
+            }.filter { !world.isBlocked(at: $0) }
+        }
+        return [plan.dockPosition] + doorways + besideWalls
+    }
+
+    @Test(arguments: headings)
+    func onOpenFloorItSitsBehindAndAboveLookingDownAtTheRobot(heading: Double) {
+        let robot = openFloor
+        let pose = followPose(robot: robot, heading: heading)
+        let offset = pose.position.onMap - robot
+        #expect(offset.dot(HomePoint(angle: heading)) < 0)
+        #expect(abs(offset.dot(HomePoint(angle: heading + .pi / 2))) < 1e-9)
+        #expect(pose.position.y > CameraScene.cameraHeight)
+        #expect(pose.forward.y < 0)
+        #expect(pose.forward.onMap.dot(HomePoint(angle: heading)) > 0)
+    }
+
+    @Test func withNothingBehindTheRobotItSitsAtItsFullDistance() {
+        let pose = followPose(robot: openFloor, heading: 0)
+        #expect(abs(pose.position.x - (openFloor.x - CameraScene.followDistance)) < 1e-9)
+        #expect(abs(pose.position.y - CameraScene.followHeight) < 1e-9)
+    }
+
+    @Test(arguments: headings)
+    func theFollowPictureIsNeitherMirroredNorTurnedOver(heading: Double) {
+        let pose = followPose(robot: openFloor, heading: heading)
+        let eye = CameraScene.cameraPose(robot: openFloor, heading: heading)
+        #expect(pose.right == eye.right)
+        #expect(pose.up.y > 0)
+        #expect(abs(dot(pose.forward, pose.forward) - 1) < 1e-9)
+        #expect(abs(dot(pose.up, pose.up) - 1) < 1e-9)
+        #expect(abs(dot(pose.forward, pose.right)) < 1e-9)
+        #expect(abs(dot(pose.forward, pose.up)) < 1e-9)
+    }
+
+    @Test func fromTheRobotsEyeUpIsStraightUp() {
+        #expect(CameraScene.cameraPose(robot: openFloor, heading: 0.8).up.y == 1)
+    }
+
+    @Test(arguments: plans)
+    func inTightSpotsItNeverLeavesTheRobotsSideOfAWall(plan: FloorPlan) {
+        let reach = CameraScene.nearReach
+        let solids = CameraScene.solids(for: plan).filter { $0.kind == .wall || $0.kind == .door || $0.kind == .doorFrame }
+        let spots = tightSpots(in: plan)
+        #expect(spots.count > 20)
+        for robot in spots {
+            for heading in Self.headings {
+                let pose = followPose(robot: robot, heading: heading, in: plan)
+                let camera = pose.position
+                let place = "robot at \(robot.x), \(robot.y) facing \(heading)"
+                #expect(camera.y > CameraScene.cameraHeight)
+                #expect((camera.onMap - robot).dot(HomePoint(angle: heading)) < 0, "not behind: \(place)")
+                for solid in solids where solid.bottom < camera.y + reach && solid.top > camera.y - reach {
+                    #expect(solid.floorDistance(to: camera.onMap) >= reach, "too near a \(solid.kind): \(place)")
+                }
+                // The whole line of sight from the robot's top to the camera.
+                let blocked = (0...40).contains { step in
+                    let share = Double(step) / 40
+                    let height = 10 + (camera.y - 10) * share
+                    let point = robot + (camera.onMap - robot) * share
+                    return solids.contains { $0.bottom <= height && $0.top >= height && $0.floorDistance(to: point) == 0 }
+                }
+                #expect(!blocked, "a wall is in the way: \(place)")
+                // Still low in the middle of the picture, inside its height on
+                // a wide phone screen.
+                let below = angleBelowCentre(of: ScenePoint(robot, height: 0), from: pose)
+                let half = CameraScene.verticalFieldOfView(aspect: 932.0 / 430) * .pi / 360
+                #expect(below > 0 && below < half * 0.6, "robot out of place in the picture: \(place)")
+            }
+        }
+    }
+
+    @Test func aWallCloseBehindBringsItInAndUp() {
+        let open = followPose(robot: openFloor, heading: 0)
+        let robot = HomePoint(x: HomeWorld.robotRadius, y: 200)
+        let squeezed = followPose(robot: robot, heading: 0)
+        #expect(squeezed.position.onMap.distance(to: robot) < 16)
+        #expect(squeezed.position.x > 0)
+        #expect(squeezed.position.y > open.position.y)
+        // Never up to the wall over a doorway.
+        #expect(squeezed.position.y + CameraScene.nearReach < CameraScene.doorwayHeight)
+    }
+
+    @Test func furnitureNeverStandsBetweenItAndTheRobot() {
+        for plan in Self.plans {
+            for piece in plan.furniture {
+                let f = piece.footprint
+                let gap = HomeWorld.robotRadius
+                let world = HomeWorld(plan: plan)
+                let spots = [HomePoint(x: f.minX - gap, y: f.center.y), HomePoint(x: f.maxX + gap, y: f.center.y),
+                             HomePoint(x: f.center.x, y: f.minY - gap), HomePoint(x: f.center.x, y: f.maxY + gap)]
+                for robot in spots where !world.isBlocked(at: robot) {
+                    for heading in Self.headings {
+                        let camera = followPose(robot: robot, heading: heading, in: plan).position.onMap
+                        for step in 0...40 {
+                            let point = robot + (camera - robot) * (Double(step) / 40)
+                            #expect(!f.contains(point), "\(piece.kind) hides the robot")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Turning on the spot just past a doorway swings the camera past the end
+    /// of the wall, where the way back changes from long to short.
+    @Test func theCameraGlidesInRatherThanJumpingAsTheViewSwingsPastAWallsEnd() {
+        let robot = HomePoint(x: 330, y: 253)
+        let backs = (0...360).map { CameraScene.followBack(robot: robot, heading: Double($0) * .pi / 180, in: .standard) }
+        #expect((backs.max() ?? 0) - (backs.min() ?? 0) > 40)
+        #expect(zip(backs, backs.dropFirst()).allSatisfy { abs($0 - $1) < 15 })
+    }
+
+    // MARK: - The glide
+
+    @Test(arguments: headings)
+    func aGlideRunsFromTheRobotsEyeToTheFollowPose(heading: Double) {
+        let robot = FloorPlan.standard.dockPosition
+        let start = CameraScene.cameraPose(robot: robot, heading: heading, glide: 0, in: .standard)
+        #expect(start == CameraScene.cameraPose(robot: robot, heading: heading))
+        let end = followPose(robot: robot, heading: heading)
+        // On the way it only ever moves back and up.
+        let poses = stride(from: 0.0, through: 1, by: 0.05).map {
+            CameraScene.cameraPose(robot: robot, heading: heading, glide: $0, in: .standard)
+        }
+        for (before, after) in zip(poses, poses.dropFirst()) {
+            #expect(after.position.y > before.position.y)
+            #expect(after.position.onMap.distance(to: robot) >= before.position.onMap.distance(to: robot))
+        }
+        #expect(CameraScene.cameraPose(robot: robot, heading: heading, glide: 2, in: .standard) == end)
+    }
+
+    @Test func theGlideTakesWellUnderASecondEachWay() {
+        #expect(CameraScene.glideDuration < 0.8)
+        let frame = 1.0 / 60
+        for isFollowing in [true, false] {
+            var glide = isFollowing ? 0.0 : 1.0
+            let target = isFollowing ? 1.0 : 0.0
+            var frames = 0
+            while glide != target && frames < 1000 {
+                let next = CameraScene.glided(from: glide, isFollowing: isFollowing, elapsed: frame, reduceMotion: false)
+                #expect(abs(next - glide) <= frame / CameraScene.glideDuration + 1e-9)
+                #expect((0...1).contains(next))
+                glide = next
+                frames += 1
+            }
+            #expect(glide == target)
+            #expect(frames > 1)
+            #expect(Double(frames) * frame < CameraScene.glideDuration + 2 * frame)
+        }
+    }
+
+    @Test func withReduceMotionTheViewCuts() {
+        #expect(CameraScene.glided(from: 0, isFollowing: true, elapsed: 0, reduceMotion: true) == 1)
+        #expect(CameraScene.glided(from: 1, isFollowing: false, elapsed: 0, reduceMotion: true) == 0)
+    }
+
+    @Test func aViewAlreadyThereStaysThere() {
+        #expect(CameraScene.glided(from: 1, isFollowing: true, elapsed: 5, reduceMotion: false) == 1)
+        #expect(CameraScene.glided(from: 0, isFollowing: false, elapsed: 5, reduceMotion: false) == 0)
+        #expect(CameraScene.glided(from: 0.4, isFollowing: true, elapsed: 0, reduceMotion: false) == 0.4)
+    }
+}

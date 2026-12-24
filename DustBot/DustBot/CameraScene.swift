@@ -86,6 +86,10 @@ struct SceneSolid: Equatable {
         /// One faint teal dot of the trail home, lying on the floor, drawn
         /// see-through.
         case trailDot
+        /// A part of the robot's own body, seen only from behind it.
+        case robotBody
+        /// The small teal light at the robot's front.
+        case robotLight
     }
 
     enum Shape: Equatable {
@@ -150,18 +154,23 @@ struct ClusterPlacement: Equatable {
     }
 }
 
-/// Where the robot's camera is and which way it looks.
+/// Where the camera is and which way it looks.
 struct CameraPose: Equatable {
     let position: ScenePoint
-    /// Straight ahead, level with the floor.
+    /// Straight ahead: level with the floor from the robot's own eye, and
+    /// tilted down toward it from behind the robot.
     let forward: ScenePoint
-    /// To the robot's right, level with the floor.
+    /// To the robot's right, always level with the floor.
     let right: ScenePoint
+
+    /// The top of the picture, square to the other two.
+    var up: ScenePoint { right.cross(forward) }
 }
 
 /// The Camera view's 3D home, described without drawing it: the solids built
-/// from a `FloorPlan` and the camera built from the robot's position and
-/// heading. `CameraView` turns this description into a scene.
+/// from a `FloorPlan`, the robot's own body, and the camera built from the
+/// robot's position and heading, in its eye or following behind it.
+/// `CameraView` turns this description into a scene.
 enum CameraScene {
 
     // MARK: - The camera
@@ -186,13 +195,19 @@ enum CameraScene {
 
     /// The camera on the robot at `robot`, facing `heading`.
     static func cameraPose(robot: HomePoint, heading: Double) -> CameraPose {
+        pose(robot: robot, heading: heading, back: 0, height: cameraHeight, tilt: 0)
+    }
+
+    /// The camera `back` behind the robot at `robot`, `height` above the
+    /// floor, looking along `heading` and `tilt` radians down from level.
+    private static func pose(robot: HomePoint, heading: Double, back: Double, height: Double, tilt: Double) -> CameraPose {
         let ahead = HomePoint(angle: heading)
         // The map's y points down, so turning clockwise on screen takes
         // (x, y) to (-y, x).
         let right = HomePoint(x: -ahead.y, y: ahead.x)
         return CameraPose(
-            position: ScenePoint(robot, height: cameraHeight),
-            forward: ScenePoint(ahead, height: 0),
+            position: ScenePoint(robot - ahead * back, height: height),
+            forward: ScenePoint(ahead * cos(tilt), height: -sin(tilt)),
             right: ScenePoint(right, height: 0)
         )
     }
@@ -217,6 +232,78 @@ enum CameraScene {
         guard aspect > 0 else { return horizontalFieldOfView }
         let halfWidth = tan(horizontalFieldOfView * .pi / 360)
         return 2 * atan(halfWidth / aspect) * 180 / .pi
+    }
+
+    // MARK: - The follow camera
+
+    /// How far behind the robot the follow camera sits when nothing is in the
+    /// way there.
+    static let followDistance = 90.0
+    /// How high above the floor the follow camera is at that distance.
+    static let followHeight = 84.0
+    /// How far below the middle of the picture the robot sits, as an angle:
+    /// low enough to leave room for the floor ahead of it.
+    static let followAimAbove = 9 * Double.pi / 180
+    /// How long the view takes to glide between the robot's eye and the
+    /// follow camera.
+    static let glideDuration: TimeInterval = 0.5
+
+    /// How far behind the robot the camera may go for each point of room it
+    /// has to spare on the way there. Something it only just passes already
+    /// brings it in, so it glides in rather than jumping when the view swings
+    /// past the end of a wall.
+    private static let followEasing = 8.0
+
+    /// How far behind the robot at `robot` the follow camera sits, looking
+    /// along `heading`: `followDistance`, or less when a wall, a closed door
+    /// or furniture is nearer than that. The whole way back from the robot is
+    /// clear, with `nearReach` to spare on every side.
+    static func followBack(robot: HomePoint, heading: Double, in plan: FloorPlan) -> Double {
+        let walls = plan.walls + plan.closedDoorways.map(\.span)
+        let wallReach = wallThickness / 2 + skirtingDepth + nearReach
+        let behind = HomePoint(angle: heading) * -1
+        var back = 0.0
+        var limit = followDistance
+        // Each step goes as far as the nearest thing in any direction allows,
+        // so it can never pass through one.
+        for _ in 0..<100 where back < limit {
+            let spot = robot + behind * back
+            let toWall = walls.map { $0.closestPoint(to: spot).distance(to: spot) }.min() ?? .infinity
+            let toFurniture = plan.furniture.map { $0.footprint.closestPoint(to: spot).distance(to: spot) }.min() ?? .infinity
+            let room = min(toWall - wallReach, toFurniture - nearReach)
+            guard room > 0.01 else { return back }
+            limit = min(limit, back + room * followEasing)
+            back += room
+        }
+        return min(back, limit)
+    }
+
+    /// The camera `glide` of the way from the eye of the robot at `robot`, at
+    /// 0, to the follow camera behind it, at 1, both looking along `heading`.
+    ///
+    /// The follow camera keeps its distance from the robot in all: brought in
+    /// by something behind it, it rises, and looks down more steeply to keep
+    /// the robot in the same place in the picture.
+    static func cameraPose(robot: HomePoint, heading: Double, glide: Double, in plan: FloorPlan) -> CameraPose {
+        guard glide > 0 else { return cameraPose(robot: robot, heading: heading) }
+        let back = followBack(robot: robot, heading: heading, in: plan)
+        let height = (followDistance * followDistance + followHeight * followHeight - back * back).squareRoot()
+        let tilt = atan2(height, back) - followAimAbove
+        // Slow at both ends.
+        let progress = min(glide, 1)
+        let eased = progress * progress * (3 - 2 * progress)
+        return pose(robot: robot, heading: heading, back: back * eased,
+                    height: cameraHeight + (height - cameraHeight) * eased, tilt: tilt * eased)
+    }
+
+    /// How far the view has glided, from 0 in the robot's eye to 1 behind it,
+    /// `elapsed` seconds after it was at `glide`: out while `isFollowing` and
+    /// back otherwise. With Reduce Motion on it is there at once.
+    static func glided(from glide: Double, isFollowing: Bool, elapsed: TimeInterval, reduceMotion: Bool) -> Double {
+        let target = isFollowing ? 1.0 : 0.0
+        guard !reduceMotion else { return target }
+        let reach = max(elapsed, 0) / glideDuration
+        return isFollowing ? min(glide + reach, target) : max(glide - reach, target)
     }
 
     // MARK: - Sizes
@@ -286,6 +373,8 @@ enum CameraScene {
         static let crateTop = SceneColour(hex: 0xAE8A5C)
         static let barrel = SceneColour(hex: 0x6F8494)
         static let barrelRim = SceneColour(hex: 0x56687A)
+        static let robotBase = SceneColour(hex: 0x2A2F36)
+        static let robotSensor = SceneColour(hex: 0xE4E7EB)
     }
 
     // MARK: - The home
@@ -757,6 +846,96 @@ enum CameraScene {
             SceneSolid(kind: .dock, shape: .box, centre: ScenePoint(centre, height: body + top / 2),
                        size: ScenePoint(x: length, y: top, z: width), yaw: plan.dockHeading, colour: Colours.dockTop),
         ]
+    }
+
+    // MARK: - The robot
+
+    /// The heights the robot's body is built from. Its shell stands just
+    /// above the dock, so the robot shows on top of it when parked, and its
+    /// sensor stays below the nearest slice drawn from the robot's own eye.
+    private static let robotBaseBottom = 1.5
+    private static let robotShellBottom = 6.0
+    private static let robotShellTop = 9.5
+    private static let robotSensorTop = 12.0
+
+    /// The robot itself, standing at `robot` and facing `heading`: a graphite
+    /// base in the outline of `shape`, a shell in `colour` set in a little
+    /// from its edge, a raised round sensor, and a teal light in a dark strip
+    /// at the front.
+    static func robot(_ shape: BodyShape, colour: RobotColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
+        let ahead = HomePoint(angle: heading)
+        let right = HomePoint(angle: heading + .pi / 2)
+        func part(_ kind: SceneSolid.Kind, _ piece: OutlinePiece, from bottom: Double, to top: Double,
+                  _ colour: SceneColour) -> SceneSolid {
+            SceneSolid(kind: kind, shape: piece.shape,
+                       centre: ScenePoint(robot + ahead * piece.ahead + right * piece.across, height: (bottom + top) / 2),
+                       size: ScenePoint(x: piece.length, y: top - bottom, z: piece.width), yaw: heading, colour: colour)
+        }
+        let shell = SceneColour(hex: colour.shellHex.light)
+        let sensor = OutlinePiece.round(ahead: 0.5, radius: 4.2)
+        let strip = OutlinePiece.box(ahead: 9.2, length: 2.6, width: 8)
+        let light = OutlinePiece.box(ahead: 9.2, length: 1.6, width: 6)
+        return robotOutline(shape, inset: 0).map {
+            part(.robotBody, $0, from: robotBaseBottom, to: robotShellBottom, Colours.robotBase)
+        } + robotOutline(shape, inset: 1.5).map {
+            part(.robotBody, $0, from: robotShellBottom, to: robotShellTop, shell)
+        } + [
+            part(.robotBody, sensor, from: robotShellTop, to: robotSensorTop, Colours.robotSensor),
+            part(.robotBody, strip, from: robotShellTop, to: robotShellTop + 0.4, Colours.robotBase),
+            part(.robotLight, light, from: robotShellTop + 0.4, to: robotShellTop + 0.8, Colours.glow),
+        ]
+    }
+
+    /// One box or cylinder of the robot's outline on the floor, placed by how
+    /// far its middle is ahead of the robot's and to its right.
+    private struct OutlinePiece {
+        let shape: SceneSolid.Shape
+        let ahead: Double
+        let across: Double
+        let length: Double
+        let width: Double
+
+        static func box(ahead: Double, across: Double = 0, length: Double, width: Double) -> OutlinePiece {
+            OutlinePiece(shape: .box, ahead: ahead, across: across, length: length, width: width)
+        }
+
+        static func round(ahead: Double, across: Double = 0, radius: Double) -> OutlinePiece {
+            OutlinePiece(shape: .cylinder, ahead: ahead, across: across, length: 2 * radius, width: 2 * radius)
+        }
+    }
+
+    /// The boxes and cylinders that together fill the outline of `shape`,
+    /// pulled in by `inset` on every side: the outlines `RobotTopArt` draws,
+    /// each as large as fits inside `HomeWorld.robotRadius`.
+    private static func robotOutline(_ shape: BodyShape, inset: Double) -> [OutlinePiece] {
+        switch shape {
+        case .round:
+            return [.round(ahead: 0, radius: 15.5 - inset)]
+        case .squareFront:
+            // A half circle behind, straight sides, and a flat front with
+            // small round corners.
+            let half = 11.8 - inset, front = 12.2 - inset, corner = 2.5 - inset
+            let middle = -1.0
+            let shoulder = front - corner
+            return [
+                .round(ahead: middle, radius: half),
+                .box(ahead: (middle + shoulder) / 2, length: shoulder - middle, width: 2 * half),
+                .box(ahead: front - corner / 2, length: corner, width: 2 * (half - corner)),
+                .round(ahead: shoulder, across: -(half - corner), radius: corner),
+                .round(ahead: shoulder, across: half - corner, radius: corner),
+            ]
+        case .compact:
+            // A cross of two boxes with a round corner in each of its four
+            // gaps.
+            let half = 13.0 - inset, corner = 5.9 - inset
+            let straight = half - corner
+            return [
+                .box(ahead: 0, length: 2 * half, width: 2 * straight),
+                .box(ahead: 0, length: 2 * straight, width: 2 * half),
+            ] + [(-1.0, -1.0), (1, -1), (1, 1), (-1, 1)].map { ahead, across in
+                .round(ahead: ahead * straight, across: across * straight, radius: corner)
+            }
+        }
     }
 
     // MARK: Helpers
