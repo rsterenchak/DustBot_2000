@@ -353,6 +353,8 @@ enum CameraScene {
     static let skirtingDepth = 1.0
     /// How tall a shelf unit is, to the top of its uprights.
     static let shelfUnitHeight = 150.0
+    /// How tall a forklift is, to the top of its mast.
+    static let forkliftHeight = 200.0
 
     // MARK: - Colours
 
@@ -367,6 +369,15 @@ enum CameraScene {
     /// boards as 0xRRGGBB, in every view.
     static let shelfUprightHex: UInt32 = 0x566170
     static let shelfBoardHex: UInt32 = 0xA7AFB8
+    /// The orange of a forklift's body and the deeper orange of its
+    /// counterweight as 0xRRGGBB, then its wheels, its seat, its mast and its
+    /// forks, in every view.
+    static let forkliftBodyHex: UInt32 = 0xDE8438
+    static let forkliftWeightHex: UInt32 = 0xBC6A28
+    static let forkliftWheelHex: UInt32 = 0x1F2226
+    static let forkliftSeatHex: UInt32 = 0x343A42
+    static let forkliftMastHex: UInt32 = 0x5C6570
+    static let forkliftForkHex: UInt32 = 0x8D959E
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -413,6 +424,12 @@ enum CameraScene {
         static let barrelRim = SceneColour(hex: 0x56687A)
         static let shelfUpright = SceneColour(hex: shelfUprightHex)
         static let shelfBoard = SceneColour(hex: shelfBoardHex)
+        static let forkliftBody = SceneColour(hex: forkliftBodyHex)
+        static let forkliftWeight = SceneColour(hex: forkliftWeightHex)
+        static let forkliftWheel = SceneColour(hex: forkliftWheelHex)
+        static let forkliftSeat = SceneColour(hex: forkliftSeatHex)
+        static let forkliftMast = SceneColour(hex: forkliftMastHex)
+        static let forkliftFork = SceneColour(hex: forkliftForkHex)
         static let robotBase = SceneColour(hex: 0x2A2F36)
         static let robotSensor = SceneColour(hex: 0xE4E7EB)
     }
@@ -824,6 +841,28 @@ enum CameraScene {
                 }
             }
             return parts
+        case .forklift:
+            let bar = ForkliftShape.mastBar(in: f)
+            let seat = ForkliftShape.seat(in: f)
+            let bodyTop = 44.0
+            // Flattened balls, round from the side as wheels are.
+            var parts = ForkliftShape.wheels(in: f).map {
+                solid(kind, .sphere, $0.center, width: $0.width, depth: $0.height, from: 0, to: $0.width, Colours.forkliftWheel)
+            }
+            parts += ForkliftShape.forks(in: f).map { block(kind, $0, from: 0, to: 3, Colours.forkliftFork) }
+            parts += ForkliftShape.mastRails(in: f).map {
+                block(kind, $0, from: 0, to: forkliftHeight, Colours.forkliftMast)
+            }
+            // The plate the forks hang from, and two bars further up.
+            parts += [(3.0, 30.0), (106, 112), (forkliftHeight - 6, forkliftHeight)].map {
+                block(kind, bar, from: $0.0, to: $0.1, Colours.forkliftMast)
+            }
+            return parts + [
+                block(kind, ForkliftShape.body(in: f), from: 8, to: bodyTop, Colours.forkliftBody),
+                block(kind, ForkliftShape.counterweight(in: f), from: bodyTop, to: bodyTop + 22, Colours.forkliftWeight),
+                block(kind, seat.cushion, from: bodyTop, to: bodyTop + 9, Colours.forkliftSeat),
+                block(kind, seat.back, from: bodyTop, to: bodyTop + 40, Colours.forkliftSeat),
+            ]
         }
     }
 

@@ -181,6 +181,7 @@ struct ParcelReveal: Equatable {
             case .bedroom: "Bedroom"
             case .loadingBay: "Loading bay"
             case .aisles: "Aisles"
+            case .racking: "Racking"
             }
         case .colour(let colour):
             switch colour {

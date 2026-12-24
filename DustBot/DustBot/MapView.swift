@@ -750,19 +750,40 @@ enum MapArt {
             // The upper board with its boxes, between the tops of the uprights.
             context.fill(Path(rect(ShelfUnitShape.board(in: piece.footprint))),
                          with: .color(Color(hex: CameraScene.shelfBoardHex)))
-            for box in ShelfUnitShape.boxes(in: piece.footprint, isUpper: true) { drawBox(rect(box), in: context) }
+            for box in ShelfUnitShape.boxes(in: piece.footprint, isUpper: true) {
+                drawBox(rect(box), isTapeAcross: ShelfUnitShape.runsAcross(piece.footprint), in: context)
+            }
             for upright in ShelfUnitShape.uprights(in: piece.footprint) {
                 context.fill(Path(rect(upright)), with: .color(Color(hex: CameraScene.shelfUprightHex)))
             }
+        case .forklift:
+            let body = rect(ForkliftShape.body(in: piece.footprint))
+            context.fill(Path(roundedRect: body.offsetBy(dx: 4, dy: 6), cornerRadius: 6), with: .color(shadow))
+            func fill(_ parts: [HomeRect], radius: Double, _ hex: UInt32) {
+                for part in parts {
+                    context.fill(Path(roundedRect: rect(part), cornerRadius: radius), with: .color(Color(hex: hex)))
+                }
+            }
+            let seat = ForkliftShape.seat(in: piece.footprint)
+            fill(ForkliftShape.forks(in: piece.footprint), radius: 2, CameraScene.forkliftForkHex)
+            fill(ForkliftShape.wheels(in: piece.footprint), radius: 3, CameraScene.forkliftWheelHex)
+            fill([ForkliftShape.body(in: piece.footprint)], radius: 6, CameraScene.forkliftBodyHex)
+            fill([ForkliftShape.counterweight(in: piece.footprint)], radius: 5, CameraScene.forkliftWeightHex)
+            fill([seat.cushion, seat.back], radius: 2, CameraScene.forkliftSeatHex)
+            fill([ForkliftShape.mastBar(in: piece.footprint)] + ForkliftShape.mastRails(in: piece.footprint),
+                 radius: 1, CameraScene.forkliftMastHex)
         }
     }
 
-    /// One closed cardboard box from above, a strip of tape down its middle.
-    private static func drawBox(_ box: CGRect, in context: GraphicsContext) {
+    /// One closed cardboard box from above, a strip of tape down its middle, or
+    /// from side to side when `isTapeAcross` is set.
+    private static func drawBox(_ box: CGRect, isTapeAcross: Bool = false, in context: GraphicsContext) {
         context.fill(Path(roundedRect: box, cornerRadius: 2), with: vertical(cardboard, box))
         context.stroke(Path(roundedRect: box, cornerRadius: 2), with: .color(Color(hex: 0x9C7C52)), lineWidth: 1)
-        context.fill(Path(CGRect(x: box.midX - 2.5, y: box.minY, width: 5, height: box.height)),
-                     with: .color(Color(hex: 0xE3D3B4)))
+        let tape = isTapeAcross
+            ? CGRect(x: box.minX, y: box.midY - 2.5, width: box.width, height: 5)
+            : CGRect(x: box.midX - 2.5, y: box.minY, width: 5, height: box.height)
+        context.fill(Path(tape), with: .color(Color(hex: 0xE3D3B4)))
     }
 
     private static let cardboard = Gradient(colors: [Color(hex: 0xCFAE7E), Color(hex: 0xB8945F)])
