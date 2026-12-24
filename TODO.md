@@ -568,3 +568,33 @@
     - The number of live patches is bounded by the 6 seconds, so no separate cap is needed, but lay none while the robot is docked or standing still.
     - `HomeWorld` should stay free of `RobotCatalog`: pass it a plain Bool.
   <!-- id: 90450b50-38bc-406c-a7de-4738033038bd -->
+
+- [ ] **[MEDIUM]** Let a mopping robot wipe up sticky spills without tracking wheel prints
+  - Type: feature
+  - Description: Today every robot treats a sticky spill the same way: driving into it makes the wheels sticky, so the robot lays wheel prints until it has driven them off, and the spill only goes once the robot crosses its middle. A robot with a mop should handle a spill better. It wipes the spill up as soon as it drives into it and its wheels never go sticky, so it leaves no prints. A robot with no mop (the compact model) behaves exactly as it does today. Every robot can still finish every clean.
+  - File: DustBot/DustBot/HomeWorld.swift, DustBot/DustBotTests/HomeWorldTests.swift
+  - Behavior:
+    - This uses `HomeWorld.mops`, which the wet shine entry added. Nothing new is passed in.
+    - When `mops` is true and the robot drives into a spill, anywhere inside its radius, the spill starts shrinking away at once, the same shrink it has today over `spillShrinkDuration`. It does not wait for the robot to reach the share of the radius that `spillCleanShare` sets.
+    - When `mops` is true the wheels never go sticky: `areWheelsSticky` stays false, no wheel print is laid, and the bumper shows no splashes.
+    - A wiped spill still counts as caught mess the way a cleaned spill does today, so the bin level and the end of the clean work unchanged.
+    - `spillEntryCount` still goes up when a mopping robot drives into a spill, so anything that listens for it keeps working.
+    - When `mops` is false nothing changes: the middle of the spill cleans it, the edge makes sticky wheels, and prints are laid up to `maxPrintsPerSpill`.
+    - Auto clean needs no new rule. It already drives to each spill, and with a mop it finds no prints to chase afterward.
+  - Acceptance criteria:
+    - In a world made with `mops: true`, driving the robot across the edge of a spill, outside `spillCleanShare` of its radius, starts the spill shrinking and it is gone after `spillShrinkDuration`.
+    - In a world made with `mops: true`, `areWheelsSticky` is never true and `printsLaidCount` stays 0 after driving through a spill and on for longer than `stickyDistance`.
+    - In a world made with `mops: false`, the existing spill and wheel print tests pass unchanged.
+    - In both kinds of world the clean ends, with `binLevel` reaching 1, once every mess including the spill is gone.
+    - The unit tests cover each line above without rendering the app.
+  - Out of scope:
+    - Mess that only a mop can clean.
+    - Any change to the wet shine, its colour or how long it lasts.
+    - A new sound or picture for wiping a spill.
+    - Changes to where spills sit in either floor plan.
+    - Telling the player which robot mops, on the Dock, the Shelf or the Build Bench.
+  - Implementation notes:
+    - Follow CLAUDE.md: do not render the app during the run, and add no numbers, text, scores or timers to a play screen.
+    - The sticky wheel logic sits where the robot's travel is advanced and sets `stickyWheels`; guard it with `mops` rather than clearing prints after they are laid.
+    - The spill's shrink is started by setting `spillAges[mess.id]`; for a mopping robot use the spill's full radius in that check.
+  <!-- id: da97d20f-952a-495a-b01e-8da9016e9d26 -->
