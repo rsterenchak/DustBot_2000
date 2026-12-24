@@ -534,3 +534,37 @@
   - Out of scope: no change to the home, the loading bay or the aisles, or to the order of the rewards before the racking. The forklift does not move, make sound or carry anything. No numbers, timers or text.
   - Implementation notes: add to DustBot/DustBotTests/HomeWorldTests.swift: on the warehouse plan with the racking open, `route(to:)` from the dock reaches each written crumb and a spot on each side of the forklift; for 50 seeds the scatter keeps 14 crumbs in the racking, each reachable, clear of every footprint and outside the spill; auto clean ticked with no stick input catches every mess and ends docked; with the racking closed the plan holds none of its mess and not its spill; a unit wider than deep gets six uprights and four boxes a board, all inside its footprint. Add to DustBot/DustBotTests/CollectionTests.swift: the racking comes right after the aisles, a save owning everything else is awarded it next, and stickers follow. Add to DustBot/DustBotTests/CameraSceneTests.swift: every forklift solid lies inside its footprint; for the robot at several spots around the forklift and along each rack at eight headings the follow camera is outside every footprint; the shot rule still gives a corner shot in the racking. Extend DustBot/DustBotTests/ShelfTests.swift to six rooms at each screen size. Do not render the app during the run.
   <!-- id: 01d85e26-3a55-4254-b6a3-62da1fb92b16 -->
+
+- [ ] **[MEDIUM]** Add a wet shine that mopping robots leave on the floor behind them
+  - Type: feature
+  - Description: Two of the three robots carry a mop (the round model's two mop pads, the square front's mop plate) but nothing on the floor shows it. A robot with a mop should leave a glossy wet stripe behind it as it drives, which dries and fades away after a few seconds. The compact model has no mop and leaves none. The shine is only something to look at: it is not mess, it changes nothing about cleaning, and every robot can still finish every clean.
+  - File: DustBot/DustBot/RobotCatalog.swift, DustBot/DustBot/HomeWorld.swift, DustBot/DustBot/CameraScene.swift, DustBot/DustBot/CameraView.swift, DustBot/DustBot/ContentView.swift, DustBot/DustBotTests/RobotCatalogTests.swift, DustBot/DustBotTests/HomeWorldTests.swift, DustBot/DustBotTests/CameraSceneTests.swift
+  - Behavior:
+    - `RobotModel` gains `mops`, true when its parts include a `.mopPad` or a `.mopPlate`. Today that is the round and square front models, and not the compact.
+    - `HomeWorld` is told at its start whether its robot mops (for example `HomeWorld(plan:mops:)`, false by default). `ContentView` passes the selected model's `mops` where it makes the world for a clean.
+    - While a mopping robot drives off its dock, the world lays a wet patch behind the robot each time it has travelled about 12 points, at the spot the robot's back has just left, with the robot's heading at that moment. Each patch is about as wide as the robot and about 14 points long, so patches overlap into one unbroken stripe.
+    - Each patch ages with driving time, the same clock the spills use, so it holds still while the game is paused. A patch is gone 6 seconds after it was laid.
+    - The world offers the patches to its views as a read-only list (for example `wetPatches`, each with a position, a heading and a wetness from 1 down to 0). They are never part of `messes`.
+    - `CameraScene` turns each patch into a flat solid of a new kind (for example `.wetShine`) lying just above the floor and below crumbs, spills and wheel prints, a pale blue-white whose opacity follows the patch's wetness, about 0.35 at its wettest. `CameraView` draws it glossy, the way it draws a spill.
+    - The shine shows in every camera shot: the robot's eye view, the follow cam and the room corner shot.
+    - A robot with no mop lays nothing, and its clean looks exactly as it does today.
+  - Acceptance criteria:
+    - `RobotCatalog.round.mops` and `RobotCatalog.squareFront.mops` are true and `RobotCatalog.compact.mops` is false.
+    - A world made with `mops: true` has wet patches after the robot has driven 60 points from its dock, and none while it sits docked.
+    - A world made with `mops: false` never has a wet patch.
+    - A patch's wetness only falls as the world advances, and the patch is gone once 6 seconds of driving time have passed since it was laid.
+    - Wet patches never change `messes`, `caughtCount`, `binLevel`, `cleanedCells`, the wheel prints a spill gives, or where auto clean drives.
+    - The scene holds one `.wetShine` solid for each wet patch, and none for a robot with no mop.
+    - The unit tests cover each line above without rendering the app.
+  - Out of scope:
+    - A mop wiping up spills or stopping wheel prints.
+    - Mess that only a mop can clean.
+    - Drawing the shine on the Map view or the mini map.
+    - Any sound for mopping.
+    - Changes to the Build Bench, the Dock or the Shelf.
+  - Implementation notes:
+    - Follow CLAUDE.md: do not render the app during the run, and add no numbers, text, scores or timers to a play screen.
+    - Keep the spacing, the patch length and the 6 seconds as named constants on `HomeWorld` so they are easy to tune after a play.
+    - The number of live patches is bounded by the 6 seconds, so no separate cap is needed, but lay none while the robot is docked or standing still.
+    - `HomeWorld` should stay free of `RobotCatalog`: pass it a plain Bool.
+  <!-- id: 90450b50-38bc-406c-a7de-4738033038bd -->
