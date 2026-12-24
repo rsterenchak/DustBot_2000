@@ -3485,19 +3485,15 @@ struct MoppingTests {
     // MARK: - What it leaves alone
 
     /// The same auto clean by a robot with a mop and one without, in the home
-    /// and in the loading bay, where both first drive through the spill's edge.
+    /// and in the loading bay. The spill is left out of the bay: it is the one
+    /// thing the two handle differently, as `MopAndSpillTests` covers.
     @Test(arguments: Place.allCases)
     func aMopChangesNothingElseAboutAClean(place: Place) {
-        let plan = place == .home ? FloorPlan.standard : bay
+        var plan = place == .home ? FloorPlan.standard : bay
+        plan.spills = []
         let mopping = HomeWorld(plan: plan, mops: true), dry = HomeWorld(plan: plan)
         for world in [mopping, dry] {
-            if let spill = plan.spills.first {
-                world.place(at: spill.centre + HomePoint(x: -spill.radius - 10, y: 25), heading: 0)
-                run(world, for: 2)
-                #expect(world.printsLaidCount > 0)
-            } else {
-                world.driveOff()
-            }
+            world.driveOff()
             world.setAutoCleaning(true)
         }
         var mostWet = 0
@@ -3517,5 +3513,132 @@ struct MoppingTests {
         #expect(mostWet > 0)
         #expect(mopping.isDocked && mopping.isAllClean)
         #expect(mopping.cleanedCells == dry.cleanedCells)
+    }
+}
+
+/// A sticky spill met by a robot with a mop, which wipes it up from its edge
+/// and leaves no prints.
+@MainActor
+struct MopAndSpillTests {
+
+    private let frame = 1.0 / 60
+
+    private var bay: FloorPlan { FloorPlan.warehouse.opening(only: [.loadingBay]) }
+    private var spill: Spill { bay.spills[0] }
+
+    /// How far below the spill's middle `atTheEdge` drives past it.
+    private let edgeOffset = 25.0
+
+    /// The loading bay with no crumbs, only its spill.
+    private var onlyTheSpill: FloorPlan {
+        let bay = bay
+        return FloorPlan(
+            size: bay.size, rooms: bay.rooms, walls: bay.walls, doorways: bay.doorways,
+            openRooms: bay.openRooms, furniture: bay.furniture,
+            dockPosition: bay.dockPosition, dockHeading: bay.dockHeading,
+            parcelPosition: bay.parcelPosition, messPositions: [], spills: bay.spills
+        )
+    }
+
+    private func run(_ world: HomeWorld, for seconds: Double) {
+        for _ in 0..<Int((seconds / frame).rounded()) { world.tick(dt: frame) }
+    }
+
+    private func hasSpill(_ world: HomeWorld) -> Bool {
+        world.messes.contains { $0.kind == .spill(radius: spill.radius) }
+    }
+
+    /// A robot just left of the spill, facing right to cross its edge without
+    /// ever coming near enough to its middle to clean it with no mop.
+    private func atTheEdge(of plan: FloorPlan, mops: Bool) -> HomeWorld {
+        let world = HomeWorld(plan: plan, mops: mops)
+        world.place(at: spill.centre + HomePoint(x: -spill.radius - 10, y: edgeOffset), heading: 0)
+        return world
+    }
+
+    @Test func drivingIntoTheEdgeWipesTheSpillUpAtOnce() throws {
+        #expect(edgeOffset > spill.radius * HomeWorld.spillCleanShare)
+        let world = atTheEdge(of: onlyTheSpill, mops: true)
+        for _ in 0..<120 where world.spillEntryCount == 0 {
+            #expect(world.restingMesses.contains { $0.kind == .spill(radius: spill.radius) })
+            world.tick(dt: frame)
+        }
+        #expect(world.spillEntryCount == 1)
+
+        // Shrinking where it lies from the step the robot drove into it, and
+        // still mess until it is gone.
+        #expect(!world.restingMesses.contains { $0.kind == .spill(radius: spill.radius) })
+        let shrinking = try #require(world.pickUpFlights.first { $0.mess.kind == .spill(radius: spill.radius) })
+        #expect(shrinking.position == spill.centre)
+        run(world, for: HomeWorld.spillShrinkDuration - 0.05)
+        #expect(hasSpill(world))
+        #expect(world.caughtCount == 0)
+        run(world, for: 0.1)
+        #expect(!hasSpill(world))
+        #expect(world.caughtCount == 1)
+    }
+
+    @Test func aRobotWithNoMopLeavesTheSameEdgeStickyAndPrinted() {
+        let world = atTheEdge(of: bay, mops: false)
+        run(world, for: 2)
+        #expect(hasSpill(world))
+        #expect(world.spillEntryCount == 1)
+        #expect(world.printsLaidCount > 0)
+    }
+
+    /// Across the edge and across the middle, with crumbs left so the clean is
+    /// not over, and on for longer than the wheels would have stayed sticky.
+    @Test(arguments: [25.0, 0])
+    func theWheelsNeverGoStickyAndLayNoPrints(offset: Double) {
+        let world = HomeWorld(plan: bay, mops: true)
+        world.place(at: spill.centre + HomePoint(x: -spill.radius - 10, y: offset), heading: 0)
+        let distance = 2 * spill.radius + 10 + HomeWorld.stickyDistance + 40
+        for _ in 0..<Int(distance / HomeWorld.driveSpeed / frame) {
+            world.tick(dt: frame)
+            #expect(!world.areWheelsSticky)
+            #expect(world.wheelStickiness == 0)
+        }
+        #expect(!hasSpill(world))
+        #expect(!world.isAllClean)
+        #expect(world.spillEntryCount == 1)
+        #expect(world.printsLaidCount == 0)
+        #expect(!world.messes.contains { if case .wheelPrint = $0.kind { true } else { false } })
+    }
+
+    @Test func theMopDoesNotReachASpillItIsOnlyFacing() {
+        let world = HomeWorld(plan: bay, mops: true)
+        world.place(at: spill.centre + HomePoint(x: spill.radius + 6, y: 0), heading: .pi)
+        world.tick(dt: frame)
+        #expect(world.restingMesses.contains { $0.kind == .spill(radius: spill.radius) })
+        #expect(world.spillEntryCount == 0)
+    }
+
+    @Test func aSpillWipedLastEndsTheClean() {
+        let world = atTheEdge(of: onlyTheSpill, mops: true)
+        for _ in 0..<180 where hasSpill(world) {
+            #expect(!world.isAllClean)
+            #expect(world.binLevel == 0)
+            world.tick(dt: frame)
+        }
+        #expect(world.isAllClean)
+        #expect(world.binLevel == 1)
+        #expect(world.isHomeButtonShowing)
+        #expect(world.parcelSpot != nil)
+    }
+
+    /// The whole loading bay by auto clean, after first crossing the spill's
+    /// edge, by a robot with a mop and by one without.
+    @Test(arguments: [true, false])
+    func theCleanEndsWithAFullBinWithAMopOrWithout(mops: Bool) {
+        let world = atTheEdge(of: bay, mops: mops)
+        run(world, for: 2)
+        #expect(hasSpill(world) == !mops)
+        world.setAutoCleaning(true)
+        for _ in 0..<(60 * 300) where !world.isDocked { world.tick(dt: frame) }
+        #expect(world.isDocked)
+        #expect(world.isAllClean)
+        #expect(world.binLevel == 1)
+        #expect((world.printsLaidCount == 0) == mops)
+        #expect(world.caughtCount == bay.messPositions.count + 1 + world.printsLaidCount)
     }
 }
