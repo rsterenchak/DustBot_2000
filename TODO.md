@@ -569,7 +569,7 @@
     - `HomeWorld` should stay free of `RobotCatalog`: pass it a plain Bool.
   <!-- id: 90450b50-38bc-406c-a7de-4738033038bd -->
 
-- [ ] **[MEDIUM]** Let a mopping robot wipe up sticky spills without tracking wheel prints
+- [x] **[MEDIUM]** Let a mopping robot wipe up sticky spills without tracking wheel prints — Completed: 2026-12-24
   - Type: feature
   - Description: Today every robot treats a sticky spill the same way: driving into it makes the wheels sticky, so the robot lays wheel prints until it has driven them off, and the spill only goes once the robot crosses its middle. A robot with a mop should handle a spill better. It wipes the spill up as soon as it drives into it and its wheels never go sticky, so it leaves no prints. A robot with no mop (the compact model) behaves exactly as it does today. Every robot can still finish every clean.
   - File: DustBot/DustBot/HomeWorld.swift, DustBot/DustBotTests/HomeWorldTests.swift
