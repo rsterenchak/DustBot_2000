@@ -2839,6 +2839,46 @@ struct AutoCleanTests {
         #expect(isOnRoute(world))
     }
 
+    // MARK: - How long it has been on
+
+    @Test func itsTimeCountsOnlyTheDrivingSinceItWasTurnedOn() throws {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        for _ in 0..<30 { world.tick(dt: frame) }
+        #expect(world.timeAutoCleaning == nil)
+
+        world.setAutoCleaning(true)
+        #expect(world.timeAutoCleaning == 0)
+        let pause = CleanPause()
+        for _ in 0..<60 { pause.tick(world, dt: frame) }
+        let time = try #require(world.timeAutoCleaning)
+        #expect(abs(time - 1) < 1e-9)
+
+        // Paused, it stands still.
+        #expect(pause.pause(world))
+        for _ in 0..<600 { pause.tick(world, dt: frame) }
+        #expect(world.timeAutoCleaning == time)
+        #expect(pause.end())
+
+        // Taken over, it is gone, and the next time starts from nothing.
+        world.turn(0)
+        #expect(world.timeAutoCleaning == nil)
+        world.setAutoCleaning(true)
+        #expect(world.timeAutoCleaning == 0)
+    }
+
+    @Test func theTripHomeLastsFromSettingOffUntilDocked() {
+        let world = HomeWorld(plan: plan(.standard, withCrumbsAt: [HomePoint(x: 150, y: 250)]))
+        #expect(!world.isOnTripHome)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        for _ in 0..<(60 * 300) where !world.isDocked {
+            world.tick(dt: frame)
+            #expect(world.isOnTripHome == (world.isAllClean && !world.isDocked))
+        }
+        #expect(world.isDocked)
+    }
+
     // MARK: - The button
 
     @Test func itIsOffUntilTurnedOnAndStaysOffOnTheDock() {

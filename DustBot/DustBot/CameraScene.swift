@@ -158,7 +158,7 @@ struct ClusterPlacement: Equatable {
 struct CameraPose: Equatable {
     let position: ScenePoint
     /// Straight ahead: level with the floor from the robot's own eye, and
-    /// tilted down toward it from behind the robot.
+    /// tilted down toward the robot from anywhere else.
     let forward: ScenePoint
     /// To the robot's right, always level with the floor.
     let right: ScenePoint
@@ -169,7 +169,8 @@ struct CameraPose: Equatable {
 
 /// The Camera view's 3D home, described without drawing it: the solids built
 /// from a `FloorPlan`, the robot's own body, and the camera built from the
-/// robot's position and heading, in its eye or following behind it.
+/// robot's position and heading: in its eye, following behind it, or watching
+/// it from a corner of the room.
 /// `CameraView` turns this description into a scene.
 enum CameraScene {
 
@@ -304,6 +305,37 @@ enum CameraScene {
         guard !reduceMotion else { return target }
         let reach = max(elapsed, 0) / glideDuration
         return isFollowing ? min(glide + reach, target) : max(glide - reach, target)
+    }
+
+    // MARK: - The corner camera
+
+    /// How high above the floor the corner camera is: near the top of the
+    /// walls, so it sees over the furniture.
+    static let cornerHeight = 230.0
+
+    /// How far the corner camera stays from the middle of each of the two
+    /// walls it sits between: `nearReach` clear of their skirting. A robot
+    /// against both walls is still farther out than this, so it is never
+    /// right underneath.
+    static var cornerInset: Double { wallThickness / 2 + skirtingDepth + nearReach }
+
+    /// The spot for a camera in the corner of `room` farthest from `robot`.
+    static func farthestCorner(of room: HomeRoom, from robot: HomePoint) -> HomePoint {
+        let frame = room.frame
+        let left = frame.minX + cornerInset, right = frame.maxX - cornerInset
+        let top = frame.minY + cornerInset, bottom = frame.maxY - cornerInset
+        // The two directions are apart, so the farther side of each makes the
+        // farthest corner.
+        return HomePoint(x: robot.x - left > right - robot.x ? left : right,
+                         y: robot.y - top > bottom - robot.y ? top : bottom)
+    }
+
+    /// The camera high up at `corner`, turned to put the floor under `robot`
+    /// in the middle of the picture.
+    static func cornerPose(at corner: HomePoint, watching robot: HomePoint) -> CameraPose {
+        let across = robot - corner
+        return pose(robot: corner, heading: across.angle, back: 0, height: cornerHeight,
+                    tilt: atan2(cornerHeight, across.length))
     }
 
     // MARK: - Sizes
@@ -951,6 +983,116 @@ enum CameraScene {
                               _ colour: SceneColour) -> SceneSolid {
         SceneSolid(kind: kind, shape: shape, centre: ScenePoint(centre, height: (bottom + top) / 2),
                    size: ScenePoint(x: width, y: top - bottom, z: depth), yaw: 0, colour: colour)
+    }
+}
+
+/// The shots the Camera view cuts between while auto clean runs, like a little
+/// film, and how far it has glided between the robot's eye and the follow
+/// camera.
+///
+/// The view glides out to the follow camera as auto clean starts. From there
+/// the shots go round in order, follow, corner, eye and follow again, each for
+/// its own while and each an instant cut from the last. Two things cut in with
+/// a fresh follow shot: the robot leaving the room a corner shot is of, and
+/// the trip home, which keeps that shot until the robot is docked. Once auto
+/// clean ends the view belongs in the robot's eye: it glides back there from
+/// the follow camera and cuts from the other shots.
+///
+/// It holds no clock of its own. The time it goes by is how long the robot has
+/// driven on auto clean, which stands still while the clean is paused.
+struct AutoCleanFilm: Equatable {
+    enum Shot: Equatable {
+        /// From behind and above the robot.
+        case follow
+        /// From high up at `spot`, in the corner of `room` that was farthest
+        /// from the robot when the shot began.
+        case corner(room: RoomKind, spot: HomePoint)
+        /// From the robot's own eye.
+        case eye
+
+        /// How long the shot shows before the next.
+        var duration: TimeInterval {
+            switch self {
+            case .follow: 6
+            case .corner: 5
+            case .eye: 4
+            }
+        }
+    }
+
+    /// The shot now showing, or nil while auto clean is off.
+    private(set) var shot: Shot?
+    /// How far the view has glided, as `CameraScene.glided` says. Unset until
+    /// the first frame, which starts where the view belongs with no glide.
+    private var glide: Double?
+    /// The time auto clean had been running when the shot began.
+    private var shotStart: TimeInterval = 0
+
+    /// Whether the robot's body is in the picture: whenever the view is not
+    /// from its eye.
+    var isRobotShowing: Bool {
+        if case .corner = shot { return true }
+        return (glide ?? 0) > 0
+    }
+
+    /// Moves the film on to where auto clean has been running for `time`
+    /// seconds, or is off when that is nil, with the robot at `robot`.
+    /// `elapsed` is how long the last frame showed, for the glide. With
+    /// Reduce Motion on the glide is a cut too.
+    mutating func advance(to time: TimeInterval?, robot: HomePoint, isOnTripHome: Bool, elapsed: TimeInterval,
+                          reduceMotion: Bool, in plan: FloorPlan) {
+        let before = shot
+        chooseShot(at: time, robot: robot, isOnTripHome: isOnTripHome, in: plan)
+        let isFollowing = shot == .follow
+        switch (before, shot) {
+        case (_, .corner), (_, .eye):
+            glide = 0
+        case (.corner, .follow), (.eye, .follow):
+            glide = 1
+        default:
+            glide = CameraScene.glided(from: glide ?? (isFollowing ? 1 : 0), isFollowing: isFollowing,
+                                       elapsed: elapsed, reduceMotion: reduceMotion)
+        }
+    }
+
+    private mutating func chooseShot(at time: TimeInterval?, robot: HomePoint, isOnTripHome: Bool, in plan: FloorPlan) {
+        guard let time else {
+            shot = nil
+            return
+        }
+        let room = plan.room(containing: robot)
+        var hasLeftRoom = false
+        if case .corner(let filmed, _) = shot { hasLeftRoom = filmed != room?.kind }
+        // A time before the shot began is that of a new auto clean.
+        guard var current = shot, !isOnTripHome, !hasLeftRoom, time >= shotStart else {
+            shot = .follow
+            shotStart = time
+            return
+        }
+        while time - shotStart >= current.duration {
+            shotStart += current.duration
+            switch current {
+            case .follow:
+                if let room {
+                    current = .corner(room: room.kind, spot: CameraScene.farthestCorner(of: room, from: robot))
+                } else {
+                    // In no room there is no corner to film from.
+                    current = .eye
+                }
+            case .corner: current = .eye
+            case .eye: current = .follow
+            }
+        }
+        shot = current
+    }
+
+    /// Where the camera is for the shot now showing, with the robot at `robot`
+    /// and the view swung round to `heading`.
+    func pose(robot: HomePoint, heading: Double, in plan: FloorPlan) -> CameraPose {
+        if case .corner(_, let spot) = shot {
+            return CameraScene.cornerPose(at: spot, watching: robot)
+        }
+        return CameraScene.cameraPose(robot: robot, heading: heading, glide: glide ?? 0, in: plan)
     }
 }
 

@@ -899,3 +899,289 @@ struct FollowCameraTests {
         #expect(CameraScene.glided(from: 0.4, isFollowing: true, elapsed: 0, reduceMotion: false) == 0.4)
     }
 }
+
+/// The high camera in the corner of the room the robot is in.
+@MainActor
+struct CornerCameraTests {
+
+    /// Everywhere the robot can stand in `room`, on a coarse grid.
+    private func spots(in room: HomeRoom, of plan: FloorPlan) -> [HomePoint] {
+        let world = HomeWorld(plan: plan)
+        let gap = HomeWorld.robotRadius
+        let frame = room.frame
+        return stride(from: frame.minX + gap, through: frame.maxX - gap, by: 24).flatMap { x in
+            stride(from: frame.minY + gap, through: frame.maxY - gap, by: 24).map { HomePoint(x: x, y: $0) }
+        }.filter { !world.isBlocked(at: $0) }
+    }
+
+    @Test(arguments: Place.allCases)
+    func itSitsHighInsideTheRoomLookingAtTheRobot(place: Place) {
+        let plan = place.plan
+        let reach = CameraScene.nearReach
+        let solids = CameraScene.solids(for: plan)
+        for room in plan.rooms {
+            let spots = spots(in: room, of: plan)
+            #expect(spots.count > 10)
+            for start in spots {
+                let corner = CameraScene.farthestCorner(of: room, from: start)
+                #expect(room.frame.contains(corner))
+                // Watching from the shot's start and as the robot drives on.
+                for robot in [start, spots[0], spots[spots.count / 2], spots[spots.count - 1]] {
+                    let pose = CameraScene.cornerPose(at: corner, watching: robot)
+                    let camera = pose.position
+                    #expect(camera.onMap == corner)
+                    #expect(camera.y + reach < CameraScene.wallHeight)
+
+                    let sight = ScenePoint(x: robot.x - camera.x, y: -camera.y, z: robot.y - camera.z)
+                    let distance = (sight.x * sight.x + sight.y * sight.y + sight.z * sight.z).squareRoot()
+                    #expect(abs(pose.forward.x - sight.x / distance) < 1e-9)
+                    #expect(abs(pose.forward.y - sight.y / distance) < 1e-9)
+                    #expect(abs(pose.forward.z - sight.z / distance) < 1e-9)
+                    // The right way up, and not mirrored.
+                    #expect(pose.right.y == 0)
+                    #expect(pose.up.y > 0)
+                }
+                for wall in plan.walls {
+                    #expect(wall.closestPoint(to: corner).distance(to: corner) >= reach)
+                }
+                for solid in solids where solid.top > CameraScene.cornerHeight - reach {
+                    #expect(solid.floorDistance(to: corner) >= reach - 1e-9, "too near a \(solid.kind)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: Place.allCases)
+    func itTakesTheCornerFarthestFromTheRobot(place: Place) {
+        let plan = place.plan
+        let inset = CameraScene.cornerInset
+        for room in plan.rooms {
+            let f = room.frame
+            let corners = [f.minX + inset, f.maxX - inset].flatMap { x in
+                [f.minY + inset, f.maxY - inset].map { HomePoint(x: x, y: $0) }
+            }
+            for robot in spots(in: room, of: plan) {
+                let corner = CameraScene.farthestCorner(of: room, from: robot)
+                #expect(corners.contains(corner))
+                let farthest = corners.map { $0.distance(to: robot) }.max() ?? 0
+                #expect(abs(corner.distance(to: robot) - farthest) < 1e-9)
+            }
+        }
+    }
+
+    @Test func theRobotIsNeverRightUnderneath() {
+        #expect(CameraScene.cornerInset < HomeWorld.robotRadius)
+    }
+}
+
+/// Which shot shows when while auto clean runs, and the cuts between them.
+@MainActor
+struct AutoCleanFilmTests {
+
+    private let plan = FloorPlan.standard
+    private let livingRoom = HomePoint(x: 180, y: 250)
+    private let kitchen = HomePoint(x: 400, y: 100)
+    private let frame = 1.0 / 60
+
+    private func kind(_ film: AutoCleanFilm) -> String {
+        switch film.shot {
+        case nil: "off"
+        case .follow: "follow"
+        case .corner: "corner"
+        case .eye: "eye"
+        }
+    }
+
+    private func step(_ film: inout AutoCleanFilm, to time: TimeInterval?, robot: HomePoint? = nil,
+                      isOnTripHome: Bool = false, elapsed: TimeInterval = 1.0 / 60, reduceMotion: Bool = false) {
+        film.advance(to: time, robot: robot ?? livingRoom, isOnTripHome: isOnTripHome, elapsed: elapsed,
+                     reduceMotion: reduceMotion, in: plan)
+    }
+
+    /// A film running since auto clean was turned on, stepped to `time`.
+    private func film(at time: TimeInterval) -> AutoCleanFilm {
+        var film = AutoCleanFilm()
+        step(&film, to: nil)
+        for tick in 0..<Int(time * 4) { step(&film, to: Double(tick) / 4, elapsed: 0.25) }
+        step(&film, to: time, elapsed: 0.25)
+        return film
+    }
+
+    private func eyePose(_ robot: HomePoint) -> CameraPose { CameraScene.cameraPose(robot: robot, heading: 0) }
+    private func followPose(_ robot: HomePoint) -> CameraPose {
+        CameraScene.cameraPose(robot: robot, heading: 0, glide: 1, in: plan)
+    }
+
+    @Test func theShotsGoRoundInOrder() {
+        var film = AutoCleanFilm()
+        step(&film, to: nil)
+        #expect(kind(film) == "off")
+        let moments: [(TimeInterval, String)] = [
+            (0, "follow"), (3, "follow"), (5.99, "follow"),
+            (6, "corner"), (8, "corner"), (10.99, "corner"),
+            (11, "eye"), (13, "eye"), (14.99, "eye"),
+            (15, "follow"), (20.99, "follow"), (21, "corner"), (26, "eye"), (30, "follow"),
+        ]
+        for (time, expected) in moments {
+            step(&film, to: time)
+            #expect(kind(film) == expected, "at \(time) s")
+        }
+    }
+
+    @Test func timeStandingStillHoldsTheShot() {
+        var film = film(at: 7)
+        let shot = film.shot
+        for _ in 0..<1200 { step(&film, to: 7) }
+        #expect(film.shot == shot)
+        step(&film, to: 10.9)
+        #expect(film.shot == shot)
+    }
+
+    @Test func theCornerIsKeptForTheWholeShot() {
+        var film = film(at: 6)
+        let camera = film.pose(robot: livingRoom, heading: 0, in: plan).position
+        #expect(camera.onMap == CameraScene.farthestCorner(of: plan.rooms[0], from: livingRoom))
+        // Right across the room, where another corner is the farthest.
+        let across = HomePoint(x: 20, y: 90)
+        #expect(CameraScene.farthestCorner(of: plan.rooms[0], from: across) != camera.onMap)
+        step(&film, to: 8, robot: across)
+        #expect(film.pose(robot: across, heading: 0, in: plan)
+                == CameraScene.cornerPose(at: camera.onMap, watching: across))
+    }
+
+    @Test func leavingTheRoomDuringACornerShotCutsToTheFollowCamera() {
+        var film = film(at: 7)
+        #expect(kind(film) == "corner")
+        step(&film, to: 7.5, robot: kitchen)
+        #expect(film.shot == .follow)
+        #expect(film.pose(robot: kitchen, heading: 0, in: plan) == followPose(kitchen))
+        // The round carries on from there, with a whole follow shot and then
+        // a corner of the new room.
+        step(&film, to: 13.4, robot: kitchen)
+        #expect(film.shot == .follow)
+        step(&film, to: 13.5, robot: kitchen)
+        #expect(film.shot == .corner(room: .kitchen, spot: CameraScene.farthestCorner(of: plan.rooms[1], from: kitchen)))
+        step(&film, to: 18.5, robot: kitchen)
+        #expect(film.shot == .eye)
+    }
+
+    @Test(arguments: [3.0, 7, 12])
+    func theTripHomeIsShownFromTheFollowCameraThroughout(start: TimeInterval) {
+        var film = film(at: start)
+        for second in 1...40 {
+            step(&film, to: start + Double(second), isOnTripHome: true)
+            #expect(film.shot == .follow)
+            #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == followPose(livingRoom))
+        }
+    }
+
+    // MARK: - Glides and cuts
+
+    @Test func itStartsWithTheGlideOutToTheFollowCamera() {
+        var film = AutoCleanFilm()
+        step(&film, to: nil)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == eyePose(livingRoom))
+        #expect(!film.isRobotShowing)
+        step(&film, to: frame)
+        let camera = film.pose(robot: livingRoom, heading: 0, in: plan).position
+        #expect(camera.y > CameraScene.cameraHeight && camera.y < CameraScene.followHeight)
+        #expect(film.isRobotShowing)
+        step(&film, to: 1, elapsed: 1)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == followPose(livingRoom))
+    }
+
+    @Test func withReduceMotionTheFirstGlideIsACutAndTheShotsStillChange() {
+        var film = AutoCleanFilm()
+        step(&film, to: nil, reduceMotion: true)
+        step(&film, to: 0, reduceMotion: true)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == followPose(livingRoom))
+        step(&film, to: 6, reduceMotion: true)
+        #expect(kind(film) == "corner")
+        step(&film, to: 11, reduceMotion: true)
+        #expect(kind(film) == "eye")
+    }
+
+    @Test func everyChangeOfShotIsACut() {
+        var film = film(at: 5.9)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == followPose(livingRoom))
+        #expect(film.isRobotShowing)
+        step(&film, to: 6)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan).position.y == CameraScene.cornerHeight)
+        #expect(film.isRobotShowing)
+        step(&film, to: 11)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == eyePose(livingRoom))
+        #expect(!film.isRobotShowing)
+        step(&film, to: 15)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == followPose(livingRoom))
+        #expect(film.isRobotShowing)
+    }
+
+    @Test(arguments: [7.0, 12])
+    func turnedOffDuringTheCornerOrEyeShotItCutsToTheRobotsEye(time: TimeInterval) {
+        var film = film(at: time)
+        #expect(film.shot != .follow)
+        step(&film, to: nil)
+        #expect(film.shot == nil)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == eyePose(livingRoom))
+        #expect(!film.isRobotShowing)
+    }
+
+    @Test func turnedOffDuringTheFollowShotItGlidesBack() {
+        var film = film(at: 3)
+        step(&film, to: nil)
+        let camera = film.pose(robot: livingRoom, heading: 0, in: plan).position
+        #expect(camera.y > CameraScene.cameraHeight && camera.y < CameraScene.followHeight)
+        #expect(film.isRobotShowing)
+        step(&film, to: nil, elapsed: CameraScene.glideDuration)
+        #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == eyePose(livingRoom))
+        #expect(!film.isRobotShowing)
+    }
+
+    @Test func turnedOnAgainItStartsFromTheFollowCamera() {
+        var film = film(at: 12)
+        step(&film, to: nil)
+        step(&film, to: 0)
+        #expect(film.shot == .follow)
+        step(&film, to: 5.9)
+        #expect(film.shot == .follow)
+        step(&film, to: 6)
+        #expect(kind(film) == "corner")
+    }
+
+    /// A whole clean: every corner shot is of the room the robot is in, the
+    /// shots only ever change in order or back to the follow camera, and the
+    /// way home and the docking are seen from behind.
+    ///
+    /// The home is small enough that the robot is through a doorway before a
+    /// corner shot is over, so only the warehouse gets as far as the eye shot.
+    @Test(arguments: Place.allCases)
+    func aWholeAutoCleanKeepsToTheRoundAndEndsBehindTheRobot(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        var film = AutoCleanFilm()
+        var changes: Set<String> = []
+        for _ in 0..<(60 * 300) where !world.isDocked {
+            world.tick(dt: frame)
+            let before = kind(film)
+            film.advance(to: world.timeAutoCleaning, robot: world.robotPosition, isOnTripHome: world.isOnTripHome,
+                         elapsed: frame, reduceMotion: false, in: world.plan)
+            if kind(film) != before { changes.insert("\(before)>\(kind(film))") }
+            if case .corner(let room, _) = film.shot {
+                #expect(world.plan.room(containing: world.robotPosition)?.kind == room)
+            }
+            if world.isOnTripHome { #expect(film.shot == .follow) }
+        }
+        #expect(world.isDocked)
+        #expect(changes.isSubset(of: ["off>follow", "follow>corner", "corner>eye", "corner>follow",
+                                      "eye>follow", "follow>off"]))
+        #expect(changes.isSuperset(of: ["off>follow", "follow>corner", "follow>off"]))
+        switch place {
+        case .home: #expect(changes.contains("corner>follow"))
+        case .warehouse: #expect(changes.isSuperset(of: ["corner>eye", "eye>follow"]))
+        }
+        // The view then glides back into the robot's eye, as it does for any
+        // clean.
+        #expect(film.isRobotShowing)
+    }
+}
