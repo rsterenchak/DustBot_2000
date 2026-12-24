@@ -486,7 +486,7 @@
   - Implementation notes: in DustBot/DustBotTests/CameraControlsTests.swift replace the check that the auto clean button clears the home button's widest ring with checks that it sits within 12 points of the pause button without overlapping it and that the row's size still contains the home button. Add a check in DustBot/DustBotTests/HomeWorldTests.swift only if none exists already that the two buttons' showing flags are never both true. Do not render the app during the run.
   <!-- id: 5e0defa1-15f3-4aec-bf16-c6df63a13b7b -->
 
-- [ ] **[MEDIUM]** Add a Shelf screen that shows everything he has collected on a wall of shelves
+- [x] **[MEDIUM]** Add a Shelf screen that shows everything he has collected on a wall of shelves — Completed: 2026-12-24
   - Type: feature
   - Description: The brief's Shelf is the one surface not built: a place to see everything he has collected and pick what to play with. Picking already works elsewhere (the robot model on the Build bench, the colour and place on the Dock), but nothing shows the whole collection together, and a sticker is never seen again after its reveal. Add a Shelf screen reached from the Dock: an off-white wall with three oak shelves holding his robots, his colours, his rooms and his stickers, drawn from `PlayerCollection`'s state in DustBot/DustBot/Collection.swift. Touching something he owns picks it for the next play.
   - File: `DustBot/DustBot/ShelfView.swift`, `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBotTests/ShelfTests.swift`, `DustBot/DustBotTests/GameFlowTests.swift`, `DustBot/DustBotTests/DockTests.swift`

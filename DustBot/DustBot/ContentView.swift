@@ -15,6 +15,10 @@ import SwiftUI
 /// text: every other screen carries a picture control that leads onward, so
 /// none is a dead end.
 ///
+/// The Shelf is a side trip from the Dock and back: what is picked there is
+/// picked in the collection, so the Build bench, the Dock and the next clean
+/// all use it.
+///
 /// One home is shared by the Camera view and the Map view. It runs while
 /// either is showing, and a robot that drives back onto its dock ends the
 /// clean: the home buttons on both screens, there once no mess is left, only
@@ -74,8 +78,11 @@ struct ContentView: View {
                     choices: DockChoices(collection.state),
                     onPickColour: collection.selectColour,
                     onPickPlace: collection.selectPlace,
+                    onShowShelf: flow.openShelf,
                     onStart: startClean
                 )
+            case .shelf:
+                ShelfView(state: collection.state, onPick: collection.selectOwned, onBack: flow.closeShelf)
             case .camera:
                 ZStack {
                     CameraView(
