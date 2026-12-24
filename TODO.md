@@ -473,7 +473,7 @@
   - Implementation notes: keep the rule and the corner pose in DustBot/DustBot/CameraScene.swift as pure Swift with no RealityKit import, taking the time auto clean has been running as a plain value so tests can step it; DustBot/DustBot/CameraView.swift only asks which shot and pose to show each frame. Add to DustBot/DustBotTests/CameraSceneTests.swift: the shot at each moment of one full round and the start of the next; a room change during a corner shot gives the follow shot; the trip home gives the follow shot; for every room of `FloorPlan.standard` and the warehouse plan and a robot at several spots in it, the corner pose is inside that room, at least `nearReach` from every wall, below `wallHeight`, and its forward direction points at the robot. Do not render the app during the run.
   <!-- id: 746f176f-fb5d-439f-aadb-12bb7a2d4344 -->
 
-- [ ] **[LOW]** Move the auto clean button next to the pause button
+- [x] **[LOW]** Move the auto clean button next to the pause button — Completed: 2026-12-24
   - Type: feature
   - Description: In the Camera view the auto clean button sits a long way right of the pause button, because `CleanButtonsLayout.autoFrame` in DustBot/DustBot/CameraControls.swift places it past the home button's place and its widest pulse ring. That gap is empty for nearly the whole clean, since the home button only shows once no mess is left. Move the auto clean button so it sits right beside the pause button.
   - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
