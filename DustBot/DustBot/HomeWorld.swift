@@ -792,8 +792,10 @@ enum DockingHold {
 /// so many prints, and none are laid once no mess is left, so a finished
 /// clean stays finished.
 ///
-/// A robot with a mop also leaves the floor wet behind it, in patches that
-/// dry within a few seconds. They are only to look at and change nothing else.
+/// A robot with a mop handles a spill better: it wipes it up from the moment
+/// it drives into any part of it, and its wheels never go sticky. It also
+/// leaves the floor wet behind it, in patches that dry within a few seconds.
+/// They are only to look at and change nothing else.
 ///
 /// The player can also leave the driving to auto clean, which only chooses
 /// where to go: to the mess with the shortest route, then the next, and home
@@ -838,12 +840,12 @@ final class HomeWorld {
     /// How long a caught mess takes to slide into the robot.
     static let pickUpDuration: TimeInterval = 0.3
 
-    /// How long a spill the robot has driven over the middle of takes to shrink
-    /// away.
+    /// How long a spill the robot has cleaned or wiped takes to shrink away.
     static let spillShrinkDuration: TimeInterval = 0.4
 
-    /// How near a spill's middle the robot's centre must come to clean it, as
-    /// a share of the spill's radius.
+    /// How near a spill's middle the centre of a robot with no mop must come to
+    /// clean it, as a share of the spill's radius. A mop wipes it up from
+    /// anywhere inside it.
     static let spillCleanShare = 0.5
 
     /// How far apart sticky wheels lay prints, the first that far from where
@@ -927,7 +929,8 @@ final class HomeWorld {
     private static let sameSurfaceLimit = 0.7
 
     let plan: FloorPlan
-    /// Whether the robot carries a mop, which leaves `wetPatches` behind it.
+    /// Whether the robot carries a mop, which leaves `wetPatches` behind it and
+    /// wipes up a spill without its wheels going sticky.
     let mops: Bool
     let columns: Int
     let rows: Int
@@ -952,9 +955,12 @@ final class HomeWorld {
     private(set) var caughtCount = 0
     /// Mess caught in the last `pickUpDuration`, still sliding into the robot.
     private(set) var pickUps: [PickUp] = []
-    /// How long ago the robot drove over the middle of each spill that is
-    /// shrinking away, by its mess id. It is mess until it is gone.
+    /// How long ago each spill that is shrinking away began to, by its mess id.
+    /// It is mess until it is gone.
     private var spillAges: [Int: TimeInterval] = [:]
+    /// The spill the robot's centre is inside, by its mess id, or nil while it
+    /// is in none.
+    private var spillUnderRobot: Int?
     /// The spill that last made the wheels sticky, how far the robot has
     /// driven since it left it and how far on the next print is due, or nil
     /// while the wheels are clean.
@@ -1107,7 +1113,7 @@ final class HomeWorld {
     var restingMesses: [Mess] { messes.filter { spillAges[$0.id] == nil } }
 
     /// Whether the wheels leave prints: from when the robot drives into a
-    /// spill until it is `stickyDistance` past it.
+    /// spill until it is `stickyDistance` past it. Never with a mop.
     var areWheelsSticky: Bool { stickyWheels != nil }
 
     /// How sticky the wheels are, from 0 to 1: 1 while the robot is in a
@@ -1674,9 +1680,10 @@ final class HomeWorld {
             caughtCount += caught.count
             pickUps += caught.map { PickUp(mess: $0, age: 0) }
         }
+        let spillShare = mops ? 1 : Self.spillCleanShare
         for mess in messes where spillAges[mess.id] == nil {
             guard case .spill(let radius) = mess.kind,
-                  mess.position.distance(to: robotPosition) <= radius * Self.spillCleanShare else { continue }
+                  mess.position.distance(to: robotPosition) <= radius * spillShare else { continue }
             spillAges[mess.id] = 0
         }
         let size = Self.cellSize
@@ -1749,8 +1756,8 @@ final class HomeWorld {
 
     // MARK: - Spills and sticky wheels
 
-    /// Shrinks every spill the robot has driven over the middle of by `dt`
-    /// more, and counts those now gone as caught and in the bin.
+    /// Shrinks every spill the robot has cleaned or wiped by `dt` more, and
+    /// counts those now gone as caught and in the bin.
     private func shrinkSpills(by dt: TimeInterval) {
         guard !spillAges.isEmpty else { return }
         for id in spillAges.keys { spillAges[id, default: 0] += dt }
@@ -1762,11 +1769,12 @@ final class HomeWorld {
         fillBin()
     }
 
-    /// Makes the wheels sticky while the robot's centre is inside a spill and,
-    /// once it has left, lays a print every `printSpacing` along the way just
-    /// driven from `before` until it is `stickyDistance` on. A spill that
-    /// shrinks away under the robot counts as left. With no mess left the
-    /// clean is finished, and the wheels are clean at once.
+    /// Counts the robot driving into a spill. With no mop that makes the wheels
+    /// sticky while the robot's centre is inside the spill and, once it has
+    /// left, lays a print every `printSpacing` along the way just driven from
+    /// `before` until it is `stickyDistance` on. A spill that shrinks away
+    /// under the robot counts as left. With no mess left the clean is finished,
+    /// and the wheels are clean at once.
     private func trackWheels(from before: HomePoint) {
         guard !isAllClean else {
             // Set only when it changes, so nothing is redrawn for clean wheels.
@@ -1777,10 +1785,11 @@ final class HomeWorld {
             guard case .spill(let radius) = mess.kind else { return false }
             return mess.position.distance(to: robotPosition) <= radius
         }
+        if let spill, spill.id != spillUnderRobot { spillEntryCount += 1 }
+        spillUnderRobot = spill?.id
+        // The mop wipes the spill up before the wheels reach it.
+        guard !mops else { return }
         if let spill {
-            // Nothing driven since leaving it means the robot never left.
-            let wasInside = stickyWheels.map { $0.spillID == spill.id && $0.travelled == 0 } ?? false
-            if !wasInside { spillEntryCount += 1 }
             stickyWheels = (spillID: spill.id, travelled: 0, nextPrint: Self.printSpacing)
             return
         }
