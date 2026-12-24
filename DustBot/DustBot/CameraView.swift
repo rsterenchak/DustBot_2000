@@ -19,8 +19,10 @@ import UIKit
 /// dots on the floor leading to it.
 ///
 /// While auto clean drives, the view glides out to follow the robot from
-/// behind and above, with the robot's own body in the picture, and glides back
-/// into its eye once auto clean ends. With Reduce Motion on it cuts instead.
+/// behind and above, with the robot's own body in the picture, then cuts
+/// between that, a high corner of the room and the robot's eye as
+/// `AutoCleanFilm` says. It is back in the robot's eye once auto clean ends.
+/// With Reduce Motion on the glides are cuts too.
 ///
 /// Everything here is made on the device, with no camera feed and no camera
 /// permission. What to draw comes from `CameraScene`; this view only turns
@@ -44,7 +46,8 @@ struct CameraView: View {
         let parcel = ParcelShown(spot: world.parcelSpot, scale: world.parcelScale)
         let wayHome = world.isShowingWayHome
         let trail = world.trailHome
-        let isFollowing = world.isAutoCleaning
+        let autoCleanTime = world.timeAutoCleaning
+        let isOnTripHome = world.isOnTripHome
         let still = reduceMotion
 
         // Every frame, so a swing carries on even while the heading holds still.
@@ -60,19 +63,19 @@ struct CameraView: View {
                     content.camera = .virtual
                     content.add(stage.build(plan: world.plan, model: model, colour: colour))
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow, trail: trail, isFollowing: isFollowing,
-                                 reduceMotion: still)
+                                 parcel: parcel, dockGlow: dockGlow, trail: trail, autoCleanTime: autoCleanTime,
+                                 isOnTripHome: isOnTripHome, reduceMotion: still)
                 } update: { _ in
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
-                                 parcel: parcel, dockGlow: dockGlow, trail: trail, isFollowing: isFollowing,
-                                 reduceMotion: still)
+                                 parcel: parcel, dockGlow: dockGlow, trail: trail, autoCleanTime: autoCleanTime,
+                                 isOnTripHome: isOnTripHome, reduceMotion: still)
                 }
             }
         }
         .background(Color(hex: 0xE6E3DE))
         .ignoresSafeArea()
         .accessibilityElement()
-        .accessibilityLabel(isFollowing ? "The robot seen from behind" : "The home seen from the robot")
+        .accessibilityLabel(autoCleanTime != nil ? "The robot cleaning by itself" : "The home seen from the robot")
         .accessibilityAddTraits(.isImage)
     }
 }
@@ -108,10 +111,9 @@ private final class CameraStage {
     /// The way the camera looks now, swinging after the robot's heading.
     /// Unset until the first frame, which starts at the heading with no swing.
     private var shownHeading: Double?
-    /// How far the view has glided out behind the robot, as
-    /// `CameraScene.glided` says. Unset until the first frame, which starts
-    /// where the view belongs with no glide.
-    private var shownGlide: Double?
+    /// Which shot shows while auto clean drives, and the glide out of the
+    /// robot's eye and back.
+    private var film = AutoCleanFilm()
     /// The robot's own body, hidden while the view is from its eye.
     private let robotBody = Entity()
     private var lastFrame: Date?
@@ -165,10 +167,11 @@ private final class CameraStage {
         return root
     }
 
-    /// Puts the camera where the robot is now, or behind it while
-    /// `isFollowing`, swings it toward the robot's heading and glides it
-    /// between the two for the time since the last frame, puts the robot's
-    /// body in the picture unless the view is from its eye, sets the width of
+    /// Puts the camera where the robot is now, or where the film of auto clean
+    /// has it once that has been running for `autoCleanTime`, nil while it is
+    /// off. Swings the view toward the robot's heading and glides it for the
+    /// time since the last frame, puts the robot's body in the picture unless
+    /// the view is from its eye, sets the width of
     /// view for the screen's shape, lays any of `messes` not on the floor yet, moves
     /// the crumbs in flight into the robot and shrinks a cleaned spill,
     /// removes those that are gone, shows the waiting parcel and lights
@@ -176,7 +179,7 @@ private final class CameraStage {
     /// a dot on the floor at each point of `trail`.
     func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, messes: [Mess],
                 flights: [PickUpFlight], parcel: ParcelShown, dockGlow strength: Double?, trail: [HomePoint],
-                isFollowing: Bool, reduceMotion: Bool) {
+                autoCleanTime: TimeInterval?, isOnTripHome: Bool, reduceMotion: Bool) {
         let elapsed = lastFrame.map { time.timeIntervalSince($0) } ?? 0
         let shown: Double
         if let previous = shownHeading {
@@ -185,13 +188,12 @@ private final class CameraStage {
             shown = heading
         }
         shownHeading = shown
-        let glide = CameraScene.glided(from: shownGlide ?? (isFollowing ? 1 : 0), isFollowing: isFollowing,
-                                       elapsed: elapsed, reduceMotion: reduceMotion)
-        shownGlide = glide
+        film.advance(to: autoCleanTime, robot: robot, isOnTripHome: isOnTripHome, elapsed: elapsed,
+                     reduceMotion: reduceMotion, in: plan)
         lastFrame = time
-        let pose = CameraScene.cameraPose(robot: robot, heading: shown, glide: glide, in: plan)
+        let pose = film.pose(robot: robot, heading: shown, in: plan)
 
-        robotBody.isEnabled = glide > 0
+        robotBody.isEnabled = film.isRobotShowing
         robotBody.position = Self.vector(ScenePoint(robot, height: 0))
         robotBody.orientation = Self.turn(heading)
 

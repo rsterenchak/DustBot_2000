@@ -804,6 +804,9 @@ final class HomeWorld {
     /// Whether the robot is choosing its own way to every mess and then home.
     /// It stays on until the robot docks or the player takes over.
     private(set) var isAutoCleaning = false
+    /// How long the robot has driven since auto clean was last turned on. Read
+    /// through `timeAutoCleaning`.
+    private var autoCleanAge: TimeInterval = 0
     /// The mess auto clean last set out for, by its id.
     private var autoCleanTarget: Int?
     /// The messes auto clean drove all the way to without catching them, by
@@ -862,6 +865,19 @@ final class HomeWorld {
     /// How long the robot has been back on its dock, or nil while it is out
     /// cleaning and before it first leaves.
     var timeSinceDocked: TimeInterval? { isDocked ? dockedAge : nil }
+
+    /// How long the robot has been driving on auto clean, or nil while that is
+    /// off. It stands still while the clean is paused.
+    var timeAutoCleaning: TimeInterval? { isAutoCleaning ? autoCleanAge : nil }
+
+    /// Whether the robot is on a trip home, from setting off until it is
+    /// docked.
+    var isOnTripHome: Bool {
+        switch driving {
+        case .home, .turningToDock, .backingIn: true
+        case .free, .route, .docked: false
+        }
+    }
 
     /// Whether every mess has been picked up.
     var isAllClean: Bool { messes.isEmpty }
@@ -1030,6 +1046,7 @@ final class HomeWorld {
     func setAutoCleaning(_ isOn: Bool) {
         guard isOn != isAutoCleaning, driving != .docked else { return }
         isAutoCleaning = isOn
+        autoCleanAge = 0
         autoCleanTarget = nil
         autoCleanMissed = []
         letGo()
@@ -1084,6 +1101,7 @@ final class HomeWorld {
         guard driving != .docked else { return }
         let caughtBefore = caughtCount
         timeSinceLastPickUp += dt
+        if isAutoCleaning { autoCleanAge += dt }
         var remaining = dt * Self.driveSpeed
         cleanUnderRobot()
         chooseAutoCleanRoute()

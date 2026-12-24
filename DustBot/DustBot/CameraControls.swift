@@ -875,9 +875,9 @@ enum DustBinArt {
 /// shallow arc in the robot's colour rising from the bottom edge, with the
 /// clear window of its dust bin in the middle and a teal light above that.
 /// While the wheels are sticky, splashes of the spill show either side of the
-/// window and fade as the wheels run clean. It belongs to the view from the
-/// robot's eye, so it slides off the bottom of the screen while auto clean
-/// shows the robot from behind, in time with the view's glide, and back after;
+/// window and fade as the wheels run clean. It belongs to a clean the player
+/// steers, so it slides off the bottom of the screen for the whole of auto
+/// clean, whichever shot shows, in time with the view's glide, and back after;
 /// with Reduce Motion on it goes and comes at once. Drawn flat over the scene;
 /// it takes no touches.
 private struct CameraBumper: View {
