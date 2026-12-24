@@ -88,8 +88,10 @@ final class CleanPause {
 /// the top left of the Camera view and the Map view, measured from the row's
 /// own corner: the pause button first and the home button to its right, level
 /// with it and far enough off that its widest pulse ring stays clear of the
-/// pause button. The auto clean button, in the Camera view only, follows on
-/// the far side of that ring.
+/// pause button. The auto clean button, in the Camera view only, sits right
+/// beside the pause button, over the home button's place: it shows only while
+/// mess is left and the home button only once none is, so the two never show
+/// together.
 struct CleanButtonsLayout: Equatable {
     /// How far the row sits from the screen's edges.
     static let margin: CGFloat = 20
@@ -97,8 +99,10 @@ struct CleanButtonsLayout: Equatable {
     static let pauseDiameter: CGFloat = 44
     /// The auto clean button's width, which is also its touch area.
     static let autoDiameter: CGFloat = 44
-    /// The space left between the widest ring and the button either side.
+    /// The space left between the pause button and the widest ring.
     private static let ringGap: CGFloat = 2
+    /// The space left between the pause button and the auto clean button.
+    private static let autoGap: CGFloat = 10
 
     static let camera = CleanButtonsLayout(homeDiameter: 60, hasAutoButton: true)
     static let map = CleanButtonsLayout(homeDiameter: 64, hasAutoButton: false)
@@ -117,16 +121,15 @@ struct CleanButtonsLayout: Equatable {
     /// The home button's pulse ring at its widest.
     var widestRingFrame: CGRect { homeFrame.insetBy(dx: -ringReach, dy: -ringReach) }
 
-    /// The auto clean button's place, or nil in a view without one. It is the
-    /// same whether or not the home button shows.
+    /// The auto clean button's place, or nil in a view without one.
     var autoFrame: CGRect? {
         guard hasAutoButton else { return nil }
-        return CGRect(x: widestRingFrame.maxX + Self.ringGap, y: (homeDiameter - Self.autoDiameter) / 2,
+        return CGRect(x: pauseFrame.maxX + Self.autoGap, y: (homeDiameter - Self.autoDiameter) / 2,
                       width: Self.autoDiameter, height: Self.autoDiameter)
     }
 
     /// The room the buttons take up, rings aside.
-    var size: CGSize { CGSize(width: (autoFrame ?? homeFrame).maxX, height: homeDiameter) }
+    var size: CGSize { CGSize(width: max(homeFrame.maxX, autoFrame?.maxX ?? 0), height: homeDiameter) }
 
     /// How far past the home button's edge its rings spread.
     private var ringReach: CGFloat { homeDiameter * (HomeButtonPulse.maxScale - 1) / 2 }
@@ -157,15 +160,6 @@ struct CleanButtons<Home: View>: View {
             .offset(x: pauseFrame.minX, y: pauseFrame.minY)
             .animation(.easeOut(duration: 0.2), value: world.isDocked)
 
-            ZStack {
-                if world.isHomeButtonShowing {
-                    home.transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
-                }
-            }
-            .frame(width: homeFrame.width, height: homeFrame.height)
-            .offset(x: homeFrame.minX, y: homeFrame.minY)
-            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: world.isHomeButtonShowing)
-
             if let autoFrame = layout.autoFrame {
                 ZStack {
                     if world.isAutoButtonShowing {
@@ -176,6 +170,16 @@ struct CleanButtons<Home: View>: View {
                 .offset(x: autoFrame.minX, y: autoFrame.minY)
                 .animation(.easeOut(duration: 0.2), value: world.isAutoButtonShowing)
             }
+
+            // Last, so it pops in over the auto clean button fading out.
+            ZStack {
+                if world.isHomeButtonShowing {
+                    home.transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
+                }
+            }
+            .frame(width: homeFrame.width, height: homeFrame.height)
+            .offset(x: homeFrame.minX, y: homeFrame.minY)
+            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: world.isHomeButtonShowing)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
