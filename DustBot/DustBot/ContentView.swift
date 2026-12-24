@@ -78,7 +78,11 @@ struct ContentView: View {
                 )
             case .camera:
                 ZStack {
-                    CameraView(world: world)
+                    CameraView(
+                        world: world,
+                        model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                        colour: collection.state.selectedColour
+                    )
                     CelebrationSparkles(elapsed: world.timeSinceAllClean)
                     CameraControls(world: world, pause: pause, colour: collection.state.selectedColour,
                                    onPause: pauseClean, onShowMap: flow.showMap)

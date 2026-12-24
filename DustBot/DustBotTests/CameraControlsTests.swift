@@ -310,6 +310,16 @@ struct CameraBumperTests {
         #expect(!CameraBumperLayout(size: size).binWindow.intersects(stick))
     }
 
+    /// While the robot is seen from behind, nothing of the bumper is left on
+    /// the screen.
+    @Test(arguments: screens)
+    func theBumperSlidesWhollyOffTheScreen(size: CGSize) {
+        let layout = CameraBumperLayout(size: size)
+        for part in [layout.arc, layout.binWindow, layout.light] + layout.splashes {
+            #expect(part.offsetBy(dx: 0, dy: CameraBumperLayout.slide).minY >= size.height)
+        }
+    }
+
     // MARK: - The splashes of sticky wheels
 
     @Test(arguments: screens)
