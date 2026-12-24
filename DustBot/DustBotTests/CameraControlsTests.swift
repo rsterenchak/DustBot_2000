@@ -223,17 +223,16 @@ struct CleanPauseTests {
         #expect(CGRect(origin: .zero, size: layout.size).contains(layout.pauseFrame.union(layout.homeFrame)))
     }
 
-    @Test func theAutoButtonIsEasyToTouchAndClearOfTheHomeButtonsWidestRing() throws {
+    @Test func theAutoButtonIsEasyToTouchAndRightBesideThePauseButton() throws {
         let layout = CleanButtonsLayout.camera
         let auto = try #require(layout.autoFrame)
         #expect(auto.width >= 44)
         #expect(auto.height >= 44)
-        #expect(auto.minX > layout.widestRingFrame.maxX)
-        #expect(!auto.intersects(layout.widestRingFrame))
-        #expect(!auto.intersects(layout.homeFrame))
+        #expect(auto.minX > layout.pauseFrame.maxX)
+        #expect(auto.minX - layout.pauseFrame.maxX <= 12)
         #expect(!auto.intersects(layout.pauseFrame))
         #expect(auto.midY == layout.pauseFrame.midY)
-        #expect(CGRect(origin: .zero, size: layout.size).contains(auto))
+        #expect(CGRect(origin: .zero, size: layout.size).contains(auto.union(layout.homeFrame)))
         // The Map view has none, and its row takes no more room than before.
         #expect(CleanButtonsLayout.map.autoFrame == nil)
         #expect(CleanButtonsLayout.map.size.width == CleanButtonsLayout.map.homeFrame.maxX)

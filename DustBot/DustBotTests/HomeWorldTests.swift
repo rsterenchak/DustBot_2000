@@ -2901,6 +2901,8 @@ struct AutoCleanTests {
         for _ in 0..<(60 * 300) where !world.isDocked {
             world.tick(dt: frame)
             #expect(world.isAutoButtonShowing == !world.isAllClean)
+            // The home button takes over its spot, so they never show together.
+            #expect(!(world.isAutoButtonShowing && world.isHomeButtonShowing))
         }
         #expect(world.isDocked)
         #expect(!world.isAutoButtonShowing)
