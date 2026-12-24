@@ -351,6 +351,8 @@ enum CameraScene {
     static let doorThickness = 4.0
     /// How far the skirting board stands out from the wall.
     static let skirtingDepth = 1.0
+    /// How tall a shelf unit is, to the top of its uprights.
+    static let shelfUnitHeight = 150.0
 
     // MARK: - Colours
 
@@ -361,6 +363,10 @@ enum CameraScene {
     /// 0xRRGGBB, and the lighter sheen on the puddle, in every view.
     static let spillHex: UInt32 = 0xBF8C3C
     static let spillSheenHex: UInt32 = 0xD9B26C
+    /// The dark steel of a shelf unit's uprights and the paler steel of its
+    /// boards as 0xRRGGBB, in every view.
+    static let shelfUprightHex: UInt32 = 0x566170
+    static let shelfBoardHex: UInt32 = 0xA7AFB8
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -405,6 +411,8 @@ enum CameraScene {
         static let crateTop = SceneColour(hex: 0xAE8A5C)
         static let barrel = SceneColour(hex: 0x6F8494)
         static let barrelRim = SceneColour(hex: 0x56687A)
+        static let shelfUpright = SceneColour(hex: shelfUprightHex)
+        static let shelfBoard = SceneColour(hex: shelfBoardHex)
         static let robotBase = SceneColour(hex: 0x2A2F36)
         static let robotSensor = SceneColour(hex: 0xE4E7EB)
     }
@@ -797,6 +805,25 @@ enum CameraScene {
                                    from: rim, to: rim + 3, Colours.barrelRim))
             }
             return parts
+        case .shelfUnit:
+            let board = ShelfUnitShape.board(in: f)
+            var parts = ShelfUnitShape.uprights(in: f).map {
+                block(kind, $0, from: 0, to: shelfUnitHeight, Colours.shelfUpright)
+            }
+            // A low board and one halfway up, each with boxes of a few
+            // heights, the tallest just short of what is above it.
+            let shelves: [(isUpper: Bool, boardTop: Double, boxHeights: [Double])] = [
+                (false, 12, [52, 40, 46, 60]), (true, 84, [44, 56, 38, 50]),
+            ]
+            for shelf in shelves {
+                parts.append(block(kind, board, from: shelf.boardTop - 4, to: shelf.boardTop, Colours.shelfBoard))
+                let boxes = ShelfUnitShape.boxes(in: f, isUpper: shelf.isUpper)
+                for (index, (box, height)) in zip(boxes, shelf.boxHeights).enumerated() {
+                    parts.append(block(kind, box, from: shelf.boardTop, to: shelf.boardTop + height,
+                                       index % 2 == 0 ? Colours.boxCardboard : Colours.cardboardDark))
+                }
+            }
+            return parts
         }
     }
 
@@ -994,9 +1021,10 @@ enum CameraScene {
 /// the shots go round in order, follow, corner, eye and follow again, each for
 /// its own while and each an instant cut from the last. Two things cut in with
 /// a fresh follow shot: the robot leaving the room a corner shot is of, and
-/// the trip home, which keeps that shot until the robot is docked. Once auto
-/// clean ends the view belongs in the robot's eye: it glides back there from
-/// the follow camera and cuts from the other shots.
+/// the trip home, which keeps that shot until the robot is docked. In the
+/// aisles, whose shelves would hide the robot from a corner, the corner shot is
+/// left out. Once auto clean ends the view belongs in the robot's eye: it
+/// glides back there from the follow camera and cuts from the other shots.
 ///
 /// It holds no clock of its own. The time it goes by is how long the robot has
 /// driven on auto clean, which stands still while the clean is paused.
@@ -1027,6 +1055,11 @@ struct AutoCleanFilm: Equatable {
     private var glide: Double?
     /// The time auto clean had been running when the shot began.
     private var shotStart: TimeInterval = 0
+
+    /// Whether a camera in the corner of `room` sees the robot well enough for
+    /// a corner shot: everywhere but in the aisles, where the shelf units
+    /// would hide it.
+    static func hasCornerShot(in room: RoomKind) -> Bool { room != .aisles }
 
     /// Whether the robot's body is in the picture: whenever the view is not
     /// from its eye.
@@ -1073,10 +1106,10 @@ struct AutoCleanFilm: Equatable {
             shotStart += current.duration
             switch current {
             case .follow:
-                if let room {
+                if let room, Self.hasCornerShot(in: room.kind) {
                     current = .corner(room: room.kind, spot: CameraScene.farthestCorner(of: room, from: robot))
                 } else {
-                    // In no room there is no corner to film from.
+                    // No corner to film from.
                     current = .eye
                 }
             case .corner: current = .eye

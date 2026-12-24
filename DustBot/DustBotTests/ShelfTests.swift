@@ -46,7 +46,7 @@ struct ShelfContentsTests {
     @Test func withEverythingOwnedNothingIsAnOutline() {
         let collection = collection(afterCleans: cleansToOwnEverything)
         let contents = ShelfContents(collection.state, stickerRoom: 8)
-        #expect(spots(contents).count == 13)
+        #expect(spots(contents).count == 14)
         #expect(spots(contents).filter { !$0.isOwned }.isEmpty)
         #expect(contents.stickers.isEmpty)
     }
@@ -173,6 +173,7 @@ struct ShelfLayoutTests {
         #expect(layout.robotFrames.count == 3)
         #expect(layout.colourFrames.count == RobotColour.allCases.count)
         #expect(layout.roomFrames.count == Room.allCases.count)
+        #expect(layout.roomFrames.count == 5)
         #expect(layout.stickerFrames.count >= Sticker.allCases.count)
         for frame in items(layout) {
             #expect(frame.width >= ShelfLayout.minimumTouch && frame.height >= ShelfLayout.minimumTouch)
@@ -188,7 +189,7 @@ struct ShelfLayoutTests {
         }
         let firstSticker = try #require(layout.stickerFrames.first)
         #expect(abs(firstSticker.maxY - layout.boardFrames[2].minY) < 0.001)
-        #expect(layout.stickerFrames.allSatisfy { $0.minX > layout.roomFrames[3].maxX })
+        #expect(layout.stickerFrames.allSatisfy { $0.minX > layout.roomFrames[4].maxX })
     }
 
     @Test func aScreenWithNoSizeYetIsHarmless() {
