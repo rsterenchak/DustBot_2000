@@ -373,6 +373,12 @@ enum CameraScene {
     static let toolChestHeight = 110.0
     /// How tall a saw table is, to the top of its blade.
     static let sawTableHeight = 85.0
+    /// How tall the larger of the two bikes is, to the top of its handlebars.
+    static let bikesHeight = 100.0
+    /// How tall a lawnmower is, to the top of its handle.
+    static let mowerHeight = 95.0
+    /// How tall a stack of paint tins is, to the lid of the top one.
+    static let paintTinsHeight = 60.0
 
     // MARK: - Colours
 
@@ -426,6 +432,24 @@ enum CameraScene {
     static let sawHousingHex: UInt32 = 0x99A2AB
     static let sawSlotHex: UInt32 = 0x2E343A
     static let sawBladeHex: UInt32 = 0xAAB2BA
+    /// The blue frame of the larger bike and the yellow one of the smaller as
+    /// 0xRRGGBB, then the wheels and saddles of both and their handlebars, in
+    /// every view.
+    static let largerBikeHex: UInt32 = 0x3F74B5
+    static let smallerBikeHex: UInt32 = 0xE3B83C
+    static let bikeWheelHex: UInt32 = 0x282B30
+    static let bikeSaddleHex: UInt32 = 0x3A3F46
+    static let handlebarsHex: UInt32 = 0x9BA3AB
+    /// The green of a lawnmower's body as 0xRRGGBB, then its wheels, its
+    /// engine and its steel handle, in every view.
+    static let mowerBodyHex: UInt32 = 0x4C8F45
+    static let mowerWheelHex: UInt32 = 0x23262A
+    static let mowerEngineHex: UInt32 = 0x3B424A
+    static let mowerHandleHex: UInt32 = 0xA3ABB3
+    /// The pale steel of a paint tin as 0xRRGGBB, then the lid of each tin of
+    /// a stack, the top one last, in every view.
+    static let paintTinHex: UInt32 = 0xD3D8DC
+    static let paintLidHexes: [UInt32] = [0xC2473E, 0x4577B0, 0xE3B83C]
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -498,6 +522,17 @@ enum CameraScene {
         static let sawHousing = SceneColour(hex: sawHousingHex)
         static let sawSlot = SceneColour(hex: sawSlotHex)
         static let sawBlade = SceneColour(hex: sawBladeHex)
+        static let largerBike = SceneColour(hex: largerBikeHex)
+        static let smallerBike = SceneColour(hex: smallerBikeHex)
+        static let bikeWheel = SceneColour(hex: bikeWheelHex)
+        static let bikeSaddle = SceneColour(hex: bikeSaddleHex)
+        static let handlebars = SceneColour(hex: handlebarsHex)
+        static let mowerBody = SceneColour(hex: mowerBodyHex)
+        static let mowerWheel = SceneColour(hex: mowerWheelHex)
+        static let mowerEngine = SceneColour(hex: mowerEngineHex)
+        static let mowerHandle = SceneColour(hex: mowerHandleHex)
+        static let paintTin = SceneColour(hex: paintTinHex)
+        static let paintLids = paintLidHexes.map { SceneColour(hex: $0) }
         static let robotBase = SceneColour(hex: 0x2A2F36)
         static let robotSensor = SceneColour(hex: 0xE4E7EB)
     }
@@ -1043,7 +1078,70 @@ enum CameraScene {
                     solid(kind, .sphere, blade.center, width: blade.width, depth: blade.height,
                           from: sawTableHeight - SawTableShape.bladeDiameter, to: sawTableHeight, Colours.sawBlade),
                 ]
+        case .bikes:
+            return bike(kind, BikesShape.larger(in: f), Colours.largerBike)
+                + bike(kind, BikesShape.smaller(in: f), Colours.smallerBike)
+        case .mower:
+            let bodyTop = 32.0
+            // Flattened balls, round from the side as wheels are.
+            var parts = MowerShape.wheels(in: f).map {
+                solid(kind, .sphere, $0.center, width: $0.width, depth: $0.height, from: 0, to: $0.height, Colours.mowerWheel)
+            }
+            let engine = MowerShape.engine(in: f)
+            parts += [
+                block(kind, MowerShape.body(in: f), from: 7, to: bodyTop, Colours.mowerBody),
+                solid(kind, .cylinder, engine.center, width: engine.width, depth: engine.height,
+                      from: bodyTop, to: bodyTop + 14, Colours.mowerEngine),
+            ]
+            // Each piece of the handle stands a step higher than the one in
+            // front of it, and overlaps it enough to leave no gap.
+            let handleBottom = bodyTop - 8
+            let rise = (mowerHeight - handleBottom) / Double(MowerShape.handleSteps)
+            for side in MowerShape.handleSides(in: f) {
+                parts += side.enumerated().map { index, piece in
+                    let bottom = handleBottom + Double(index) * rise
+                    return block(kind, piece, from: max(bottom - 3, handleBottom), to: bottom + rise, Colours.mowerHandle)
+                }
+            }
+            return parts + [block(kind, MowerShape.grip(in: f), from: mowerHeight - 5, to: mowerHeight, Colours.mowerHandle)]
+        case .paintTins:
+            let each = paintTinsHeight / 2, lid = 4.0, rim = 1.0
+            return zip(PaintTinsShape.tins(in: f), Colours.paintLids).enumerated().flatMap { index, tin -> [SceneSolid] in
+                let (spot, colour) = tin
+                let bottom = index < 2 ? 0 : each
+                return [
+                    solid(kind, .cylinder, spot.center, width: spot.width - 2 * rim, depth: spot.height - 2 * rim,
+                          from: bottom, to: bottom + each - lid, Colours.paintTin),
+                    solid(kind, .cylinder, spot.center, width: spot.width, depth: spot.height,
+                          from: bottom + each - lid, to: bottom + each, colour),
+                ]
+            }
         }
+    }
+
+    /// One bike with its frame in `colour`, every height as the larger bike
+    /// has it times its scale.
+    private static func bike(_ kind: SceneSolid.Kind, _ bike: BikesShape.Bike, _ colour: SceneColour) -> [SceneSolid] {
+        func bar(_ rect: HomeRect, from bottom: Double, to top: Double, _ colour: SceneColour) -> SceneSolid {
+            block(kind, rect, from: bottom * bike.scale, to: top * bike.scale, colour)
+        }
+        let axle = BikesShape.wheelDiameter / 2
+        let barsBottom = bikesHeight - 4
+        // Flattened balls, round from the side as wheels are.
+        return bike.wheels.map {
+            solid(kind, .sphere, $0.center, width: $0.width, depth: $0.height,
+                  from: 0, to: BikesShape.wheelDiameter * bike.scale, Colours.bikeWheel)
+        } + [
+            bar(bike.fork, from: axle - 2, to: barsBottom, colour),
+            bar(bike.seatPost, from: axle - 2, to: 80, colour),
+            // Two bars from the fork to the seat post, clear of the front
+            // wheel, and one back from there to the middle of the other.
+            bar(bike.crossbar, from: 68, to: 73, colour),
+            bar(bike.crossbar, from: 53, to: 57, colour),
+            bar(bike.stay, from: axle - 2, to: axle + 2, colour),
+            bar(bike.saddle, from: 80, to: 85, Colours.bikeSaddle),
+            bar(bike.handlebars, from: barsBottom, to: bikesHeight, Colours.handlebars),
+        ]
     }
 
     /// A block filling `rect` with upright round corners of radius `corner`: a

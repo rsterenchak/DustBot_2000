@@ -843,6 +843,48 @@ enum MapArt {
                 context.fill(Path(roundedRect: rect(part.frame), cornerRadius: part.corner),
                              with: .color(Color(hex: part.hex)))
             }
+        case .bikes:
+            drawBike(BikesShape.larger(in: piece.footprint), hex: CameraScene.largerBikeHex, in: context)
+            drawBike(BikesShape.smaller(in: piece.footprint), hex: CameraScene.smallerBikeHex, in: context)
+        case .mower:
+            let body = rect(MowerShape.body(in: piece.footprint))
+            let engine = rect(MowerShape.engine(in: piece.footprint))
+            context.fill(Path(roundedRect: body.offsetBy(dx: 4, dy: 6), cornerRadius: 7), with: .color(shadow))
+            for wheel in MowerShape.wheels(in: piece.footprint) {
+                context.fill(Path(roundedRect: rect(wheel), cornerRadius: 3),
+                             with: .color(Color(hex: CameraScene.mowerWheelHex)))
+            }
+            context.fill(Path(roundedRect: body, cornerRadius: 7), with: .color(Color(hex: CameraScene.mowerBodyHex)))
+            context.fill(Path(ellipseIn: engine), with: .color(Color(hex: CameraScene.mowerEngineHex)))
+            // One path, so its pieces run into each other without a seam.
+            var handle = Path()
+            for part in MowerShape.handleSides(in: piece.footprint).joined() { handle.addRect(rect(part)) }
+            handle.addRect(rect(MowerShape.grip(in: piece.footprint)))
+            context.fill(handle, with: .color(Color(hex: CameraScene.mowerHandleHex)))
+        case .paintTins:
+            let tins = PaintTinsShape.tins(in: piece.footprint).map(rect)
+            for tin in tins {
+                context.fill(Path(ellipseIn: tin.offsetBy(dx: 3, dy: 5)), with: .color(shadow))
+            }
+            // The steel rim of each tin round its lid, the top one last.
+            for (tin, lid) in zip(tins, CameraScene.paintLidHexes) {
+                context.fill(Path(ellipseIn: tin), with: .color(Color(hex: CameraScene.paintTinHex)))
+                context.fill(Path(ellipseIn: tin.insetBy(dx: 2, dy: 2)), with: .color(Color(hex: lid)))
+            }
+        }
+    }
+
+    /// One bike from above, its frame in the colour written as 0xRRGGBB.
+    private static func drawBike(_ bike: BikesShape.Bike, hex: UInt32, in context: GraphicsContext) {
+        let parts: [(frame: HomeRect, hex: UInt32)] = bike.wheels.map { ($0, CameraScene.bikeWheelHex) } + [
+            (bike.stay, hex), (bike.crossbar, hex), (bike.seatPost, hex), (bike.fork, hex),
+            (bike.saddle, CameraScene.bikeSaddleHex), (bike.handlebars, CameraScene.handlebarsHex),
+        ]
+        for wheel in bike.wheels {
+            context.fill(Path(roundedRect: rect(wheel).offsetBy(dx: 3, dy: 5), cornerRadius: 2), with: .color(shadow))
+        }
+        for part in parts {
+            context.fill(Path(roundedRect: rect(part.frame), cornerRadius: 1.5), with: .color(Color(hex: part.hex)))
         }
     }
 

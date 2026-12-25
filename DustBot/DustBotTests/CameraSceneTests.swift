@@ -426,20 +426,79 @@ struct CameraSceneTests {
         #expect(parts(CameraScene.workshopSteelHex, of: solids).count == 4)
     }
 
-    /// Wherever the robot can be in the workshop, nothing standing at the
-    /// camera's height is close enough for the nearest drawn slice to cut
-    /// into it.
-    @Test func theCameraNeverReachesIntoAnythingInTheWorkshop() {
-        let plan = FloorPlan.garage.opening(only: [.carBay, .workshop])
+    @Test func theBikesAreABlueOneAndASmallerYellowOneUpTo100() throws {
+        let solids = try solids(of: .bikes, upTo: 100)
+        let wheels = parts(CameraScene.bikeWheelHex, of: solids)
+        #expect(wheels.count == 4)
+        for wheel in wheels {
+            // Round from the side, thin, and standing on the floor.
+            #expect(abs(wheel.size.x - wheel.size.y) < tolerance && wheel.size.z < 6)
+            #expect(abs(wheel.bottom) < tolerance)
+        }
+        let frames = [CameraScene.largerBikeHex, CameraScene.smallerBikeHex].map { parts($0, of: solids) }
+        #expect(frames.allSatisfy { $0.count == 5 })
+        let bars = parts(CameraScene.handlebarsHex, of: solids).sorted { $0.top > $1.top }
+        #expect(bars.count == 2)
+        for (frame, bar) in zip(frames, bars) {
+            // The fork carries the handlebars, right across the bike.
+            #expect(abs((frame.map(\.top).max() ?? 0) - bar.bottom) < tolerance)
+            #expect(bar.size.z > 4 * bar.size.x)
+        }
+        #expect(bars[1].top < bars[0].top - 15)
+        // The smaller one stands further from the wall.
+        #expect(bars[1].centre.z > bars[0].centre.z)
+    }
+
+    @Test func theMowerIsABodyOnFourWheelsWithAHandleClimbingBackUpTo95() throws {
+        let solids = try solids(of: .mower, upTo: 95)
+        let wheels = parts(CameraScene.mowerWheelHex, of: solids)
+        #expect(wheels.count == 4 && wheels.allSatisfy { abs($0.bottom) < tolerance })
+        let body = try #require(parts(CameraScene.mowerBodyHex, of: solids).first)
+        #expect(wheels.allSatisfy { $0.top > body.bottom && $0.top < body.top })
+        // Up each side the handle goes back and up without a gap, from inside
+        // the body to the grip.
+        let handle = parts(CameraScene.mowerHandleHex, of: solids)
+        let grip = try #require(handle.max { $0.size.x < $1.size.x })
+        for side in [handle.filter { $0.centre.x < body.centre.x - 1 }, handle.filter { $0.centre.x > body.centre.x + 1 }] {
+            #expect(side.count == MowerShape.handleSteps)
+            #expect((side.first?.bottom ?? 0) < body.top)
+            #expect(zip(side, side.dropFirst()).allSatisfy {
+                $1.centre.z > $0.centre.z && $1.top > $0.top && $1.bottom < $0.top
+            })
+            #expect(abs((side.last?.top ?? 0) - 95) < tolerance)
+        }
+        #expect(abs(grip.top - 95) < tolerance && grip.centre.z > body.centre.z)
+    }
+
+    @Test func thePaintTinsAreThreeSteelTinsWithTheirOwnLidsUpTo60() throws {
+        let solids = try solids(of: .paintTins, upTo: 60)
+        #expect(solids.allSatisfy { $0.shape == .cylinder })
+        let tins = parts(CameraScene.paintTinHex, of: solids)
+        #expect(tins.count == 3)
+        #expect(tins.filter { $0.bottom == 0 }.count == 2)
+        #expect(Set(CameraScene.paintLidHexes).count == 3)
+        for hex in CameraScene.paintLidHexes {
+            let lid = try #require(parts(hex, of: solids).first)
+            #expect(tins.contains { $0.centre.onMap == lid.centre.onMap && abs($0.top - lid.bottom) < tolerance })
+        }
+        // The third stands on the lids of the other two.
+        #expect(tins.contains { abs($0.bottom - 30) < tolerance })
+    }
+
+    /// Wherever the robot can be in the workshop or the storage, nothing
+    /// standing at the camera's height is close enough for the nearest drawn
+    /// slice to cut into it.
+    @Test func theCameraNeverReachesIntoAnythingInTheWorkshopOrTheStorage() {
+        let plan = FloorPlan.garage
         let world = HomeWorld(plan: plan)
         let reach = CameraScene.nearReach
         let height = CameraScene.cameraHeight
         let nearby = CameraScene.solids(for: plan).filter { $0.bottom < height + reach && $0.top > height - reach }
-        for kind in [FurnitureKind.workbench, .stool, .toolChest, .sawTable] {
+        for kind in [FurnitureKind.workbench, .stool, .toolChest, .sawTable, .shelfUnit, .bikes, .mower, .paintTins] {
             #expect(nearby.contains { $0.kind == .furniture(kind) })
         }
         var checked = 0
-        for y in stride(from: 0.0, through: 270, by: 4) {
+        for y in stride(from: 0.0, through: plan.size.y, by: 4) {
             for x in stride(from: 300.0, through: plan.size.x, by: 4) {
                 let spot = HomePoint(x: x, y: y)
                 guard !world.isBlocked(at: spot) else { continue }
@@ -448,7 +507,7 @@ struct CameraSceneTests {
                 #expect(near == nil, "the camera at \(x), \(y) reaches too near")
             }
         }
-        #expect(checked > 1000)
+        #expect(checked > 2000)
     }
 
     @Test func theGarageHasTheHomesSkirtingAndDoorsAndNoPaintedLine() throws {
@@ -1276,6 +1335,38 @@ struct FollowCameraTests {
         }
     }
 
+    @Test(arguments: headings)
+    func inTheStorageItStaysOutOfEveryPiece(heading: Double) throws {
+        let plan = FloorPlan.garage
+        let world = HomeWorld(plan: plan)
+        let footprints = plan.furniture.map(\.footprint)
+        let mower = try #require(plan.furniture.first { $0.kind == .mower }).footprint
+        // Right up against the mower all the way round, and a little out.
+        var spots: [HomePoint] = []
+        for gap in [16.0, 26] {
+            for x in stride(from: mower.minX, through: mower.maxX, by: 14) {
+                spots += [HomePoint(x: x, y: mower.minY - gap), HomePoint(x: x, y: mower.maxY + gap)]
+            }
+            for y in stride(from: mower.minY, through: mower.maxY, by: 18) {
+                spots += [HomePoint(x: mower.minX - gap, y: y), HomePoint(x: mower.maxX + gap, y: y)]
+            }
+        }
+        // Along the shelf unit and the bikes, and on the two open sides of the
+        // paint tins.
+        spots += stride(from: 420.0, through: 700, by: 40).map { HomePoint(x: $0, y: 458) }
+        spots += stride(from: 380.0, through: 510, by: 26).map { HomePoint(x: $0, y: 338) }
+        spots += [HomePoint(x: 812, y: 315), HomePoint(x: 855, y: 358)]
+        for robot in spots {
+            #expect(!world.isBlocked(at: robot), "\(robot.x), \(robot.y) is no open floor")
+            let camera = followPose(robot: robot, heading: heading, in: plan).position.onMap
+            for step in 0...40 {
+                let point = robot + (camera - robot) * (Double(step) / 40)
+                #expect(!footprints.contains { $0.closestPoint(to: point).distance(to: point) < CameraScene.nearReach - 1e-9 },
+                        "robot at \(robot.x), \(robot.y): something is in the way")
+            }
+        }
+    }
+
     /// Turning on the spot just past a doorway swings the camera past the end
     /// of the wall, where the way back changes from long to short.
     @Test func theCameraGlidesInRatherThanJumpingAsTheViewSwingsPastAWallsEnd() {
@@ -1565,6 +1656,27 @@ struct AutoCleanFilmTests {
             #expect(workshop.frame.contains(camera.onMap))
             #expect(plan.furniture.allSatisfy { !$0.footprint.contains(camera.onMap) })
         }
+    }
+
+    /// From each of the four corners in turn.
+    @Test func theStorageKeepsItsCornerShotClearOfItsFurniture() throws {
+        let plan = FloorPlan.garage
+        let storage = try #require(plan.rooms.first { $0.kind == .storage })
+        #expect(AutoCleanFilm.hasCornerShot(in: .storage))
+        var corners: Set<HomePoint> = []
+        for robot in [HomePoint(x: 340, y: 340), HomePoint(x: 340, y: 450), HomePoint(x: 760, y: 340), HomePoint(x: 740, y: 480)] {
+            var film = AutoCleanFilm()
+            for time in [0.0, 6] {
+                film.advance(to: time, robot: robot, isOnTripHome: false, elapsed: frame, reduceMotion: false, in: plan)
+            }
+            let corner = CameraScene.farthestCorner(of: storage, from: robot)
+            #expect(film.shot == .corner(room: .storage, spot: corner))
+            let camera = film.pose(robot: robot, heading: 0, in: plan).position
+            #expect(storage.frame.contains(camera.onMap))
+            #expect(plan.furniture.allSatisfy { !$0.footprint.contains(camera.onMap) })
+            corners.insert(corner)
+        }
+        #expect(corners.count == 4)
     }
 
     @Test func drivingIntoTheAislesEndsACornerShotOfTheLoadingBay() {

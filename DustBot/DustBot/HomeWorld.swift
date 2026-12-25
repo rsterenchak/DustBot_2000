@@ -154,6 +154,13 @@ enum FurnitureKind: CaseIterable {
     case toolChest
     /// A steel table with a round saw blade standing up through its middle.
     case sawTable
+    /// Two bicycles side by side along a wall, the smaller one in front.
+    case bikes
+    /// A parked lawnmower, its front toward the top of the map and its handle
+    /// behind it.
+    case mower
+    /// Three tins of paint, one standing on the other two.
+    case paintTins
 }
 
 /// A gap in a wall that leads into a room. While that room is closed a door
@@ -496,6 +503,131 @@ enum SawTableShape {
     }
 }
 
+/// The parts of the two bikes on the floor plan, the same in every view. They
+/// stand side by side facing left on the map: the larger with the end of its
+/// handlebars against the wall on the footprint's top edge, the smaller in
+/// front of it and a little further back. All of it lies inside its footprint.
+enum BikesShape {
+    /// One bike seen from above, where every part is a thin strip.
+    struct Bike: Equatable {
+        /// How large it is, as a share of the larger bike.
+        let scale: Double
+        /// The front wheel, then the back one.
+        let wheels: [HomeRect]
+        /// The upright bars that hold the front wheel and the saddle.
+        let fork: HomeRect
+        let seatPost: HomeRect
+        /// The bar from the fork to the seat post, and the one from there to
+        /// the middle of the back wheel.
+        let crossbar: HomeRect
+        let stay: HomeRect
+        let saddle: HomeRect
+        /// The bar across the top of the fork.
+        let handlebars: HomeRect
+    }
+
+    /// How far across the larger bike's wheels are.
+    static let wheelDiameter = 52.0
+    /// The smaller bike's size, as a share of the larger.
+    static let smallerScale = 0.76
+
+    static func larger(in footprint: HomeRect) -> Bike {
+        bike(at: HomePoint(x: footprint.minX + 65, y: footprint.minY + 19), scale: 1)
+    }
+
+    static func smaller(in footprint: HomeRect) -> Bike {
+        bike(at: HomePoint(x: footprint.maxX - 50, y: footprint.minY + 39), scale: smallerScale)
+    }
+
+    /// The bike whose wheels stand as far to the left of `middle` as to the
+    /// right of it.
+    private static func bike(at middle: HomePoint, scale: Double) -> Bike {
+        /// The strip `from` to `to` along the bike and `width` across it, as
+        /// the larger bike has it.
+        func strip(from: Double, to: Double, width: Double) -> HomeRect {
+            HomeRect(x: middle.x + from * scale, y: middle.y - width * scale / 2,
+                     width: (to - from) * scale, height: width * scale)
+        }
+        let axle = 37.0, wheel = wheelDiameter / 2, tube = 4.0, seat = 9.0
+        return Bike(
+            scale: scale,
+            wheels: [-axle, axle].map { strip(from: $0 - wheel, to: $0 + wheel, width: 5) },
+            // Wider than the wheels, so they show on both sides of them.
+            fork: strip(from: -axle - tube / 2, to: -axle + tube / 2, width: 7),
+            seatPost: strip(from: seat - tube / 2, to: seat + tube / 2, width: tube),
+            crossbar: strip(from: -axle + tube / 2, to: seat - tube / 2, width: tube),
+            stay: strip(from: seat + tube / 2, to: axle, width: 7),
+            saddle: strip(from: seat - 7, to: seat + 13, width: 9),
+            handlebars: strip(from: -axle - tube / 2, to: -axle + tube / 2, width: 27)
+        )
+    }
+}
+
+/// The parts of a parked lawnmower on the floor plan, the same in every view.
+/// Its front points to the top of the map: a body on four wheels with the
+/// engine on it, and a handle reaching back from it. All of it lies inside its
+/// footprint.
+enum MowerShape {
+    /// How many short pieces each side of the handle climbs in.
+    static let handleSteps = 9
+
+    /// The body, set in a little at the sides, where the wheels stand out.
+    static func body(in footprint: HomeRect) -> HomeRect {
+        HomeRect(x: footprint.minX + 5, y: footprint.minY, width: footprint.width - 10, height: 54)
+    }
+
+    /// The round engine in the middle of the body.
+    static func engine(in footprint: HomeRect) -> HomeRect {
+        let body = body(in: footprint), side = 28.0
+        return HomeRect(x: body.center.x - side / 2, y: body.center.y - side / 2, width: side, height: side)
+    }
+
+    /// The four wheels, standing out from the sides of the body.
+    static func wheels(in footprint: HomeRect) -> [HomeRect] {
+        let body = body(in: footprint)
+        let along = 18.0, width = 9.0
+        return [body.minY + 3, body.maxY - along - 3].flatMap { y in
+            [footprint.minX, footprint.maxX - width].map { HomeRect(x: $0, y: y, width: width, height: along) }
+        }
+    }
+
+    /// The two sides of the handle, from the back of the body to the back edge
+    /// of `footprint`, each as the pieces it climbs in, the lowest first.
+    static func handleSides(in footprint: HomeRect) -> [[HomeRect]] {
+        let body = body(in: footprint)
+        let width = 4.0, start = body.maxY - 4
+        let each = (footprint.maxY - start) / Double(handleSteps)
+        return [body.minX + 6, body.maxX - 6 - width].map { x in
+            (0..<handleSteps).map { HomeRect(x: x, y: start + Double($0) * each, width: width, height: each) }
+        }
+    }
+
+    /// The grip that joins the tops of the two sides.
+    static func grip(in footprint: HomeRect) -> HomeRect {
+        let body = body(in: footprint), depth = 5.0
+        return HomeRect(x: body.minX + 6, y: footprint.maxY - depth, width: body.width - 12, height: depth)
+    }
+}
+
+/// The parts of a stack of paint tins on the floor plan, the same in every
+/// view: round tins with a lid as wide as they are, two on the floor from one
+/// corner of the footprint to the other and one standing across both.
+enum PaintTinsShape {
+    /// How wide each tin is.
+    static let diameter = 27.0
+
+    /// Where each tin stands, the two on the floor first and then the top one.
+    static func tins(in footprint: HomeRect) -> [HomeRect] {
+        // Clear of the wall on the footprint's right edge.
+        let wallGap = 6.0
+        let right = footprint.maxX - wallGap - diameter, front = footprint.maxY - diameter
+        return [(right, footprint.minY), (footprint.minX, front),
+                ((right + footprint.minX) / 2, (footprint.minY + front) / 2)].map { x, y in
+            HomeRect(x: x, y: y, width: diameter, height: diameter)
+        }
+    }
+}
+
 /// A mess the robot has caught, on its short trip into the robot's mouth.
 /// It is no longer mess: nothing counts it, hints it or routes to it.
 struct PickUp: Equatable {
@@ -738,7 +870,9 @@ struct FloorPlan: Equatable {
     /// it, two stacks of tyres in the corners ahead of it and an oil spill
     /// behind it. The workshop has a workbench with a stool along its top wall,
     /// a tool chest on its right one and a saw table to drive around in the
-    /// middle of its floor. The storage is empty.
+    /// middle of its floor. The storage has two bikes along its top wall, a
+    /// shelf unit along its bottom one, paint tins on its right one, a parked
+    /// mower to drive around and a spill of paint.
     static let garage: FloorPlan = {
         let width = 880.0
         let height = 520.0
@@ -785,6 +919,11 @@ struct FloorPlan: Equatable {
                 Furniture(kind: .stool, footprint: HomeRect(x: 520, y: 50, width: 36, height: 36)),
                 Furniture(kind: .toolChest, footprint: HomeRect(x: 826, y: 90, width: 54, height: 90)),
                 Furniture(kind: .sawTable, footprint: HomeRect(x: 560, y: 150, width: 120, height: 70)),
+                // The storage.
+                Furniture(kind: .shelfUnit, footprint: HomeRect(x: 420, y: 476, width: 280, height: 44)),
+                Furniture(kind: .bikes, footprint: HomeRect(x: 380, y: 270, width: 130, height: 50)),
+                Furniture(kind: .mower, footprint: HomeRect(x: 600, y: 340, width: 70, height: 90)),
+                Furniture(kind: .paintTins, footprint: HomeRect(x: 830, y: 290, width: 50, height: 50)),
             ],
             dockPosition: HomePoint(x: 24, y: 470),
             dockHeading: 0,
@@ -806,11 +945,23 @@ struct FloorPlan: Equatable {
                 // toward the tool chest and in the far corner.
                 HomePoint(x: 760, y: 120), HomePoint(x: 772, y: 132), HomePoint(x: 758, y: 140),
                 HomePoint(x: 840, y: 230), HomePoint(x: 850, y: 242),
+                // The storage: by the doorway, under the bikes,
+                HomePoint(x: 340, y: 395), HomePoint(x: 352, y: 407),
+                HomePoint(x: 400, y: 345), HomePoint(x: 412, y: 357), HomePoint(x: 398, y: 363),
+                // in front of the shelf unit,
+                HomePoint(x: 470, y: 440), HomePoint(x: 482, y: 448),
+                // to the left of the mower and above it,
+                HomePoint(x: 550, y: 380), HomePoint(x: 560, y: 392),
+                HomePoint(x: 640, y: 300), HomePoint(x: 652, y: 310),
+                // and by the paint tins.
+                HomePoint(x: 800, y: 360), HomePoint(x: 812, y: 372), HomePoint(x: 798, y: 378),
             ],
             spills: [
                 // The oil behind the car, with room to pass on either side
                 // and below.
                 Spill(centre: HomePoint(x: 150, y: 420), radius: 30),
+                // The paint in the storage, with room to pass on every side.
+                Spill(centre: HomePoint(x: 770, y: 430), radius: 28),
             ]
         )
     }()
