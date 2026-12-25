@@ -347,6 +347,110 @@ struct CameraSceneTests {
         }
     }
 
+    /// The solids of the garage's one piece of `kind`, checked to lie inside
+    /// its footprint and to reach exactly `height` up.
+    private func solids(of kind: FurnitureKind, upTo height: Double) throws -> [SceneSolid] {
+        let plan = FloorPlan.garage
+        let f = try #require(plan.furniture.first { $0.kind == kind }).footprint
+        let solids = CameraScene.solids(for: plan).filter { $0.kind == .furniture(kind) }
+        for solid in solids {
+            #expect(solid.bottom >= -tolerance && solid.top <= height + tolerance)
+            #expect(solid.floorCorners.allSatisfy {
+                $0.x >= f.minX - tolerance && $0.x <= f.maxX + tolerance
+                    && $0.y >= f.minY - tolerance && $0.y <= f.maxY + tolerance
+            })
+        }
+        #expect(abs((solids.map(\.top).max() ?? 0) - height) < tolerance)
+        return solids
+    }
+
+    private func parts(_ hex: UInt32, of solids: [SceneSolid]) -> [SceneSolid] {
+        solids.filter { $0.colour == SceneColour(hex: hex) }
+    }
+
+    @Test func theWorkbenchIsAThickTopOnLegsWithAViceUpTo90() throws {
+        let solids = try solids(of: .workbench, upTo: 90)
+        let top = try #require(parts(CameraScene.workbenchTopHex, of: solids).first)
+        #expect(top.size.x == 300 && top.size.z == 50 && top.size.y >= 8)
+        let legs = parts(CameraScene.workshopSteelHex, of: solids)
+        #expect(legs.count == 6)
+        #expect(legs.allSatisfy { $0.bottom == 0 && abs($0.top - top.bottom) < tolerance })
+        let vice = parts(CameraScene.viceHex, of: solids)
+        #expect(vice.count == 3)
+        #expect(vice.allSatisfy { abs($0.bottom - top.top) < tolerance })
+    }
+
+    @Test func theStoolIsARoundSeatOnFourLegsUpTo60() throws {
+        let solids = try solids(of: .stool, upTo: 60)
+        let seat = try #require(parts(CameraScene.stoolSeatHex, of: solids).first)
+        #expect(seat.shape == .cylinder && seat.size.x == 36 && seat.size.z == 36)
+        let legs = parts(CameraScene.workshopSteelHex, of: solids)
+        #expect(legs.count == 4 && legs.allSatisfy { $0.bottom == 0 })
+        // The legs are under the seat, not out at the corners around it.
+        #expect(legs.flatMap(\.floorCorners).allSatisfy { $0.distance(to: seat.centre.onMap) < 18 })
+    }
+
+    @Test func theToolChestIsACabinetOfDrawersOnWheelsUpTo110() throws {
+        let solids = try solids(of: .toolChest, upTo: 110)
+        let wheels = parts(CameraScene.toolChestWheelHex, of: solids)
+        #expect(wheels.count == 4 && wheels.allSatisfy { abs($0.bottom) < tolerance })
+        let cabinet = try #require(parts(CameraScene.toolChestHex, of: solids).first)
+        #expect(wheels.allSatisfy { abs($0.top - cabinet.bottom) < tolerance })
+        let handles = parts(CameraScene.toolChestHandleHex, of: solids).sorted { $0.bottom < $1.bottom }
+        let drawers = parts(CameraScene.toolChestDrawerHex, of: solids).filter { $0.top < cabinet.top }
+            .sorted { $0.bottom < $1.bottom }
+        #expect(handles.count == 5 && drawers.count == 5)
+        for (drawer, handle) in zip(drawers, handles) {
+            #expect(handle.bottom > drawer.bottom && handle.top < drawer.top)
+            #expect(handle.centre.x < drawer.centre.x)
+        }
+        #expect(zip(drawers, drawers.dropFirst()).allSatisfy { $0.top < $1.bottom })
+        #expect(drawers.allSatisfy { $0.bottom > cabinet.bottom })
+    }
+
+    @Test func theSawTablesBladeStandsHalfOutOfItsTopUpTo85() throws {
+        let solids = try solids(of: .sawTable, upTo: 85)
+        let blade = try #require(parts(CameraScene.sawBladeHex, of: solids).first)
+        // Round from the side, and thin.
+        #expect(abs(blade.size.y - blade.size.z) < tolerance && blade.size.x < 5)
+        #expect(abs(blade.top - 85) < tolerance)
+        let top = try #require(parts(CameraScene.sawTableHex, of: solids).first)
+        #expect(top.size.x == 120 && top.size.z == 70)
+        #expect(abs(blade.centre.y - top.top) < tolerance)
+        // Nothing else stands above the top but the hair of the slot.
+        #expect(solids.filter { $0 != blade }.allSatisfy { $0.top < top.top + 1 })
+        // The half below it is hidden in the housing.
+        let housing = try #require(parts(CameraScene.sawHousingHex, of: solids).first)
+        #expect(blade.floorCorners.allSatisfy { housing.floorDistance(to: $0) == 0 })
+        #expect(housing.bottom < blade.bottom && abs(housing.top - top.bottom) < tolerance)
+        #expect(parts(CameraScene.workshopSteelHex, of: solids).count == 4)
+    }
+
+    /// Wherever the robot can be in the workshop, nothing standing at the
+    /// camera's height is close enough for the nearest drawn slice to cut
+    /// into it.
+    @Test func theCameraNeverReachesIntoAnythingInTheWorkshop() {
+        let plan = FloorPlan.garage.opening(only: [.carBay, .workshop])
+        let world = HomeWorld(plan: plan)
+        let reach = CameraScene.nearReach
+        let height = CameraScene.cameraHeight
+        let nearby = CameraScene.solids(for: plan).filter { $0.bottom < height + reach && $0.top > height - reach }
+        for kind in [FurnitureKind.workbench, .stool, .toolChest, .sawTable] {
+            #expect(nearby.contains { $0.kind == .furniture(kind) })
+        }
+        var checked = 0
+        for y in stride(from: 0.0, through: 270, by: 4) {
+            for x in stride(from: 300.0, through: plan.size.x, by: 4) {
+                let spot = HomePoint(x: x, y: y)
+                guard !world.isBlocked(at: spot) else { continue }
+                checked += 1
+                let near = nearby.first { $0.floorDistance(to: spot) <= reach }
+                #expect(near == nil, "the camera at \(x), \(y) reaches too near")
+            }
+        }
+        #expect(checked > 1000)
+    }
+
     @Test func theGarageHasTheHomesSkirtingAndDoorsAndNoPaintedLine() throws {
         let garage = CameraScene.solids(for: carBayOnly)
         let home = CameraScene.solids(for: plan.opening(only: [.livingRoom]))
@@ -1140,6 +1244,38 @@ struct FollowCameraTests {
         }
     }
 
+    @Test(arguments: headings)
+    func inTheWorkshopItStaysOutOfEveryPiece(heading: Double) throws {
+        let plan = FloorPlan.garage.opening(only: [.carBay, .workshop])
+        let world = HomeWorld(plan: plan)
+        let footprints = plan.furniture.map(\.footprint)
+        let table = try #require(plan.furniture.first { $0.kind == .sawTable }).footprint
+        let chest = try #require(plan.furniture.first { $0.kind == .toolChest }).footprint
+        // Right up against the saw table all the way round, and a little out.
+        var spots: [HomePoint] = []
+        for gap in [16.0, 28] {
+            for x in stride(from: table.minX, through: table.maxX, by: 30) {
+                spots += [HomePoint(x: x, y: table.minY - gap), HomePoint(x: x, y: table.maxY + gap)]
+            }
+            for y in stride(from: table.minY, through: table.maxY, by: 14) {
+                spots += [HomePoint(x: table.minX - gap, y: y), HomePoint(x: table.maxX + gap, y: y)]
+            }
+        }
+        // Along the workbench on both sides of the stool, and by the stool and
+        // the tool chest.
+        spots += [420.0, 460, 500, 580, 620, 660, 700].map { HomePoint(x: $0, y: 68) }
+        spots += [HomePoint(x: 538, y: 104), HomePoint(x: chest.minX - 18, y: chest.center.y)]
+        for robot in spots {
+            #expect(!world.isBlocked(at: robot), "\(robot.x), \(robot.y) is no open floor")
+            let camera = followPose(robot: robot, heading: heading, in: plan).position.onMap
+            for step in 0...40 {
+                let point = robot + (camera - robot) * (Double(step) / 40)
+                #expect(!footprints.contains { $0.closestPoint(to: point).distance(to: point) < CameraScene.nearReach - 1e-9 },
+                        "robot at \(robot.x), \(robot.y): something is in the way")
+            }
+        }
+    }
+
     /// Turning on the spot just past a doorway swings the camera past the end
     /// of the wall, where the way back changes from long to short.
     @Test func theCameraGlidesInRatherThanJumpingAsTheViewSwingsPastAWallsEnd() {
@@ -1412,6 +1548,23 @@ struct AutoCleanFilmTests {
             if shots.last != kind(film) { shots.append(kind(film)) }
         }
         #expect(shots == ["follow", "corner", "eye", "follow"])
+    }
+
+    @Test func theWorkshopKeepsItsCornerShotClearOfItsFurniture() throws {
+        let plan = FloorPlan.garage.opening(only: [.carBay, .workshop])
+        let workshop = try #require(plan.rooms.first { $0.kind == .workshop })
+        #expect(AutoCleanFilm.hasCornerShot(in: .workshop))
+        for robot in [HomePoint(x: 510, y: 200), HomePoint(x: 720, y: 185)] {
+            var film = AutoCleanFilm()
+            for time in [0.0, 6] {
+                film.advance(to: time, robot: robot, isOnTripHome: false, elapsed: frame, reduceMotion: false, in: plan)
+            }
+            let corner = CameraScene.farthestCorner(of: workshop, from: robot)
+            #expect(film.shot == .corner(room: .workshop, spot: corner))
+            let camera = film.pose(robot: robot, heading: 0, in: plan).position
+            #expect(workshop.frame.contains(camera.onMap))
+            #expect(plan.furniture.allSatisfy { !$0.footprint.contains(camera.onMap) })
+        }
     }
 
     @Test func drivingIntoTheAislesEndsACornerShotOfTheLoadingBay() {
