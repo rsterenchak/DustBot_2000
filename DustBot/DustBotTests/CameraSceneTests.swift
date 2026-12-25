@@ -287,6 +287,108 @@ struct CameraSceneTests {
         #expect(checked > 1000)
     }
 
+    // MARK: - The garage
+
+    private var carBayOnly: FloorPlan { FloorPlan.garage.opening(only: [.carBay]) }
+
+    @Test func theCarIsSolidToTheFloorInsideItsFootprintAndNoTallerThan110() throws {
+        let plan = FloorPlan.garage
+        let f = try #require(plan.furniture.first { $0.kind == .car }).footprint
+        let solids = CameraScene.solids(for: plan).filter { $0.kind == .furniture(.car) }
+        for solid in solids {
+            #expect(solid.bottom >= -tolerance && solid.top <= 110 + tolerance)
+            #expect(solid.floorCorners.allSatisfy {
+                $0.x >= f.minX - tolerance && $0.x <= f.maxX + tolerance
+                    && $0.y >= f.minY - tolerance && $0.y <= f.maxY + tolerance
+            })
+        }
+        #expect(abs((solids.map(\.top).max() ?? 0) - 110) < tolerance)
+
+        func parts(_ hex: UInt32) -> [SceneSolid] { solids.filter { $0.colour == SceneColour(hex: hex) } }
+        let wheels = parts(CameraScene.carWheelHex)
+        #expect(wheels.count == 4)
+        #expect(wheels.allSatisfy { abs($0.bottom) < tolerance })
+        // Nothing of the body leaves a way in underneath.
+        let body = parts(CameraScene.carBodyHex)
+        #expect(body.filter { $0.bottom < 50 }.allSatisfy { abs($0.bottom) < tolerance })
+        for x in stride(from: f.minX + 6, through: f.maxX - 6, by: 7) {
+            let spot = HomePoint(x: x, y: f.center.y)
+            #expect(body.contains { $0.bottom < 1 && $0.floorDistance(to: spot) < tolerance })
+        }
+        // The windows stand on the body, under the roof.
+        let windows = parts(CameraScene.carWindowHex)
+        #expect(!windows.isEmpty)
+        #expect(windows.allSatisfy { window in
+            body.contains { abs($0.top - window.bottom) < tolerance } && body.contains { abs($0.bottom - window.top) < tolerance }
+        })
+    }
+
+    @Test func eachTyreStackIsThreeTyresInsideItsFootprintAndNoTallerThan70() {
+        let plan = FloorPlan.garage
+        let stacks = plan.furniture.filter { $0.kind == .tyreStack }.map(\.footprint)
+        let solids = CameraScene.solids(for: plan).filter { $0.kind == .furniture(.tyreStack) }
+        #expect(stacks.count == 2)
+        for f in stacks {
+            let parts = solids.filter { f.contains($0.centre.onMap) }
+            for part in parts {
+                #expect(part.shape == .cylinder)
+                #expect(part.bottom >= -tolerance && part.top <= 70 + tolerance)
+                #expect(part.floorCorners.allSatisfy {
+                    $0.x >= f.minX - tolerance && $0.x <= f.maxX + tolerance
+                        && $0.y >= f.minY - tolerance && $0.y <= f.maxY + tolerance
+                })
+            }
+            #expect(abs((parts.map(\.top).max() ?? 0) - 70) < tolerance)
+            let tyres = parts.filter { $0.colour == SceneColour(hex: CameraScene.tyreHex) }.sorted { $0.bottom < $1.bottom }
+            #expect(tyres.count == 3)
+            #expect(tyres.first?.bottom == 0)
+            #expect(tyres.allSatisfy { $0.size.x == 56 && $0.size.z == 56 })
+            #expect(zip(tyres, tyres.dropFirst()).allSatisfy { $0.top < $1.bottom })
+        }
+    }
+
+    @Test func theGarageHasTheHomesSkirtingAndDoorsAndNoPaintedLine() throws {
+        let garage = CameraScene.solids(for: carBayOnly)
+        let home = CameraScene.solids(for: plan.opening(only: [.livingRoom]))
+        func colours(_ kind: SceneSolid.Kind, in solids: [SceneSolid]) -> Set<SceneColour> {
+            Set(solids.filter { $0.kind == kind }.map(\.colour))
+        }
+        #expect(!garage.contains { $0.kind == .floorLine || $0.kind == .rug })
+        for kind in [SceneSolid.Kind.skirting, .door, .doorFrame] {
+            #expect(!colours(kind, in: garage).isEmpty)
+            #expect(colours(kind, in: garage) == colours(kind, in: home))
+        }
+        #expect(garage.filter { $0.kind == .door }.count == 2)
+        let warehouse = CameraScene.solids(for: loadingBayOnly)
+        #expect(colours(.wall, in: garage).isDisjoint(with: colours(.wall, in: home).union(colours(.wall, in: warehouse))))
+        // One smooth mid grey, neither pale nor dark.
+        let floor = try #require(garage.first { $0.kind == .floor(.carBay) }).colour
+        #expect((0.5...0.75).contains(floor.red) && abs(floor.red - floor.blue) < 0.05)
+    }
+
+    /// Wherever the robot can be in the car bay, nothing standing at the
+    /// camera's height is close enough for the nearest drawn slice to cut
+    /// into it.
+    @Test func theCameraNeverReachesIntoAnythingInTheCarBay() {
+        let closed = carBayOnly
+        let world = HomeWorld(plan: closed)
+        let reach = CameraScene.nearReach
+        let height = CameraScene.cameraHeight
+        let nearby = CameraScene.solids(for: closed).filter { $0.bottom < height + reach && $0.top > height - reach }
+        #expect(nearby.contains { $0.kind == .furniture(.car) } && nearby.contains { $0.kind == .furniture(.tyreStack) })
+        var checked = 0
+        for y in stride(from: 0.0, through: closed.size.y, by: 4) {
+            for x in stride(from: 0.0, through: 300, by: 4) {
+                let spot = HomePoint(x: x, y: y)
+                guard !world.isBlocked(at: spot) else { continue }
+                checked += 1
+                let near = nearby.first { $0.floorDistance(to: spot) <= reach }
+                #expect(near == nil, "the camera at \(x), \(y) reaches too near")
+            }
+        }
+        #expect(checked > 1000)
+    }
+
     // MARK: - The camera
 
     @Test func headingZeroLooksAlongMapX() {
@@ -1007,6 +1109,37 @@ struct FollowCameraTests {
         }
     }
 
+    @Test(arguments: headings)
+    func roundTheCarItStaysOutOfItAndOfTheTyres(heading: Double) throws {
+        let plan = FloorPlan.garage.opening(only: [.carBay])
+        let world = HomeWorld(plan: plan)
+        let footprints = plan.furniture.map(\.footprint)
+        let car = try #require(plan.furniture.first { $0.kind == .car }).footprint
+        // Right up against the car on every side, and further out.
+        var spots: [HomePoint] = []
+        for gap in [16.0, 30, 60] {
+            for y in stride(from: car.minY, through: car.maxY, by: 44) {
+                spots += [HomePoint(x: car.minX - gap, y: y), HomePoint(x: car.maxX + gap, y: y)]
+            }
+            for x in stride(from: car.minX, through: car.maxX, by: 22) {
+                spots.append(HomePoint(x: x, y: car.maxY + gap))
+            }
+        }
+        for gap in [16.0, 26] {
+            for x in stride(from: 105.0, through: 200, by: 19) { spots.append(HomePoint(x: x, y: car.minY - gap)) }
+        }
+        for robot in spots {
+            #expect(!world.isBlocked(at: robot), "\(robot.x), \(robot.y) is no open floor")
+            let camera = followPose(robot: robot, heading: heading, in: plan).position.onMap
+            #expect(!car.contains(camera), "robot at \(robot.x), \(robot.y): the camera is in the car")
+            for step in 0...40 {
+                let point = robot + (camera - robot) * (Double(step) / 40)
+                #expect(!footprints.contains { $0.closestPoint(to: point).distance(to: point) < CameraScene.nearReach - 1e-9 },
+                        "robot at \(robot.x), \(robot.y): something is in the way")
+            }
+        }
+    }
+
     /// Turning on the spot just past a doorway swings the camera past the end
     /// of the wall, where the way back changes from long to short.
     @Test func theCameraGlidesInRatherThanJumpingAsTheViewSwingsPastAWallsEnd() {
@@ -1268,6 +1401,19 @@ struct AutoCleanFilmTests {
         #expect(film.shot == .corner(room: .racking, spot: CameraScene.farthestCorner(of: racking, from: robot)))
     }
 
+    @Test func theCarBayKeepsAllThreeShots() {
+        let plan = FloorPlan.garage.opening(only: [.carBay])
+        let robot = HomePoint(x: 250, y: 300)
+        #expect(AutoCleanFilm.hasCornerShot(in: .carBay))
+        var film = AutoCleanFilm()
+        var shots: [String] = []
+        for time in stride(from: 0.0, through: 15, by: 0.25) {
+            film.advance(to: time, robot: robot, isOnTripHome: false, elapsed: 0.25, reduceMotion: false, in: plan)
+            if shots.last != kind(film) { shots.append(kind(film)) }
+        }
+        #expect(shots == ["follow", "corner", "eye", "follow"])
+    }
+
     @Test func drivingIntoTheAislesEndsACornerShotOfTheLoadingBay() {
         let plan = FloorPlan.warehouse.opening(only: [.loadingBay, .aisles])
         var film = AutoCleanFilm()
@@ -1356,8 +1502,9 @@ struct AutoCleanFilmTests {
     /// way home and the docking are seen from behind.
     ///
     /// The home is small enough that the robot is through a doorway before a
-    /// corner shot is over, so only the warehouse gets as far as the eye shot.
-    /// In its aisles that follows straight on from the follow camera.
+    /// corner shot is over, so only the warehouse and the garage get as far as
+    /// the eye shot. In the aisles that follows straight on from the follow
+    /// camera.
     @Test(arguments: Place.allCases)
     func aWholeAutoCleanKeepsToTheRoundAndEndsBehindTheRobot(place: Place) {
         let world = HomeWorld(plan: place.plan)
@@ -1384,6 +1531,7 @@ struct AutoCleanFilmTests {
         switch place {
         case .home: #expect(changes.contains("corner>follow"))
         case .warehouse: #expect(changes.isSuperset(of: ["corner>eye", "eye>follow", "follow>eye"]))
+        case .garage: #expect(changes.isSuperset(of: ["corner>eye", "eye>follow"]))
         }
         // The view then glides back into the robot's eye, as it does for any
         // clean.

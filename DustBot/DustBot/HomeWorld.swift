@@ -82,12 +82,14 @@ struct HomeWall: Equatable {
 enum Place: String, Codable, CaseIterable {
     case home
     case warehouse
+    case garage
 
     /// The place's full floor plan, every room open.
     var plan: FloorPlan {
         switch self {
         case .home: .standard
         case .warehouse: .warehouse
+        case .garage: .garage
         }
     }
 
@@ -104,12 +106,16 @@ enum RoomKind: CaseIterable {
     case loadingBay
     case aisles
     case racking
+    case carBay
+    case workshop
+    case storage
 
     /// The place this room is part of.
     var place: Place {
         switch self {
         case .livingRoom, .kitchen, .bedroom: .home
         case .loadingBay, .aisles, .racking: .warehouse
+        case .carBay, .workshop, .storage: .garage
         }
     }
 }
@@ -135,6 +141,10 @@ enum FurnitureKind: CaseIterable {
     case shelfUnit
     /// A parked forklift truck, its forks flat on the floor.
     case forklift
+    /// A small parked car, its nose toward the top of the map.
+    case car
+    /// Three car tyres lying one on another.
+    case tyreStack
 }
 
 /// A gap in a wall that leads into a room. While that room is closed a door
@@ -337,6 +347,54 @@ enum ForkliftShape {
             [footprint.minY, footprint.maxY - width].map { HomeRect(x: x, y: $0, width: across, height: width) }
         }
     }
+}
+
+/// The parts of a parked car on the floor plan, the same in every view. Its
+/// nose points to the top of the map: a rounded body on four wheels, with a
+/// long bonnet in front of the windows and a roof over them. All of it lies
+/// inside its footprint.
+enum CarShape {
+    /// How round the corners of the body, the windows and the roof are.
+    static let bodyCorner = 24.0
+    static let windowCorner = 14.0
+    static let roofCorner = 10.0
+
+    /// The body, over the whole length of `footprint` and set in a little at
+    /// the sides, where the wheels stand out.
+    static func body(in footprint: HomeRect) -> HomeRect {
+        HomeRect(x: footprint.minX + 6, y: footprint.minY, width: footprint.width - 12, height: footprint.height)
+    }
+
+    /// The windows all the way round, standing on the body behind the bonnet.
+    static func windows(in footprint: HomeRect) -> HomeRect {
+        let body = body(in: footprint)
+        return HomeRect(x: body.minX + 6, y: body.minY + 70, width: body.width - 12, height: body.height - 104)
+    }
+
+    /// The roof on top of the windows, which show most at the windscreen.
+    static func roof(in footprint: HomeRect) -> HomeRect {
+        let windows = windows(in: footprint)
+        return HomeRect(x: windows.minX + 7, y: windows.minY + 26, width: windows.width - 14, height: windows.height - 42)
+    }
+
+    /// The four wheels, standing out from the sides of the body.
+    static func wheels(in footprint: HomeRect) -> [HomeRect] {
+        let along = 44.0, width = 14.0
+        return [footprint.minY + 26, footprint.maxY - along - 26].flatMap { y in
+            [footprint.minX, footprint.maxX - width].map { HomeRect(x: $0, y: y, width: width, height: along) }
+        }
+    }
+}
+
+/// The parts of a stack of tyres on the floor plan, the same in every view:
+/// round, and as wide as its footprint.
+enum TyreStackShape {
+    static let tyreCount = 3
+    /// How wide the hole in the middle of a tyre is, as a share of the tyre.
+    static let holeShare = 0.46
+
+    /// How wide each tyre lying on `footprint` is.
+    static func diameter(in footprint: HomeRect) -> Double { min(footprint.width, footprint.height) }
 }
 
 /// A mess the robot has caught, on its short trip into the robot's mouth.
@@ -570,6 +628,74 @@ struct FloorPlan: Equatable {
                 // Between the forklift and the right rack, with room to pass
                 // above it and to its right.
                 Spill(centre: HomePoint(x: 740, y: 396), radius: 28),
+            ]
+        )
+    }()
+
+    /// The garage, laid out like the warehouse: the car bay down the left side
+    /// with the dock on its left wall, the workshop top right and the storage
+    /// bottom right, one doorway leading from the car bay into each. A parked
+    /// car stands in the middle of the car bay with a lane all the way round
+    /// it, two stacks of tyres in the corners ahead of it and an oil spill
+    /// behind it. The other two rooms are empty.
+    static let garage: FloorPlan = {
+        let width = 880.0
+        let height = 520.0
+        let split = 300.0         // the wall between the car bay and the rest
+        let workshopFloor = 270.0 // the wall between the workshop and the storage
+
+        func wall(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> HomeWall {
+            HomeWall(start: HomePoint(x: x1, y: y1), end: HomePoint(x: x2, y: y2))
+        }
+
+        return FloorPlan(
+            size: HomePoint(x: width, y: height),
+            rooms: [
+                HomeRoom(kind: .carBay, frame: HomeRect(x: 0, y: 0, width: split, height: height)),
+                HomeRoom(kind: .workshop, frame: HomeRect(x: split, y: 0, width: width - split, height: workshopFloor)),
+                HomeRoom(kind: .storage, frame: HomeRect(x: split, y: workshopFloor, width: width - split,
+                                                         height: height - workshopFloor)),
+            ],
+            walls: [
+                // The outside of the garage.
+                wall(0, 0, width, 0),
+                wall(width, 0, width, height),
+                wall(width, height, 0, height),
+                wall(0, height, 0, 0),
+                // Car bay to the rest, with a doorway to the workshop
+                // (y 100–170) and one to the storage (y 360–430).
+                wall(split, 0, split, 100),
+                wall(split, 170, split, 360),
+                wall(split, 430, split, height),
+                // Workshop to storage, with no doorway.
+                wall(split, workshopFloor, width, workshopFloor),
+            ],
+            doorways: [
+                HomeDoorway(room: .workshop, span: wall(split, 100, split, 170)),
+                HomeDoorway(room: .storage, span: wall(split, 360, split, 430)),
+            ],
+            openRooms: Set(Place.garage.rooms),
+            furniture: [
+                Furniture(kind: .car, footprint: HomeRect(x: 95, y: 130, width: 110, height: 220)),
+                Furniture(kind: .tyreStack, footprint: HomeRect(x: 30, y: 30, width: 56, height: 56)),
+                Furniture(kind: .tyreStack, footprint: HomeRect(x: 220, y: 24, width: 56, height: 56)),
+            ],
+            dockPosition: HomePoint(x: 24, y: 470),
+            dockHeading: 0,
+            parcelPosition: HomePoint(x: 20, y: 425),
+            messPositions: [
+                // Between the tyres, in front of the car.
+                HomePoint(x: 110, y: 50), HomePoint(x: 122, y: 60), HomePoint(x: 108, y: 66),
+                // In the lanes on its left and its right.
+                HomePoint(x: 40, y: 220), HomePoint(x: 50, y: 232),
+                HomePoint(x: 250, y: 240), HomePoint(x: 262, y: 250), HomePoint(x: 248, y: 256),
+                // Behind it, across from the dock.
+                HomePoint(x: 240, y: 470), HomePoint(x: 252, y: 480),
+            ],
+            spills: [
+                // The oil behind the car, with room to pass on either side
+                // and below.
+                Spill(centre: HomePoint(x: 150, y: 420), radius: 30),
             ]
         )
     }()

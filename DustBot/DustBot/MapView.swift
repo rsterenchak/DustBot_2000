@@ -472,7 +472,7 @@ enum MapArt {
                 continue
             }
             var door = context
-            if swingsDoor && plan.place == .home {
+            if swingsDoor && plan.place != .warehouse {
                 // The door turns on its hinge at `start` until it stands a
                 // quarter turn into the room, then fades.
                 door.opacity = 1 - max(0, (progress - 0.6) / 0.4)
@@ -506,6 +506,7 @@ enum MapArt {
     /// The floor of an open room: boards and the rug in the living room,
     /// tiles in the kitchen, carpet in the bedroom, and in the warehouse pale
     /// concrete slabs with a yellow line painted a little in from the walls.
+    /// The garage's is a smooth mid grey.
     private static func drawFloor(of room: HomeRoom, in context: GraphicsContext) {
         let frame = rect(room.frame)
         switch room.kind {
@@ -566,6 +567,8 @@ enum MapArt {
             let inset = CameraScene.floorLineInset
             context.stroke(Path(frame.insetBy(dx: inset, dy: inset)),
                            with: .color(Color(hex: 0xD2B04E)), lineWidth: CameraScene.floorLineWidth)
+        case .carBay, .workshop, .storage:
+            context.fill(Path(frame), with: .color(Color(hex: 0xB9BCBF)))
         }
     }
 
@@ -772,6 +775,31 @@ enum MapArt {
             fill([seat.cushion, seat.back], radius: 2, CameraScene.forkliftSeatHex)
             fill([ForkliftShape.mastBar(in: piece.footprint)] + ForkliftShape.mastRails(in: piece.footprint),
                  radius: 1, CameraScene.forkliftMastHex)
+        case .car:
+            let body = rect(CarShape.body(in: piece.footprint))
+            context.fill(Path(roundedRect: body.offsetBy(dx: 4, dy: 6), cornerRadius: CarShape.bodyCorner),
+                         with: .color(shadow))
+            for wheel in CarShape.wheels(in: piece.footprint) {
+                context.fill(Path(roundedRect: rect(wheel), cornerRadius: 4),
+                             with: .color(Color(hex: CameraScene.carWheelHex)))
+            }
+            let parts: [(frame: HomeRect, corner: Double, hex: UInt32)] = [
+                (CarShape.body(in: piece.footprint), CarShape.bodyCorner, CameraScene.carBodyHex),
+                (CarShape.windows(in: piece.footprint), CarShape.windowCorner, CameraScene.carWindowHex),
+                (CarShape.roof(in: piece.footprint), CarShape.roofCorner, CameraScene.carBodyHex),
+            ]
+            for part in parts {
+                context.fill(Path(roundedRect: rect(part.frame), cornerRadius: part.corner),
+                             with: .color(Color(hex: part.hex)))
+            }
+        case .tyreStack:
+            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            let radius = TyreStackShape.diameter(in: piece.footprint) / 2
+            let hole = radius * TyreStackShape.holeShare
+            context.fill(circle(CGPoint(x: centre.x + 3, y: centre.y + 5), radius), with: .color(shadow))
+            context.fill(circle(centre, radius), with: .color(Color(hex: CameraScene.tyreHex)))
+            context.stroke(circle(centre, (radius + hole) / 2), with: .color(.white.opacity(0.14)), lineWidth: 2)
+            context.fill(circle(centre, hole), with: .color(Color(hex: CameraScene.tyreHoleHex)))
         }
     }
 
@@ -812,11 +840,13 @@ enum MapArt {
     }
 
     /// The colour walls are drawn in from above: dark in the home, a pale
-    /// grey in the warehouse.
+    /// grey in the warehouse, and in the garage a grey that shows against its
+    /// darker floor.
     private static func wallInk(of place: Place) -> Color {
         switch place {
         case .home: Color(hex: 0x2A2F36)
         case .warehouse: Color(hex: 0x9EA5AD)
+        case .garage: Color(hex: 0x858D96)
         }
     }
 
@@ -928,8 +958,8 @@ enum ParcelMarkArt {
 
 /// How the Map view and the mini map draw a room that is not open yet: a flat
 /// pale grey floor with no furniture and no mess, and across each of its
-/// doorways a short oak bar for the home's closed door, or a grey slatted bar
-/// for the warehouse's roller door.
+/// doorways a short oak bar for the closed door of the home and the garage, or
+/// a grey slatted bar for the warehouse's roller door.
 enum ClosedRoomArt {
     static let floor = Color(hex: 0xDDE0E4)
     static let door = Color(hex: 0xB98E5E)

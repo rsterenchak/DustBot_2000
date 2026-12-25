@@ -361,6 +361,10 @@ enum CameraScene {
     static let shelfUnitHeight = 150.0
     /// How tall a forklift is, to the top of its mast.
     static let forkliftHeight = 200.0
+    /// How tall a parked car is, to the top of its roof.
+    static let carHeight = 110.0
+    /// How tall a stack of tyres is.
+    static let tyreStackHeight = 70.0
 
     // MARK: - Colours
 
@@ -386,6 +390,15 @@ enum CameraScene {
     static let forkliftSeatHex: UInt32 = 0x343A42
     static let forkliftMastHex: UInt32 = 0x5C6570
     static let forkliftForkHex: UInt32 = 0x8D959E
+    /// The muted dusty blue of a car's body and roof as 0xRRGGBB, then its
+    /// windows and its wheels, in every view.
+    static let carBodyHex: UInt32 = 0x7E98AE
+    static let carWindowHex: UInt32 = 0x3D4B59
+    static let carWheelHex: UInt32 = 0x23262A
+    /// The dark rubber of a tyre in a stack and the darker hole in its middle
+    /// as 0xRRGGBB, in every view.
+    static let tyreHex: UInt32 = 0x33373C
+    static let tyreHoleHex: UInt32 = 0x16181B
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -439,6 +452,13 @@ enum CameraScene {
         static let forkliftSeat = SceneColour(hex: forkliftSeatHex)
         static let forkliftMast = SceneColour(hex: forkliftMastHex)
         static let forkliftFork = SceneColour(hex: forkliftForkHex)
+        static let garageFloor = SceneColour(hex: 0xA9ACAF)
+        static let garageWall = SceneColour(hex: 0xE9ECEE)
+        static let carBody = SceneColour(hex: carBodyHex)
+        static let carWindow = SceneColour(hex: carWindowHex)
+        static let carWheel = SceneColour(hex: carWheelHex)
+        static let tyre = SceneColour(hex: tyreHex)
+        static let tyreHole = SceneColour(hex: tyreHoleHex)
         static let robotBase = SceneColour(hex: 0x2A2F36)
         static let robotSensor = SceneColour(hex: 0xE4E7EB)
     }
@@ -631,6 +651,7 @@ enum CameraScene {
             case .kitchen: colour = Colours.kitchenFloor
             case .bedroom: colour = Colours.bedroomFloor
             case .loadingBay, .aisles, .racking: colour = Colours.concrete
+            case .carBay, .workshop, .storage: colour = Colours.garageFloor
             }
             solids.append(block(.floor(room.kind), room.frame, from: -1, to: 0, colour))
             if room.kind == .livingRoom {
@@ -662,7 +683,11 @@ enum CameraScene {
     // MARK: Walls
 
     private static func walls(for plan: FloorPlan) -> [SceneSolid] {
-        let wallColour = plan.place == .warehouse ? Colours.warehouseWall : Colours.wall
+        let wallColour = switch plan.place {
+        case .home: Colours.wall
+        case .warehouse: Colours.warehouseWall
+        case .garage: Colours.garageWall
+        }
         let skirtingColour = plan.place == .warehouse ? Colours.warehouseSkirting : Colours.skirting
         let doorways = doorways(in: plan)
         let doorEnds = doorways.flatMap { [$0.start, $0.end] }
@@ -900,7 +925,52 @@ enum CameraScene {
                 block(kind, seat.cushion, from: bodyTop, to: bodyTop + 9, Colours.forkliftSeat),
                 block(kind, seat.back, from: bodyTop, to: bodyTop + 40, Colours.forkliftSeat),
             ]
+        case .car:
+            let bodyTop = 60.0, windowTop = carHeight - 8
+            // Flattened balls, round from the side as wheels are.
+            let wheels = CarShape.wheels(in: f).map {
+                solid(kind, .sphere, $0.center, width: $0.width, depth: $0.height, from: 0, to: $0.height, Colours.carWheel)
+            }
+            // The body reaches the floor, so there is no driving under it.
+            return wheels
+                + roundedBlock(kind, CarShape.body(in: f), corner: CarShape.bodyCorner,
+                               from: 0, to: bodyTop, Colours.carBody)
+                + roundedBlock(kind, CarShape.windows(in: f), corner: CarShape.windowCorner,
+                               from: bodyTop, to: windowTop, Colours.carWindow)
+                + roundedBlock(kind, CarShape.roof(in: f), corner: CarShape.roofCorner,
+                               from: windowTop, to: carHeight, Colours.carBody)
+        case .tyreStack:
+            let tyre = TyreStackShape.diameter(in: f)
+            // The hole is a dark disc, a hair higher than the top tyre.
+            let tyresTop = tyreStackHeight - 0.5
+            let groove = 2.0
+            let count = TyreStackShape.tyreCount
+            let each = (tyresTop - Double(count - 1) * groove) / Double(count)
+            var parts = (0..<count).map { index in
+                let bottom = Double(index) * (each + groove)
+                return solid(kind, .cylinder, f.center, width: tyre, depth: tyre, from: bottom, to: bottom + each, Colours.tyre)
+            }
+            // What shows between one tyre and the next, a little further in.
+            parts.append(solid(kind, .cylinder, f.center, width: tyre * 0.84, depth: tyre * 0.84,
+                               from: each / 2, to: tyresTop - each / 2, Colours.tyreHole))
+            let hole = tyre * TyreStackShape.holeShare
+            parts.append(solid(kind, .cylinder, f.center, width: hole, depth: hole,
+                               from: tyresTop, to: tyreStackHeight, Colours.tyreHole))
+            return parts
         }
+    }
+
+    /// A block filling `rect` with upright round corners of radius `corner`: a
+    /// cross of two boxes with a cylinder in each of its four gaps.
+    private static func roundedBlock(_ kind: SceneSolid.Kind, _ rect: HomeRect, corner: Double,
+                                     from bottom: Double, to top: Double, _ colour: SceneColour) -> [SceneSolid] {
+        let across = HomeRect(x: rect.minX, y: rect.minY + corner, width: rect.width, height: rect.height - 2 * corner)
+        let along = HomeRect(x: rect.minX + corner, y: rect.minY, width: rect.width - 2 * corner, height: rect.height)
+        let corners = [along.minX, along.maxX].flatMap { x in
+            [across.minY, across.maxY].map { HomePoint(x: x, y: $0) }
+        }
+        return [across, along].map { block(kind, $0, from: bottom, to: top, colour) }
+            + corners.map { solid(kind, .cylinder, $0, width: 2 * corner, depth: 2 * corner, from: bottom, to: top, colour) }
     }
 
     /// A top `height` up on four legs, open underneath. A round top keeps its

@@ -51,7 +51,7 @@ struct MapTests {
     func thePauseAndHomeButtonsNeverCoverTheHome(screen: CGSize) {
         let buttons = CleanButtonsLayout.map
         let corner = CleanButtonsLayout.margin
-        for size in [FloorPlan.standard.size, FloorPlan.warehouse.size] {
+        for size in Place.allCases.map(\.plan.size) {
             let home = MapLayout(planSize: size, fitting: MapLayout.area(in: screen)).homeFrame
             #expect(!home.intersects(buttons.pauseFrame.offsetBy(dx: corner, dy: corner)))
             #expect(!home.intersects(buttons.homeFrame.offsetBy(dx: corner, dy: corner)))
