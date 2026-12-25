@@ -183,6 +183,7 @@ struct ParcelReveal: Equatable {
             case .aisles: "Aisles"
             case .racking: "Racking"
             case .carBay: "Car bay"
+            case .workshop: "Workshop"
             }
         case .colour(let colour):
             switch colour {

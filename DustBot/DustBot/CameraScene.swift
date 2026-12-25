@@ -365,6 +365,14 @@ enum CameraScene {
     static let carHeight = 110.0
     /// How tall a stack of tyres is.
     static let tyreStackHeight = 70.0
+    /// How tall a workbench is, to the top of its vice.
+    static let workbenchHeight = 90.0
+    /// How tall a workshop stool is.
+    static let stoolHeight = 60.0
+    /// How tall a tool chest is, to the top of its lid.
+    static let toolChestHeight = 110.0
+    /// How tall a saw table is, to the top of its blade.
+    static let sawTableHeight = 85.0
 
     // MARK: - Colours
 
@@ -399,6 +407,25 @@ enum CameraScene {
     /// as 0xRRGGBB, in every view.
     static let tyreHex: UInt32 = 0x33373C
     static let tyreHoleHex: UInt32 = 0x16181B
+    /// The dark steel legs of the workshop's furniture as 0xRRGGBB, then the
+    /// wood of the workbench's top, its red vice and the dark seat of a stool,
+    /// in every view.
+    static let workshopSteelHex: UInt32 = 0x4D5661
+    static let workbenchTopHex: UInt32 = 0xBE945F
+    static let viceHex: UInt32 = 0xB23F38
+    static let stoolSeatHex: UInt32 = 0x33383F
+    /// The deep red of a tool chest's cabinet and the red of its drawers and
+    /// lid as 0xRRGGBB, then their pale handles and its wheels, in every view.
+    static let toolChestHex: UInt32 = 0xA2362F
+    static let toolChestDrawerHex: UInt32 = 0xC2473E
+    static let toolChestHandleHex: UInt32 = 0xE2E6EA
+    static let toolChestWheelHex: UInt32 = 0x23262A
+    /// The pale steel of a saw table's top as 0xRRGGBB, then the housing under
+    /// it, the slot in it and the blade, in every view.
+    static let sawTableHex: UInt32 = 0xD8DDE1
+    static let sawHousingHex: UInt32 = 0x99A2AB
+    static let sawSlotHex: UInt32 = 0x2E343A
+    static let sawBladeHex: UInt32 = 0xAAB2BA
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -459,6 +486,18 @@ enum CameraScene {
         static let carWheel = SceneColour(hex: carWheelHex)
         static let tyre = SceneColour(hex: tyreHex)
         static let tyreHole = SceneColour(hex: tyreHoleHex)
+        static let workshopSteel = SceneColour(hex: workshopSteelHex)
+        static let workbenchTop = SceneColour(hex: workbenchTopHex)
+        static let vice = SceneColour(hex: viceHex)
+        static let stoolSeat = SceneColour(hex: stoolSeatHex)
+        static let toolChest = SceneColour(hex: toolChestHex)
+        static let toolChestDrawer = SceneColour(hex: toolChestDrawerHex)
+        static let toolChestHandle = SceneColour(hex: toolChestHandleHex)
+        static let toolChestWheel = SceneColour(hex: toolChestWheelHex)
+        static let sawTable = SceneColour(hex: sawTableHex)
+        static let sawHousing = SceneColour(hex: sawHousingHex)
+        static let sawSlot = SceneColour(hex: sawSlotHex)
+        static let sawBlade = SceneColour(hex: sawBladeHex)
         static let robotBase = SceneColour(hex: 0x2A2F36)
         static let robotSensor = SceneColour(hex: 0xE4E7EB)
     }
@@ -830,9 +869,9 @@ enum CameraScene {
                       from: 0, to: 42, Colours.fabric),
             ]
         case .coffeeTable:
-            return table(kind, f, height: 40, round: false)
+            return table(kind, f, height: 40, round: false, top: Colours.tableTop, legs: Colours.tableLeg)
         case .kitchenTable:
-            return table(kind, f, height: 74, round: true)
+            return table(kind, f, height: 74, round: true, top: Colours.tableTop, legs: Colours.tableLeg)
         case .plant:
             let side = min(f.width, f.height)
             let pot = side * 0.7, potHeight = 28.0
@@ -957,6 +996,53 @@ enum CameraScene {
             parts.append(solid(kind, .cylinder, f.center, width: hole, depth: hole,
                                from: tyresTop, to: tyreStackHeight, Colours.tyreHole))
             return parts
+        case .workbench:
+            let topBottom = 66.0, topTop = 76.0
+            let vice = WorkbenchShape.vice(in: f)
+            return WorkbenchShape.legs(in: f).map { block(kind, $0, from: 0, to: topBottom, Colours.workshopSteel) }
+                + [block(kind, f, from: topBottom, to: topTop, Colours.workbenchTop),
+                   block(kind, vice.slide, from: topTop, to: topTop + 7, Colours.vice)]
+                + vice.jaws.map { block(kind, $0, from: topTop, to: workbenchHeight, Colours.vice) }
+        case .stool:
+            return table(kind, f, height: stoolHeight, round: true, top: Colours.stoolSeat, legs: Colours.workshopSteel)
+        case .toolChest:
+            let wheelHeight = 10.0, lidBottom = toolChestHeight - 4
+            // Flattened balls, round from the side as wheels are.
+            var parts = ToolChestShape.wheels(in: f).map {
+                solid(kind, .sphere, $0.center, width: $0.width, depth: $0.height, from: 0, to: wheelHeight, Colours.toolChestWheel)
+            }
+            parts += [
+                block(kind, ToolChestShape.cabinet(in: f), from: wheelHeight, to: lidBottom, Colours.toolChest),
+                block(kind, ToolChestShape.lid(in: f), from: lidBottom, to: toolChestHeight, Colours.toolChestDrawer),
+            ]
+            // The drawers one above another, with the cabinet showing between
+            // them, each with a handle across it.
+            let gap = 3.0, count = ToolChestShape.drawerCount
+            let each = (lidBottom - wheelHeight - Double(count + 1) * gap) / Double(count)
+            for index in 0..<count {
+                let bottom = wheelHeight + gap + Double(index) * (each + gap)
+                let middle = bottom + each / 2
+                parts += [
+                    block(kind, ToolChestShape.drawer(in: f), from: bottom, to: bottom + each, Colours.toolChestDrawer),
+                    block(kind, ToolChestShape.handle(in: f), from: middle - 1.5, to: middle + 1.5, Colours.toolChestHandle),
+                ]
+            }
+            return parts
+        case .sawTable:
+            let blade = SawTableShape.blade(in: f)
+            // Half of the blade stands above the top.
+            let topTop = sawTableHeight - SawTableShape.bladeDiameter / 2
+            let topBottom = topTop - 5
+            return SawTableShape.legs(in: f).map { block(kind, $0, from: 0, to: topBottom, Colours.workshopSteel) }
+                + [
+                    block(kind, SawTableShape.housing(in: f), from: 16, to: topBottom, Colours.sawHousing),
+                    block(kind, f, from: topBottom, to: topTop, Colours.sawTable),
+                    // A dark strip, a hair higher than the top.
+                    block(kind, SawTableShape.slot(in: f), from: topTop, to: topTop + 0.5, Colours.sawSlot),
+                    // A ball flattened to a thin disc on its edge.
+                    solid(kind, .sphere, blade.center, width: blade.width, depth: blade.height,
+                          from: sawTableHeight - SawTableShape.bladeDiameter, to: sawTableHeight, Colours.sawBlade),
+                ]
         }
     }
 
@@ -975,16 +1061,17 @@ enum CameraScene {
 
     /// A top `height` up on four legs, open underneath. A round top keeps its
     /// legs inside its circle.
-    private static func table(_ kind: SceneSolid.Kind, _ f: HomeRect, height: Double, round: Bool) -> [SceneSolid] {
+    private static func table(_ kind: SceneSolid.Kind, _ f: HomeRect, height: Double, round: Bool,
+                              top: SceneColour, legs: SceneColour) -> [SceneSolid] {
         let topThickness = 4.0, leg = 4.0
         let reach = round
             ? HomePoint(x: f.width * 0.27, y: f.height * 0.27)
             : HomePoint(x: f.width / 2 - leg / 2 - 3, y: f.height / 2 - leg / 2 - 3)
         var solids = [solid(kind, round ? .cylinder : .box, f.center, width: f.width, depth: f.height,
-                            from: height - topThickness, to: height, Colours.tableTop)]
+                            from: height - topThickness, to: height, top)]
         for (sx, sy) in [(-1.0, -1.0), (1, -1), (1, 1), (-1, 1)] {
             let spot = f.center + HomePoint(x: sx * reach.x, y: sy * reach.y)
-            solids.append(solid(kind, .box, spot, width: leg, depth: leg, from: 0, to: height - topThickness, Colours.tableLeg))
+            solids.append(solid(kind, .box, spot, width: leg, depth: leg, from: 0, to: height - topThickness, legs))
         }
         return solids
     }

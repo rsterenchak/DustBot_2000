@@ -26,6 +26,7 @@ enum Room: String, Codable, CaseIterable {
     case aisles
     case racking
     case carBay
+    case workshop
 
     /// The room of the floor plan this is.
     var kind: RoomKind {
@@ -37,6 +38,7 @@ enum Room: String, Codable, CaseIterable {
         case .aisles: .aisles
         case .racking: .racking
         case .carBay: .carBay
+        case .workshop: .workshop
         }
     }
 }
@@ -214,13 +216,13 @@ final class PlayerCollection {
     /// are spread out so consecutive cleans mostly bring something different,
     /// and the home's rooms all come before the warehouse's loading bay. The
     /// warehouse's aisles and then its racking come after everything else, and
-    /// the garage's car bay last of all.
+    /// the garage's car bay and then its workshop last of all.
     static let unlockOrder: [Reward] = [
         .room(.livingRoom), .colour(.charcoal), .model(RobotCatalog.round.id),
         .room(.kitchen), .colour(.white), .room(.bedroom), .model(RobotCatalog.squareFront.id),
         .room(.loadingBay), .colour(.teal), .model(RobotCatalog.compact.id),
         .colour(.sand), .colour(.red), .colour(.blue),
-        .room(.aisles), .room(.racking), .room(.carBay),
+        .room(.aisles), .room(.racking), .room(.carBay), .room(.workshop),
     ]
 
     func owns(_ reward: Reward) -> Bool {

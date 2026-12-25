@@ -800,6 +800,49 @@ enum MapArt {
             context.fill(circle(centre, radius), with: .color(Color(hex: CameraScene.tyreHex)))
             context.stroke(circle(centre, (radius + hole) / 2), with: .color(.white.opacity(0.14)), lineWidth: 2)
             context.fill(circle(centre, hole), with: .color(Color(hex: CameraScene.tyreHoleHex)))
+        case .workbench:
+            context.fill(Path(roundedRect: frame.offsetBy(dx: 4, dy: 6), cornerRadius: 3), with: .color(shadow))
+            context.fill(Path(roundedRect: frame, cornerRadius: 3), with: .color(Color(hex: CameraScene.workbenchTopHex)))
+            // The seams between the planks along it.
+            var seams = Path()
+            for share in [1.0 / 3, 2.0 / 3] {
+                seams.move(to: CGPoint(x: frame.minX, y: frame.minY + frame.height * share))
+                seams.addLine(to: CGPoint(x: frame.maxX, y: frame.minY + frame.height * share))
+            }
+            context.stroke(seams, with: .color(.black.opacity(0.16)), lineWidth: 1.5)
+            let vice = WorkbenchShape.vice(in: piece.footprint)
+            for part in [vice.slide] + vice.jaws {
+                context.fill(Path(roundedRect: rect(part), cornerRadius: 1.5), with: .color(Color(hex: CameraScene.viceHex)))
+            }
+        case .stool:
+            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            let radius = min(frame.width, frame.height) / 2
+            context.fill(circle(CGPoint(x: centre.x + 3, y: centre.y + 5), radius), with: .color(shadow))
+            context.fill(circle(centre, radius), with: .color(Color(hex: CameraScene.stoolSeatHex)))
+            context.stroke(circle(centre, radius * 0.7), with: .color(.white.opacity(0.16)), lineWidth: 2)
+        case .toolChest:
+            let parts: [(frame: HomeRect, corner: Double, hex: UInt32)] = [
+                (ToolChestShape.handle(in: piece.footprint), 1, CameraScene.toolChestHandleHex),
+                (ToolChestShape.drawer(in: piece.footprint), 0, CameraScene.toolChestDrawerHex),
+                (ToolChestShape.cabinet(in: piece.footprint), 3, CameraScene.toolChestHex),
+                (ToolChestShape.lid(in: piece.footprint), 3, CameraScene.toolChestDrawerHex),
+            ]
+            context.fill(Path(roundedRect: frame.offsetBy(dx: 4, dy: 6), cornerRadius: 3), with: .color(shadow))
+            for part in parts {
+                context.fill(Path(roundedRect: rect(part.frame), cornerRadius: part.corner),
+                             with: .color(Color(hex: part.hex)))
+            }
+        case .sawTable:
+            let parts: [(frame: HomeRect, corner: Double, hex: UInt32)] = [
+                (piece.footprint, 4, CameraScene.sawTableHex),
+                (SawTableShape.slot(in: piece.footprint), 2, CameraScene.sawSlotHex),
+                (SawTableShape.blade(in: piece.footprint), 1.5, CameraScene.sawBladeHex),
+            ]
+            context.fill(Path(roundedRect: frame.offsetBy(dx: 4, dy: 6), cornerRadius: 4), with: .color(shadow))
+            for part in parts {
+                context.fill(Path(roundedRect: rect(part.frame), cornerRadius: part.corner),
+                             with: .color(Color(hex: part.hex)))
+            }
         }
     }
 

@@ -46,7 +46,7 @@ struct ShelfContentsTests {
     @Test func withEverythingOwnedNothingIsAnOutline() {
         let collection = collection(afterCleans: cleansToOwnEverything)
         let contents = ShelfContents(collection.state, stickerRoom: 8)
-        #expect(spots(contents).count == 16)
+        #expect(spots(contents).count == 17)
         #expect(spots(contents).filter { !$0.isOwned }.isEmpty)
         #expect(contents.stickers.isEmpty)
     }
@@ -84,9 +84,10 @@ struct ShelfContentsTests {
             == [.room(.livingRoom), .room(.kitchen)])
         state.selectedPlace = .warehouse
         #expect(ShelfContents(state, stickerRoom: 0).rooms.filter(\.isPicked).map(\.item) == [.room(.loadingBay)])
-        state.rooms.append(.carBay)
+        state.rooms += [.carBay, .workshop]
         state.selectedPlace = .garage
-        #expect(ShelfContents(state, stickerRoom: 0).rooms.filter(\.isPicked).map(\.item) == [.room(.carBay)])
+        #expect(ShelfContents(state, stickerRoom: 0).rooms.filter(\.isPicked).map(\.item)
+            == [.room(.carBay), .room(.workshop)])
     }
 
     @Test func ownedThingsAreNamedAsHomeAgainNamesThemAndOutlinesGiveNothingAway() {
@@ -130,7 +131,7 @@ struct ShelfContentsTests {
         let collection = collection(afterCleans: cleansToOwnEverything + 1)
         collection.selectOwned(.room(.loadingBay))
         #expect(collection.state.selectedPlace == .warehouse)
-        collection.selectOwned(.room(.carBay))
+        collection.selectOwned(.room(.workshop))
         #expect(collection.state.selectedPlace == .garage)
         collection.selectOwned(.room(.bedroom))
         #expect(collection.state.selectedPlace == .home)
@@ -178,8 +179,8 @@ struct ShelfLayoutTests {
         #expect(layout.robotFrames.count == 3)
         #expect(layout.colourFrames.count == RobotColour.allCases.count)
         #expect(layout.roomFrames.count == Room.allCases.count)
-        // The home's three, the warehouse's three and the car bay.
-        #expect(layout.roomFrames.count == 7)
+        // The home's three, the warehouse's three and the garage's two.
+        #expect(layout.roomFrames.count == 8)
         #expect(layout.stickerFrames.count >= Sticker.allCases.count)
         for frame in items(layout) {
             #expect(frame.width >= ShelfLayout.minimumTouch && frame.height >= ShelfLayout.minimumTouch)
@@ -197,6 +198,19 @@ struct ShelfLayoutTests {
         #expect(abs(firstSticker.maxY - layout.boardFrames[2].minY) < 0.001)
         let lastRoom = try #require(layout.roomFrames.last)
         #expect(layout.stickerFrames.allSatisfy { $0.minX > lastRoom.maxX })
+    }
+
+    /// Only the smallest screens lower the upper boards' space for the
+    /// stickers, and even there the bottom board has the most by little.
+    @Test(arguments: screens)
+    func theBoardsAreEvenlySpacedWhereTheStickersFitThatWay(size: CGSize) {
+        let boards = ShelfLayout(size: size).boardFrames
+        let upper = boards[1].minY - boards[0].minY, bottom = boards[2].minY - boards[1].minY
+        if size.height >= 369 {
+            #expect(abs(bottom - upper) < 0.001)
+        } else {
+            #expect(bottom > upper && bottom - upper < 20)
+        }
     }
 
     @Test func aScreenWithNoSizeYetIsHarmless() {
