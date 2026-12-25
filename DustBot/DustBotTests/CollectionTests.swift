@@ -145,21 +145,21 @@ struct CollectionTests {
         while !PlayerCollection.unlockOrder.allSatisfy(collection.owns) {
             if case .room(let room) = collection.awardNext() { rooms.append(room) }
         }
-        #expect(rooms == [.kitchen, .bedroom, .loadingBay, .aisles, .racking, .carBay, .workshop])
+        #expect(rooms == [.kitchen, .bedroom, .loadingBay, .aisles, .racking, .carBay, .workshop, .storage])
         let unowned = PlayerCollection.unlockOrder.compactMap { reward -> Room? in
             guard case .room(let room) = reward, !CollectionState.starting.rooms.contains(room) else { return nil }
             return room
         }
-        #expect(unowned == [.kitchen, .bedroom, .loadingBay, .aisles, .racking, .carBay, .workshop])
+        #expect(unowned == [.kitchen, .bedroom, .loadingBay, .aisles, .racking, .carBay, .workshop, .storage])
     }
 
     @Test func theRewardOrderIsExactlyAsListed() {
         let collection = PlayerCollection(fileURL: temporaryFile())
-        let earned = (0..<14).map { _ in collection.awardNext() }
+        let earned = (0..<15).map { _ in collection.awardNext() }
         #expect(earned == [
             .room(.kitchen), .colour(.white), .room(.bedroom), .model(2), .room(.loadingBay),
             .colour(.teal), .model(3), .colour(.sand), .colour(.red), .colour(.blue), .room(.aisles),
-            .room(.racking), .room(.carBay), .room(.workshop),
+            .room(.racking), .room(.carBay), .room(.workshop), .room(.storage),
         ])
         guard case .sticker = collection.awardNext() else {
             Issue.record("Expected stickers once everything is owned")
@@ -174,8 +174,8 @@ struct CollectionTests {
                 #expect(plan.rooms.contains { $0.kind == room.kind }, "\(room) is not a room of its place")
             }
         }
-        // Every room there is can be earned but the garage's empty storage.
-        #expect(Room.allCases.map(\.kind) == RoomKind.allCases.filter { $0 != .storage })
+        // Every room there is can be earned.
+        #expect(Room.allCases.map(\.kind) == RoomKind.allCases)
     }
 
     @Test func aSaveOwningEverythingElseEarnsTheAislesNext() throws {
@@ -247,7 +247,7 @@ struct CollectionTests {
         #expect(PlayerCollection(fileURL: url).state.rooms.suffix(2) == [.carBay, .workshop])
     }
 
-    @Test func aSaveOwningEverythingElseEarnsTheWorkshopNextAndThenStickers() throws {
+    @Test func aSaveOwningEverythingUpToTheCarBayEarnsTheWorkshopNext() throws {
         let url = temporaryFile()
         try write("""
             {"models":[1,2,3],"colours":["charcoal","white","teal","sand","red","blue"],
@@ -266,13 +266,37 @@ struct CollectionTests {
         #expect(collection.state.planToClean == FloorPlan.garage.opening(only: [.carBay, .workshop]))
         #expect(collection.state.planToClean.closedDoorways.map(\.room) == [.storage])
 
+        // The storage comes straight after, and the workshop stays.
+        #expect(collection.awardNext() == .room(.storage))
+        #expect(PlayerCollection(fileURL: url).state.rooms.suffix(2) == [.workshop, .storage])
+    }
+
+    @Test func aSaveOwningEverythingElseEarnsTheStorageNextAndThenStickers() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,2,3],"colours":["charcoal","white","teal","sand","red","blue"],
+             "rooms":["livingRoom","kitchen","bedroom","loadingBay","aisles","racking","carBay","workshop"],
+             "stickers":["star","heart"],
+             "selectedModel":3,"selectedColour":"blue","selectedRoom":"livingRoom","selectedPlace":"garage"}
+            """, to: url)
+        let collection = PlayerCollection(fileURL: url)
+        // Until the storage is earned the save plays as it did.
+        #expect(collection.state.planToClean == FloorPlan.garage.opening(only: [.carBay, .workshop]))
+        #expect(collection.state.stickers == [.star, .heart])
+
+        let earned = collection.awardNext()
+        #expect(earned == .room(.storage))
+        collection.selectEarned(earned)
+        #expect(collection.state.planToClean == FloorPlan.garage)
+        #expect(collection.state.planToClean.closedDoorways.isEmpty)
+
         // The stickers carry on where they left off, and the garage stays.
         let sticker = collection.awardNext()
         #expect(sticker == .sticker(.sparkle))
         collection.selectEarned(sticker)
         let reloaded = PlayerCollection(fileURL: url).state
         #expect(reloaded.selectedPlace == .garage)
-        #expect(reloaded.rooms.suffix(2) == [.carBay, .workshop])
+        #expect(reloaded.rooms.suffix(2) == [.workshop, .storage])
 
         // The other places can still be picked.
         collection.selectPlace(.warehouse)

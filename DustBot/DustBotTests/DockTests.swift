@@ -97,6 +97,12 @@ struct DockChoicesTests {
         #expect(garage.plan.closedDoorways.map(\.room) == [.storage])
     }
 
+    @Test func withTheStorageOwnedTooTheGaragesTileHasNoDoorShut() throws {
+        let rooms: [Room] = [.livingRoom, .carBay, .workshop, .storage]
+        let garage = try #require(DockChoices(state(colours: [.charcoal], rooms: rooms, place: .garage)).places.last)
+        #expect(garage.plan == FloorPlan.garage)
+    }
+
     @Test func aPlaceWithNoOwnedRoomIsNeverListed() {
         // A collection owning only home rooms has one place, so it lists none.
         let choices = DockChoices(state(colours: [.charcoal, .white], rooms: [.livingRoom, .bedroom]))

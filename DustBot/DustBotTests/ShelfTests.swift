@@ -46,7 +46,7 @@ struct ShelfContentsTests {
     @Test func withEverythingOwnedNothingIsAnOutline() {
         let collection = collection(afterCleans: cleansToOwnEverything)
         let contents = ShelfContents(collection.state, stickerRoom: 8)
-        #expect(spots(contents).count == 17)
+        #expect(spots(contents).count == 18)
         #expect(spots(contents).filter { !$0.isOwned }.isEmpty)
         #expect(contents.stickers.isEmpty)
     }
@@ -84,10 +84,10 @@ struct ShelfContentsTests {
             == [.room(.livingRoom), .room(.kitchen)])
         state.selectedPlace = .warehouse
         #expect(ShelfContents(state, stickerRoom: 0).rooms.filter(\.isPicked).map(\.item) == [.room(.loadingBay)])
-        state.rooms += [.carBay, .workshop]
+        state.rooms += [.carBay, .workshop, .storage]
         state.selectedPlace = .garage
         #expect(ShelfContents(state, stickerRoom: 0).rooms.filter(\.isPicked).map(\.item)
-            == [.room(.carBay), .room(.workshop)])
+            == [.room(.carBay), .room(.workshop), .room(.storage)])
     }
 
     @Test func ownedThingsAreNamedAsHomeAgainNamesThemAndOutlinesGiveNothingAway() {
@@ -131,7 +131,7 @@ struct ShelfContentsTests {
         let collection = collection(afterCleans: cleansToOwnEverything + 1)
         collection.selectOwned(.room(.loadingBay))
         #expect(collection.state.selectedPlace == .warehouse)
-        collection.selectOwned(.room(.workshop))
+        collection.selectOwned(.room(.storage))
         #expect(collection.state.selectedPlace == .garage)
         collection.selectOwned(.room(.bedroom))
         #expect(collection.state.selectedPlace == .home)
@@ -179,8 +179,8 @@ struct ShelfLayoutTests {
         #expect(layout.robotFrames.count == 3)
         #expect(layout.colourFrames.count == RobotColour.allCases.count)
         #expect(layout.roomFrames.count == Room.allCases.count)
-        // The home's three, the warehouse's three and the garage's two.
-        #expect(layout.roomFrames.count == 8)
+        // Three each for the home, the warehouse and the garage.
+        #expect(layout.roomFrames.count == 9)
         #expect(layout.stickerFrames.count >= Sticker.allCases.count)
         for frame in items(layout) {
             #expect(frame.width >= ShelfLayout.minimumTouch && frame.height >= ShelfLayout.minimumTouch)
