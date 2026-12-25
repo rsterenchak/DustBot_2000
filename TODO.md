@@ -599,7 +599,7 @@
     - The spill's shrink is started by setting `spillAges[mess.id]`; for a mopping robot use the spill's full radius in that check.
   <!-- id: da97d20f-952a-495a-b01e-8da9016e9d26 -->
 
-- [ ] **[MEDIUM]** Add the garage as a third place to clean, starting with its car bay
+- [x] **[MEDIUM]** Add the garage as a third place to clean, starting with its car bay — Completed: 2026-12-25
   - Type: feature
   - Description: Both places are full: every room of the home and the warehouse can be earned, and after the racking a clean only brings stickers. Add a third place, a garage of three rooms (car bay, workshop, storage) laid out like the warehouse, with one open room and two behind shut doors. This entry builds the garage's floor plan and its look in the Map view, mini map and Camera view, and makes the car bay earnable and playable, with a parked car to drive around, two stacks of tyres and an oil spill. The workshop and the storage stay shut and empty and are not yet handed out as rewards.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBot/Collection.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/MapView.swift`, `DustBot/DustBot/ShelfView.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`, `DustBot/DustBotTests/CollectionTests.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`, `DustBot/DustBotTests/DockTests.swift`, `DustBot/DustBotTests/ShelfTests.swift`

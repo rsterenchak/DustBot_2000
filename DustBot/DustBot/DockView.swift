@@ -46,6 +46,7 @@ struct DockChoices: Equatable {
             switch place {
             case .home: "Home"
             case .warehouse: "Warehouse"
+            case .garage: "Garage"
             }
         }
     }

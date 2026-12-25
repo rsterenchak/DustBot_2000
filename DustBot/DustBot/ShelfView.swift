@@ -135,22 +135,35 @@ struct ShelfLayout: Equatable {
         colourFrames = row(colourCount, CGSize(width: colourSide, height: colourSide),
                            from: left, to: right, on: boards[1])
 
+        let stickerSide = max(Self.minimumTouch, height * 0.115)
+        let step = stickerSide + Self.stickerSpacing
+        let rows = max(1, Int((tallest + Self.stickerSpacing) / step))
+
         // The rooms take up to three fifths of the bottom board and the
         // stickers all that is left.
         let roomCount = CGFloat(Room.allCases.count)
-        let roomWidth = min(tallest * 1.15, ((right - left) * 0.6 - (roomCount - 1) * gap) / roomCount)
+        var roomGap = gap
+        var roomWidth = min(tallest * 1.15, ((right - left) * 0.6 - (roomCount - 1) * gap) / roomCount)
+        if roomWidth < Self.minimumTouch {
+            // Too small to touch on the smallest screen, so there they stand
+            // closer together, in all the space one of each sticker leaves.
+            roomWidth = Self.minimumTouch
+            let fewestColumns = (Sticker.allCases.count + rows - 1) / rows
+            let stickersWidth = CGFloat(fewestColumns) * step - Self.stickerSpacing
+            let roomsWidest = right - left - 2 * gap - stickersWidth
+            roomGap = min(gap, max(0, (roomsWidest - roomCount * roomWidth) / (roomCount - 1)))
+        }
         let roomHeight = min(tallest, roomWidth)
-        let roomsRight = left + roomCount * roomWidth + (roomCount - 1) * gap
+        let roomsRight = left + roomCount * roomWidth + (roomCount - 1) * roomGap
         roomFrames = Room.allCases.indices.map { index in
-            CGRect(x: left + CGFloat(index) * (roomWidth + gap), y: boards[2].minY - roomHeight,
+            CGRect(x: left + CGFloat(index) * (roomWidth + roomGap), y: boards[2].minY - roomHeight,
                    width: roomWidth, height: roomHeight)
         }
 
-        let stickerSide = max(Self.minimumTouch, height * 0.115)
         let stickersLeft = roomsRight + 2 * gap
-        let step = stickerSide + Self.stickerSpacing
-        let columns = max(1, Int((right - stickersLeft + Self.stickerSpacing) / step))
-        let rows = max(1, Int((tallest + Self.stickerSpacing) / step))
+        // The hair over keeps a column that fits exactly from being lost to
+        // rounding.
+        let columns = max(1, Int((right - stickersLeft + Self.stickerSpacing) / step + 0.001))
         stickerFrames = (0..<(rows * columns)).map { index in
             CGRect(x: stickersLeft + CGFloat(index % columns) * step,
                    y: boards[2].minY - stickerSide - CGFloat(index / columns) * step,

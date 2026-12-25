@@ -1924,6 +1924,260 @@ struct RackingTests {
     }
 }
 
+/// The garage once its car bay is earned: the parked car with a lane all the
+/// way round it, the tyres, the oil spill and the crumbs.
+@MainActor
+struct CarBayTests {
+
+    private let frame = 1.0 / 60
+    private let plan = FloorPlan.garage.opening(only: [.carBay])
+
+    private var bay: HomeRect { plan.rooms.first { $0.kind == .carBay }!.frame }
+    private var car: HomeRect { plan.furniture.first { $0.kind == .car }!.footprint }
+    private var oil: Spill { plan.spills[0] }
+
+    /// Open floor on each side of the car: left, ahead, right and behind.
+    private var roundTheCar: [HomePoint] {
+        [HomePoint(x: car.minX - 45, y: car.center.y), HomePoint(x: car.center.x, y: car.minY - 45),
+         HomePoint(x: car.maxX + 45, y: car.center.y), HomePoint(x: car.center.x, y: car.maxY + 20)]
+    }
+
+    private func distance(from piece: HomeRect, to point: HomePoint) -> Double {
+        piece.closestPoint(to: point).distance(to: point)
+    }
+
+    /// Ticks until the robot has backed onto its dock.
+    private func runUntilDocked(_ world: HomeWorld) {
+        for _ in 0..<(60 * 300) where !world.isDocked { world.tick(dt: frame) }
+    }
+
+    // MARK: - The plan
+
+    @Test func theGarageIsLaidOutAsThreeRooms() {
+        let garage = FloorPlan.garage
+        #expect(garage.place == .garage)
+        #expect(Place.garage.plan == garage)
+        #expect(garage.size == HomePoint(x: 880, y: 520))
+        #expect(garage.rooms == [
+            HomeRoom(kind: .carBay, frame: HomeRect(x: 0, y: 0, width: 300, height: 520)),
+            HomeRoom(kind: .workshop, frame: HomeRect(x: 300, y: 0, width: 580, height: 270)),
+            HomeRoom(kind: .storage, frame: HomeRect(x: 300, y: 270, width: 580, height: 250)),
+        ])
+        #expect(garage.walls == FloorPlan.warehouse.walls)
+        #expect(garage.doorways == [
+            HomeDoorway(room: .workshop, span: HomeWall(start: HomePoint(x: 300, y: 100), end: HomePoint(x: 300, y: 170))),
+            HomeDoorway(room: .storage, span: HomeWall(start: HomePoint(x: 300, y: 360), end: HomePoint(x: 300, y: 430))),
+        ])
+        #expect(garage.furniture == [
+            Furniture(kind: .car, footprint: HomeRect(x: 95, y: 130, width: 110, height: 220)),
+            Furniture(kind: .tyreStack, footprint: HomeRect(x: 30, y: 30, width: 56, height: 56)),
+            Furniture(kind: .tyreStack, footprint: HomeRect(x: 220, y: 24, width: 56, height: 56)),
+        ])
+        #expect(garage.dockPosition == HomePoint(x: 24, y: 470))
+        #expect(garage.dockHeading == 0)
+        #expect(garage.parcelPosition == HomePoint(x: 20, y: 425))
+        #expect(garage.messPositions == [
+            HomePoint(x: 110, y: 50), HomePoint(x: 122, y: 60), HomePoint(x: 108, y: 66),
+            HomePoint(x: 40, y: 220), HomePoint(x: 50, y: 232),
+            HomePoint(x: 250, y: 240), HomePoint(x: 262, y: 250), HomePoint(x: 248, y: 256),
+            HomePoint(x: 240, y: 470), HomePoint(x: 252, y: 480),
+        ])
+        #expect(garage.spills == [Spill(centre: HomePoint(x: 150, y: 420), radius: 30)])
+    }
+
+    @Test func theOtherTwoRoomsAreShutAndEmpty() {
+        #expect(plan.closedDoorways.map(\.room) == [.workshop, .storage])
+        #expect(plan.openRooms == [.carBay])
+        // Shutting them takes nothing away, as everything is in the car bay.
+        #expect(plan.messPositions == FloorPlan.garage.messPositions)
+        #expect(plan.spills == FloorPlan.garage.spills)
+        #expect(plan.furniture.allSatisfy { bay.contains($0.footprint.center) })
+        let world = HomeWorld(plan: plan)
+        for spot in [HomePoint(x: 300, y: 135), HomePoint(x: 300, y: 395), HomePoint(x: 600, y: 150),
+                     HomePoint(x: 600, y: 400)] {
+            #expect(world.isBlocked(at: spot))
+        }
+    }
+
+    @Test func everyGapTheRobotPassesIsAtLeast36Wide() {
+        func rect(_ wall: HomeWall) -> HomeRect {
+            HomeRect(x: min(wall.start.x, wall.end.x), y: min(wall.start.y, wall.end.y),
+                     width: abs(wall.end.x - wall.start.x), height: abs(wall.end.y - wall.start.y))
+        }
+        func gap(_ a: HomeRect, _ b: HomeRect) -> Double {
+            HomePoint(x: max(0, a.minX - b.maxX, b.minX - a.maxX), y: max(0, a.minY - b.maxY, b.minY - a.maxY)).length
+        }
+        let pieces = plan.furniture.map(\.footprint)
+        let barriers = (plan.walls + plan.closedDoorways.map(\.span)).map(rect)
+        for (index, piece) in pieces.enumerated() {
+            for other in pieces[(index + 1)...] + barriers + [plan.parcelFootprint] {
+                // Narrower than the robot is no way through at all.
+                let width = gap(piece, other)
+                #expect(width < 2 * HomeWorld.robotRadius || width >= 36,
+                        "a gap of \(width) by the piece at \(piece.x), \(piece.y) is a squeeze")
+            }
+        }
+        // The car's own lanes.
+        #expect(car.minX - bay.minX == 95 && bay.maxX - car.maxX == 95)
+    }
+
+    @Test func theOilLiesOnOpenFloorWithRoomToPass() {
+        let c = oil.centre, r = oil.radius
+        for piece in plan.furniture { #expect(distance(from: piece.footprint, to: c) > r) }
+        #expect(distance(from: plan.parcelFootprint, to: c) > r)
+        #expect(plan.dockApproach.distance(to: c) > r + HomeWorld.robotRadius)
+        // The robot drives past it on the left, on the right and below.
+        let clear = r + HomeWorld.robotRadius + 4
+        let lanes = [(from: HomePoint(x: c.x - clear, y: c.y - 40), heading: Double.pi / 2),
+                     (from: HomePoint(x: c.x + clear, y: c.y - 40), heading: Double.pi / 2),
+                     (from: HomePoint(x: c.x - 40, y: c.y + clear), heading: 0)]
+        for lane in lanes {
+            let world = HomeWorld(plan: plan)
+            world.place(at: lane.from, heading: lane.heading)
+            for _ in 0..<80 { world.tick(dt: frame) }
+            #expect(world.bumpCount == 0)
+            #expect(world.spillEntryCount == 0)
+        }
+    }
+
+    // MARK: - Driving in it
+
+    @Test func aRouteLeadsFromTheDockToEveryCrumbAndTheOilAndBack() throws {
+        for spot in plan.messPositions + [oil.centre] {
+            let world = HomeWorld(plan: plan)
+            #expect(world.canReach(spot), "\(spot.x), \(spot.y) is out of reach")
+            let route = try #require(world.route(to: spot))
+            #expect(route.last == spot)
+            world.place(at: spot, heading: 0)
+            #expect(world.sendHome(), "no way home from \(spot.x), \(spot.y)")
+            for _ in 0..<(60 * 60) where !world.isDocked { world.tick(dt: frame) }
+            #expect(world.isDocked)
+        }
+    }
+
+    @Test func theRobotDrivesAllTheWayRoundTheCarAndHome() {
+        let world = HomeWorld(plan: plan)
+        world.driveOff()
+        var stayedClear = true
+        func tick() {
+            world.tick(dt: frame)
+            stayedClear = stayedClear && plan.furniture.allSatisfy {
+                distance(from: $0.footprint, to: world.robotPosition) >= HomeWorld.robotRadius - 1e-9
+            }
+        }
+        for spot in roundTheCar + [roundTheCar[0]] {
+            #expect(world.go(to: spot))
+            var hasArrived = false
+            for _ in 0..<(60 * 60) where !hasArrived {
+                tick()
+                hasArrived = world.robotPosition.distance(to: spot) < 4
+            }
+            #expect(hasArrived, "never got to \(spot.x), \(spot.y)")
+        }
+        #expect(world.sendHome())
+        for _ in 0..<(60 * 60) where !world.isDocked { tick() }
+        #expect(world.isDocked)
+        #expect(stayedClear)
+    }
+
+    /// Into the car's side and up into the first stack of tyres.
+    @Test func bumpingTheCarOrTheTyresTurnsTheRobotAway() {
+        for (start, heading) in [(HomePoint(x: 60, y: 240), 0.0), (HomePoint(x: 58, y: 120), -Double.pi / 2)] {
+            let world = HomeWorld(plan: plan)
+            world.place(at: start, heading: heading)
+            for _ in 0..<60 where world.bumpCount == 0 { world.tick(dt: frame) }
+            #expect(world.bumpCount == 1)
+            #expect(HomePoint(angle: world.heading).dot(HomePoint(angle: heading)) < 0)
+        }
+    }
+
+    // MARK: - Cleaning it
+
+    @Test func theOilLaysPrintsLikeAnySpillAndAMopWipesItUp() {
+        for mops in [false, true] {
+            let world = HomeWorld(plan: plan, mops: mops)
+            // Across its lower edge, clear of its middle.
+            world.place(at: oil.centre + HomePoint(x: -40, y: 22), heading: 0)
+            for _ in 0..<120 { world.tick(dt: frame) }
+            #expect(world.spillEntryCount == 1)
+            #expect((world.printsLaidCount > 0) == !mops)
+            #expect(world.messes.contains { $0.kind == .spill(radius: 30) } == !mops)
+        }
+    }
+
+    @Test func everyScatterKeepsTenCrumbsInTheCarBayWhereTheRobotCanGetThem() {
+        let world = HomeWorld(plan: plan)
+        for seed in UInt64(0)..<50 {
+            var generator = AislesTests.SeededGenerator(state: seed)
+            let spots = plan.scatteringCrumbs(using: &generator).messPositions
+            #expect(spots.count == 10)
+            #expect(spots.allSatisfy(bay.contains), "seed \(seed): a crumb left the car bay")
+            #expect(Set(spots).isDisjoint(with: plan.messPositions), "seed \(seed): a crumb found no fresh spot")
+            for spot in spots {
+                #expect(world.canReach(spot), "seed \(seed): \(spot.x), \(spot.y) is out of reach")
+                #expect(plan.furniture.allSatisfy { distance(from: $0.footprint, to: spot) >= HomeWorld.robotRadius },
+                        "seed \(seed): \(spot.x), \(spot.y) is against the car or the tyres")
+                #expect(spot.distance(to: oil.centre) > oil.radius, "seed \(seed): a crumb lies in the oil")
+            }
+        }
+    }
+
+    @Test func anAutoCleanCatchesEveryMessAndDocks() {
+        for seed in [nil, 1, 2, 3] as [UInt64?] {
+            var fresh = plan
+            if let seed {
+                var generator = AislesTests.SeededGenerator(state: seed)
+                fresh = plan.scatteringCrumbs(using: &generator)
+            }
+            let world = HomeWorld(plan: fresh)
+            world.driveOff()
+            world.setAutoCleaning(true)
+            runUntilDocked(world)
+            #expect(world.isDocked)
+            #expect(world.isAllClean, "\(world.messes.count) left")
+            #expect(world.binLevel == 1)
+        }
+    }
+
+    /// Sent to each mess in turn from the map, as the player would.
+    @Test func everyMessCanBeCleanedByHand() {
+        let world = HomeWorld(plan: plan)
+        world.driveOff()
+        while let mess = world.messes.first {
+            guard world.go(to: mess.position) else { break }
+            for _ in 0..<(60 * 60) where world.messes.contains(mess) { world.tick(dt: frame) }
+            guard !world.messes.contains(mess) else { break }
+        }
+        #expect(world.isAllClean, "\(world.messes.count) left")
+        runUntilDocked(world)
+        #expect(world.isDocked)
+    }
+
+    // MARK: - The parts of the car
+
+    @Test func theCarsPartsLieInsideItWithTheBonnetInFront() {
+        let f = car
+        let body = CarShape.body(in: f), windows = CarShape.windows(in: f), roof = CarShape.roof(in: f)
+        let wheels = CarShape.wheels(in: f)
+        func isInside(_ part: HomeRect, _ whole: HomeRect) -> Bool {
+            part.width > 0 && part.height > 0 && part.minX >= whole.minX && part.maxX <= whole.maxX
+                && part.minY >= whole.minY && part.maxY <= whole.maxY
+        }
+        #expect(wheels.count == 4)
+        #expect((wheels + [body]).allSatisfy { isInside($0, f) })
+        #expect(isInside(windows, body) && isInside(roof, windows))
+        // Its nose is up the map: more of the body in front of the windows
+        // than behind them.
+        #expect(windows.minY - body.minY > body.maxY - windows.maxY)
+        // The wheels stand out from the body's sides.
+        #expect(wheels.filter { $0.minX < body.minX }.count == 2 && wheels.filter { $0.maxX > body.maxX }.count == 2)
+        // Each corner fits twice along both sides.
+        for (part, corner) in [(body, CarShape.bodyCorner), (windows, CarShape.windowCorner), (roof, CarShape.roofCorner)] {
+            #expect(2 * corner < min(part.width, part.height))
+        }
+    }
+}
+
 /// How every trip home ends: in front of the dock, a turn to face the room,
 /// then straight back onto the dock, around the parcel if it waits.
 @MainActor
@@ -1931,16 +2185,15 @@ struct DockingTests {
 
     private let frame = 1.0 / 60
 
-    /// Every combination of open rooms in the home, and the warehouse with
-    /// only the loading bay open.
+    /// Every combination of open rooms in the home, and the warehouse and the
+    /// garage with only their first room open.
     private static let openings: [Set<RoomKind>] = [
         [.livingRoom], [.livingRoom, .kitchen], [.livingRoom, .bedroom], [.livingRoom, .kitchen, .bedroom],
-        [.loadingBay],
+        [.loadingBay], [.carBay],
     ]
 
     private func plan(_ open: Set<RoomKind>) -> FloorPlan {
-        let base = open.contains(.loadingBay) ? FloorPlan.warehouse : .standard
-        return base.opening(only: open)
+        (open.first?.place ?? .home).plan.opening(only: open)
     }
 
     /// `plan` with mess only at `messes`.
@@ -3484,12 +3737,16 @@ struct MoppingTests {
 
     // MARK: - What it leaves alone
 
-    /// The same auto clean by a robot with a mop and one without, in the home
-    /// and in the loading bay. The spill is left out of the bay: it is the one
-    /// thing the two handle differently, as `MopAndSpillTests` covers.
+    /// The same auto clean by a robot with a mop and one without, in the home,
+    /// in the loading bay and in the car bay. Any spill is left out: it is the
+    /// one thing the two handle differently, as `MopAndSpillTests` covers.
     @Test(arguments: Place.allCases)
     func aMopChangesNothingElseAboutAClean(place: Place) {
-        var plan = place == .home ? FloorPlan.standard : bay
+        var plan = switch place {
+        case .home: FloorPlan.standard
+        case .warehouse: bay
+        case .garage: FloorPlan.garage.opening(only: [.carBay])
+        }
         plan.spills = []
         let mopping = HomeWorld(plan: plan, mops: true), dry = HomeWorld(plan: plan)
         for world in [mopping, dry] {

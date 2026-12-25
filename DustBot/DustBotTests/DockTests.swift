@@ -80,11 +80,23 @@ struct DockChoicesTests {
         #expect(both.places[1].plan == FloorPlan.warehouse.opening(only: [.loadingBay]))
     }
 
+    @Test func withTheCarBayOwnedAllThreePlacesAreListed() {
+        let rooms: [Room] = [.livingRoom, .kitchen, .bedroom, .loadingBay, .aisles, .racking, .carBay]
+        let choices = DockChoices(state(colours: [.charcoal], rooms: rooms, place: .garage))
+        #expect(choices.places.map(\.place) == [.home, .warehouse, .garage])
+        #expect(choices.places.filter(\.isSelected).map(\.place) == [.garage])
+        #expect(choices.places.map(\.spokenName) == ["Home", "Warehouse", "Garage"])
+        #expect(choices.places.map(\.plan)
+            == [FloorPlan.standard, FloorPlan.warehouse, FloorPlan.garage.opening(only: [.carBay])])
+    }
+
     @Test func aPlaceWithNoOwnedRoomIsNeverListed() {
-        // Only the warehouse is ever earned apart from the home, so a
-        // collection owning only home rooms lists neither.
+        // A collection owning only home rooms has one place, so it lists none.
         let choices = DockChoices(state(colours: [.charcoal, .white], rooms: [.livingRoom, .bedroom]))
-        #expect(!choices.places.contains { $0.place == .warehouse })
+        #expect(choices.places.isEmpty)
+        // Without the car bay there is no garage tile.
+        let two = DockChoices(state(colours: [.charcoal], rooms: [.livingRoom, .loadingBay, .aisles, .racking]))
+        #expect(two.places.map(\.place) == [.home, .warehouse])
     }
 }
 
@@ -92,6 +104,9 @@ struct DockLayoutTests {
 
     static let screens = [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390),
                           CGSize(width: 932, height: 430)]
+    /// Those, what the safe area leaves of a few more, and iPads.
+    static let moreScreens = screens + [CGSize(width: 667, height: 375), CGSize(width: 712, height: 354),
+                                        CGSize(width: 1024, height: 768), CGSize(width: 1366, height: 1024)]
 
     @Test(arguments: screens)
     func withNoChoicesTheRobotAndStartButtonSitWhereTheyAlwaysHave(size: CGSize) {
@@ -110,11 +125,11 @@ struct DockLayoutTests {
         #expect(layout.placeFrames.isEmpty)
     }
 
-    @Test(arguments: screens)
-    func sixColoursAndTwoPlacesAllFitWithoutOverlapping(size: CGSize) {
-        let layout = DockLayout(size: size, colourCount: 6, placeCount: 2)
+    @Test(arguments: moreScreens, [2, 3])
+    func sixColoursAndEveryPlaceAllFitWithoutOverlapping(size: CGSize, places: Int) {
+        let layout = DockLayout(size: size, colourCount: 6, placeCount: places)
         #expect(layout.colourFrames.count == 6)
-        #expect(layout.placeFrames.count == 2)
+        #expect(layout.placeFrames.count == places)
 
         let screen = CGRect(origin: .zero, size: size)
         let frames = [layout.dockedRobotFrame, layout.startFrame] + layout.colourFrames + layout.placeFrames
@@ -131,23 +146,23 @@ struct DockLayoutTests {
         }
     }
 
-    @Test(arguments: screens)
-    func theDotsSitInOneRowUnderTheRobotAndTheTilesAboveTheStartButton(size: CGSize) {
-        let layout = DockLayout(size: size, colourCount: 6, placeCount: 2)
+    @Test(arguments: moreScreens, [2, 3])
+    func theDotsSitInOneRowUnderTheRobotAndTheTilesAboveTheStartButton(size: CGSize, places: Int) {
+        let layout = DockLayout(size: size, colourCount: 6, placeCount: places)
         #expect(Set(layout.colourFrames.map(\.midY)).count == 1)
         #expect(layout.colourFrames[0].minY > layout.dockedRobotFrame.maxY)
         let row = layout.colourFrames[0].union(layout.colourFrames[5])
         #expect(abs(row.midX - layout.robotFrame.midX) < 1)
 
         #expect(Set(layout.placeFrames.map(\.midY)).count == 1)
-        #expect(layout.placeFrames[0].maxX < layout.placeFrames[1].minX)
+        #expect(zip(layout.placeFrames, layout.placeFrames.dropFirst()).allSatisfy { $0.maxX < $1.minX })
         #expect(layout.placeFrames[0].maxY < layout.startFrame.minY)
     }
 
     @Test(arguments: screens)
     func eitherRowAloneAlsoFits(size: CGSize) {
         let screen = CGRect(origin: .zero, size: size)
-        for (colours, places) in [(6, 0), (2, 0), (0, 2)] {
+        for (colours, places) in [(6, 0), (2, 0), (0, 2), (0, 3)] {
             let layout = DockLayout(size: size, colourCount: colours, placeCount: places)
             let frames = [layout.dockedRobotFrame, layout.startFrame] + layout.colourFrames + layout.placeFrames
             for frame in frames { #expect(screen.contains(frame)) }
@@ -157,11 +172,10 @@ struct DockLayoutTests {
         }
     }
 
-    @Test(arguments: screens + [CGSize(width: 667, height: 375), CGSize(width: 712, height: 354),
-                                CGSize(width: 1024, height: 768), CGSize(width: 1366, height: 1024)])
+    @Test(arguments: moreScreens)
     func theShelfButtonIsInTheTopLeftClearOfEverythingElse(size: CGSize) {
         let screen = CGRect(origin: .zero, size: size)
-        for (colours, places) in [(0, 0), (2, 0), (6, 0), (0, 2), (6, 2)] {
+        for (colours, places) in [(0, 0), (2, 0), (6, 0), (0, 2), (6, 2), (0, 3), (6, 3)] {
             let layout = DockLayout(size: size, colourCount: colours, placeCount: places)
             let shelf = layout.shelfFrame
             #expect(screen.contains(shelf))

@@ -163,6 +163,16 @@ struct HomeAgainTests {
         #expect(FloorPlan.warehouse.opening(only: [.livingRoom, .kitchen, .bedroom]).openRooms.isEmpty)
     }
 
+    @Test func earningTheCarBayJoinsItToTheGarageWithNothingElseOpen() {
+        var before = CollectionState.starting
+        before.rooms = [.livingRoom, .kitchen, .bedroom, .loadingBay, .aisles, .racking]
+        before.selectedPlace = .warehouse
+        let change = RewardChange.of(.room(.carBay), before: before)
+        #expect(change == .roomJoins(.carBay, ownedBefore: Set(before.rooms.map(\.kind))))
+        #expect(change.place == .garage)
+        #expect(FloorPlan.garage.opening(only: Set(before.rooms.map(\.kind))).openRooms.isEmpty)
+    }
+
     @Test func everyChangeButTheLoadingBayShowsTheHome() {
         #expect(RewardChange.roomJoins(.kitchen, ownedBefore: [.livingRoom]).place == .home)
         #expect(RewardChange.recolour(shape: .round, from: .charcoal, to: .white).place == .home)
@@ -251,6 +261,7 @@ struct HomeAgainTests {
         #expect(ParcelReveal.spokenName(for: .room(.loadingBay)) == "Loading bay")
         #expect(ParcelReveal.spokenName(for: .room(.aisles)) == "Aisles")
         #expect(ParcelReveal.spokenName(for: .room(.racking)) == "Racking")
+        #expect(ParcelReveal.spokenName(for: .room(.carBay)) == "Car bay")
         #expect(ParcelReveal.spokenName(for: .colour(.white)) == "White")
         #expect(ParcelReveal.spokenName(for: .sticker(.star)) == "Star")
         #expect(ParcelReveal.spokenName(for: .sticker(.house)) == "House")
