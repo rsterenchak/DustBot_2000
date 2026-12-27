@@ -674,3 +674,30 @@
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Unattended: yes
   <!-- id: 90edaa2f-602e-4ffc-bcb5-633d229179ce -->
+
+- [ ] **[MEDIUM]** Fix the robot getting stuck behind the kitchen table
+  - Type: bug
+  - Description: Steering toward the right end of the kitchen slides the robot along the counter and into the dead end between the kitchen table and the outside wall, and from there it often cannot find its way home. The home button either does nothing or sends it bumping against the wall below, and once every mess is gone the clean may not end until someone steers it out by hand. The way in, between the counter and the table, is 34 points wide, and the robot is 32. Routes need more room than that, so `route(to:)` in `HomeWorld.swift` finds no way out of the dead end, or starts from a square in the bedroom, through the wall. Close the way in: with the table 4 points nearer the counter, the gap is 30 points and the robot runs past it.
+  - Behavior:
+    1. In `FloorPlan.standard`, move the kitchen table's footprint from y 82 to y 78. Its x, width and depth stay as they are. That leaves 30 points above it and 28 below it, both too narrow for the robot.
+    2. The robot can no longer drive in behind the table, in either view. Held into that gap by the stick, it runs along the counter or the table and stays in the open kitchen.
+    3. A touch on the table, beside it or behind it on the map still leads to open kitchen floor on its left. For some of these that is another square than today, such as the one above the table's corner instead of the one below it. The touches the existing tests name keep the squares they expect.
+    4. Nothing else in the home moves, and the warehouse and the garage do not change. Every view already draws the table from the floor plan.
+  - Tests: in `HomeWorldTests.swift`, with the whole home open and no mess: place the robot at (400, 80) with a heading 10 degrees up from straight right, hold the stick with `turn(0)` for 4 seconds, and check that its x never passes 476; then `letGo()` and check that it docks within 30 seconds. Also check that no gap around the kitchen table is from 32 up to 36 points wide, the rule `everyGapTheRobotPassesInTheLoadingBayIsAtLeast36Wide` uses. These must fail before the fix. Change the table's footprint in the test that lists the home's furniture. `aRobotInTheTightCornerOfTheKitchenDrivesOnAfterATouchNoRouteLeadsTo` starts one case at (540, 68), where the robot no longer fits: keep both of its cases on a copy of the plan with the table at y 82. Every other existing test must pass unchanged.
+  - Out of scope: route finding, the trip home, the counter and the other furniture, any view, and anything saved.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Unattended: yes
+  <!-- id: 746d60ac-142a-4bef-bcb2-de0dfbad13a4 -->
+
+- [ ] **[MEDIUM]** Fix a clean running on for the time the phone was locked
+  - Type: bug
+  - Description: When the phone is locked or another app is opened in the middle of a clean, the clean should be waiting where it was left. Today the robot makes up the whole time away in one go: it jumps to another part of the home, crumbs it passed on the way are gone without being seen, and a robot on its way home is suddenly on its dock with the end of the clean cut short. `runWorld()` in `ContentView.swift` measures how long passed since the last frame with a clock that keeps counting while the app is asleep, and `tick(dt:)` in `HomeWorld.swift` drives the robot for all of it.
+  - Behavior:
+    1. In `HomeWorld.tick(dt:)`, a tick longer than 5 seconds is time the app was away, not a slow frame: it changes nothing at all. The robot, the mess, the pick-ups in flight, the dust bin, the wet floor, the hint's wait, auto clean and the time since the last mess or the docking all stay as they were, and the next ordinary tick carries on from there.
+    2. A tick of 5 seconds or less does what it does today.
+    3. Give the limit a name beside the other constants in `HomeWorld`, with a comment saying why it is there.
+  - Tests: in `HomeWorldTests.swift`: a clean driven for 3 seconds and then ticked once with 600 seconds has the same robot position, heading, mess and cleaned floor as before that tick, and drives on at the usual speed with the next one. The same for a robot part-way home once every mess is caught: after the long tick it is still on its way at the same spot, and it docks as usual afterwards. The same for auto clean. These must fail before the fix. The existing tests must pass unchanged.
+  - Out of scope: `ContentView.swift`, pausing the clean by itself when the app is left, any view, any sound, and anything saved.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Unattended: yes
+  <!-- id: 4ccdc4b8-6f7e-4e8a-b201-e171e1f9c812 -->
