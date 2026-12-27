@@ -992,6 +992,59 @@ struct HomeWorldTests {
         #expect(world.driving == .free)
     }
 
+    // MARK: - Touches near a wall
+
+    @Test(arguments: Place.allCases)
+    func aTouchNearAWallLeadsToFloorOnItsOwnSideOfTheWall(place: Place) throws {
+        // Each touch with the middle of the square it leads to.
+        let touches: [(room: RoomKind, spot: HomePoint, end: HomePoint)] = switch place {
+        case .home: [
+            // The gap beside the kitchen table, at its lower end and part-way.
+            (.kitchen, HomePoint(x: 540, y: 150), HomePoint(x: 460, y: 140)),
+            (.kitchen, HomePoint(x: 546, y: 130), HomePoint(x: 460, y: 140)),
+        ]
+        case .warehouse: [
+            // The back of the racking's top shelf, and a pallet's corner.
+            (.racking, HomePoint(x: 490, y: 280), HomePoint(x: 492, y: 332)),
+            (.loadingBay, HomePoint(x: 270, y: 30), HomePoint(x: 268, y: 100)),
+        ]
+        case .garage: [
+            // The back half of the bikes.
+            (.storage, HomePoint(x: 445, y: 280), HomePoint(x: 444, y: 340)),
+        ]
+        }
+        for touch in touches {
+            let world = HomeWorld(plan: place.plan)
+            world.place(at: place.plan.dockApproach, heading: 0)
+
+            let ring = try #require(MapTouch.send(world, to: touch.spot), "nothing for \(touch.spot.x), \(touch.spot.y)")
+            #expect(ring == touch.end)
+            #expect(roomFrame(touch.room, in: place.plan).contains(ring))
+
+            for _ in 0..<(60 * 30) where MapTouch.destination(in: world) != nil {
+                world.tick(dt: frame)
+                #expect(!world.isBlocked(at: world.robotPosition))
+            }
+            #expect(MapTouch.destination(in: world) == nil)
+            #expect(world.robotPosition.distance(to: ring) <= HomeWorld.driveSpeed * frame + 0.01)
+        }
+    }
+
+    @Test func aTouchInAClosedKitchenStillLeadsToTheLivingRoom() throws {
+        let world = HomeWorld(plan: livingRoomOnly)
+        world.place(at: world.plan.dockApproach, heading: 0)
+        let ring = try #require(MapTouch.send(world, to: HomePoint(x: 420, y: 100)))
+        #expect(roomFrame(.livingRoom, in: world.plan).contains(ring))
+        #expect(!world.isBlocked(at: ring))
+    }
+
+    @Test func aTouchInTheKitchenDoorwayStillLeadsExactlyThere() {
+        let world = HomeWorld()
+        world.place(at: world.plan.dockApproach, heading: 0)
+        let spot = HomePoint(x: 302, y: 83)
+        #expect(MapTouch.send(world, to: spot) == spot)
+    }
+
     // MARK: - The end of a clean
 
     /// The standard home with mess only at `messes`.

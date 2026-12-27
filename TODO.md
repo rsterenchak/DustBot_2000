@@ -661,7 +661,7 @@
   - Unattended: yes
   <!-- id: 66cfdff8-c357-4b83-b673-758c93c787f1 -->
 
-- [ ] **[MEDIUM]** Fix touches near a wall sending the robot into the room behind it
+- [x] **[MEDIUM]** Fix touches near a wall sending the robot into the room behind it — Completed: 2026-12-27
   - Type: bug
   - Description: On the Map view, a touch on something that stands against a wall can send the robot into the room on the other side. Touching the back half of the bikes in the garage's storage sends it to the workshop, the back of the long shelf at the top of the warehouse's racking sends it to the aisles, the corner of the loading bay's right pallet sends it to the aisles, and the floor below the kitchen table sends it to the bedroom. In the narrow gap to the right of the kitchen table it is worse: a touch at (546, 130) sends the robot into the bedroom, where it bumps against the wall under the kitchen again and again and never arrives. The cause is in `HomeWorld.swift`: `route(to:)` heads for the passable square nearest the touched spot in a straight line, even when a wall lies between the two, and `go(to:)` takes that route without a check.
   - Behavior:
