@@ -731,3 +731,20 @@
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
   <!-- id: eafd2f49-8aba-4ca1-bf64-5a56a2a1a552 -->
+
+- [ ] **[MEDIUM]** Make the robot's dock look like a real self-emptying tower
+  - Type: feature
+  - Description: In the Camera view the dock is one low black block with a white top (`dock(for:)` in `CameraScene.swift`), and from above it is a plain rounded rectangle. Replace it with a self-emptying dock: a dark charging pad on the floor with two gold contacts, and a white tower against the wall that the back of the robot tucks under when it parks. Draw the same dock from above in the Map view, on the Dock screen and everywhere else `DockArt` is used. Only its look changes. The robot parks, turns and backs in exactly as today, and the dock still isn't something it bumps into.
+  - Behavior: sizes are in home points, measured out from the middle of the wall behind the dock along `dockHeading` (the robot parks with its centre 24 out) and across it from the dock's middle.
+    1. The pad: graphite `0x2A2F36` with rounded corners, from 5.5 to 32.5 out, 42 wide, from the floor to 1.2 high. On it, four thin grip lines in `0x464D56`, two on each side, and two gold contacts in `0xC9A24B`, each 9 long and 3 wide, side by side in the middle under where the robot parks. They stand no higher than 1.4, so the robot's base at 1.5 clears them.
+    2. The opening: a near-black back panel `0x14171B` from 5.5 to 7.5 out, and a white leg on each side, from 5.5 to 10 out and from 19 to 23 across. The opening is 21 high.
+    3. The tower: a white body `0xF4F5F7` with rounded front corners over the opening, from 5.5 to 14 out, 46 wide, from 21 to 46 high, with a graphite lid up to 49. On its front, a teal light bar in `Palette.accentTealHex` 14 wide, lit from within like the robot's own light, and above it one thin pale grey line where the bin door opens.
+    4. From above, in `DockArt` and the Map view's `drawDock`: the tower's graphite lid with a thin white edge along the wall side, about 40% of the dock's depth, and the dark pad with its two gold contacts in front of it, with the teal light at the tower's front edge. Keep the size and place the dock has today in each, so no layout changes. The mini map keeps its small square.
+    5. The teal glow under the dock while the way home shows stays the same size and in the same place, and still shows round the pad.
+    6. The dock looks the same at home, in the warehouse and in the garage.
+  - Implementation notes: build it from the boxes and cylinders `SceneSolid` has, with a cylinder at each rounded corner. Keep every colour in one place that the Camera view and the drawings from above share. No text, logo or numbers on it.
+  - Tests: in `CameraSceneTests.swift`, for all three places: with the robot's centre anywhere it can stand, down to 16 from the wall, the robot's-eye camera is at least `nearReach` from every solid of the dock except the pad; so is the follow camera, and every step of the glide from the parked robot's eye out to it; the parked robot's body touches no part of the tower or its legs; the pad is centred where the block was and the glow is still wider than it; and no part of the dock reaches into a wall. `theDockSitsAtTheDockPosition` and `theBodyShowsOnTopOfTheDock...` describe the old block, so change them to check the pad, and that the tower stands behind the robot's centre. Every other existing test must pass unchanged. Do not render the app during the run.
+  - Out of scope: `HomeWorld.swift`, `FloorPlan` and `GameAudio.swift`: no change to where the robot parks, to bumping, to the bin emptying or to any sound. No moving parts. Nothing saved.
+  - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/MapView.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
+  - Unattended: yes
+  <!-- id: 849e1839-7124-4610-b48f-619c17f24728 -->
