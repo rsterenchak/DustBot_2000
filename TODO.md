@@ -689,7 +689,7 @@
   - Unattended: yes
   <!-- id: 746d60ac-142a-4bef-bcb2-de0dfbad13a4 -->
 
-- [ ] **[MEDIUM]** Fix a clean running on for the time the phone was locked
+- [x] **[MEDIUM]** Fix a clean running on for the time the phone was locked — Completed: 2026-12-27
   - Type: bug
   - Description: When the phone is locked or another app is opened in the middle of a clean, the clean should be waiting where it was left. Today the robot makes up the whole time away in one go: it jumps to another part of the home, crumbs it passed on the way are gone without being seen, and a robot on its way home is suddenly on its dock with the end of the clean cut short. `runWorld()` in `ContentView.swift` measures how long passed since the last frame with a clock that keeps counting while the app is asleep, and `tick(dt:)` in `HomeWorld.swift` drives the robot for all of it.
   - Behavior:

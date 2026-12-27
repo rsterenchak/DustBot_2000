@@ -1310,6 +1310,12 @@ final class HomeWorld {
     /// carry the robot through a wall.
     private static let maxStep = 2.0
 
+    /// The longest `tick(dt:)` that is still a slow frame. The clock that
+    /// measures frames keeps counting while the phone is locked or another app
+    /// is open, so anything longer is time the app was away, and the clean
+    /// waits where it was left instead of making that time up in one go.
+    static let longestTick: TimeInterval = 5
+
     /// How far past a straight bounce the robot turns, so it does not shuttle
     /// back and forth on one line between two facing walls.
     private static let bumpTurnBias = Double.pi / 7
@@ -1718,9 +1724,10 @@ final class HomeWorld {
     /// Moves the robot on by `dt` seconds at the drive speed, cleaning the
     /// floor and mess under it. A bump turns it away from what it hit and it
     /// keeps going. Picking up the last mess sends it home, as does leaving
-    /// the stick alone for `restBeforeHome` once no mess is left.
+    /// the stick alone for `restBeforeHome` once no mess is left. A tick longer
+    /// than `longestTick` changes nothing at all.
     func tick(dt: TimeInterval) {
-        guard dt > 0 else { return }
+        guard dt > 0, dt <= Self.longestTick else { return }
         defer { refreshTrail() }
         raiseBinFill(by: dt)
         advancePickUps(by: dt)

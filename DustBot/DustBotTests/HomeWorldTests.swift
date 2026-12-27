@@ -4611,3 +4611,201 @@ struct MopAndSpillTests {
         #expect(world.caughtCount == bay.messPositions.count + 1 + world.printsLaidCount)
     }
 }
+
+/// A tick longer than any slow frame: the phone was locked or another app was
+/// open, and the clean waits where it was left.
+@MainActor
+struct TimeAwayTests {
+
+    private let frame = 1.0 / 60
+
+    /// How long the app is away in these tests, in seconds.
+    private let timeAway = 600.0
+
+    /// Everything about a clean that can be seen or heard.
+    private struct Snapshot: Equatable {
+        let robotPosition: HomePoint
+        let heading: Double
+        let driving: HomeWorld.Driving
+        let messes: [Mess]
+        let cleanedCells: Set<FloorCell>
+        let pickUps: [PickUp]
+        let caughtCount: Int
+        let bumpCount: Int
+        let binLevel: Double
+        let binFill: Double
+        let wetPatches: [WetPatch]
+        let trailHome: [HomePoint]
+        let isAutoCleaning: Bool
+        let timeAutoCleaning: TimeInterval?
+        let timeSinceLastPickUp: TimeInterval
+        let timeSinceAllClean: TimeInterval?
+        let timeSinceDocked: TimeInterval?
+
+        @MainActor init(_ world: HomeWorld) {
+            robotPosition = world.robotPosition
+            heading = world.heading
+            driving = world.driving
+            messes = world.messes
+            cleanedCells = world.cleanedCells
+            pickUps = world.pickUps
+            caughtCount = world.caughtCount
+            bumpCount = world.bumpCount
+            binLevel = world.binLevel
+            binFill = world.binFill
+            wetPatches = world.wetPatches
+            trailHome = world.trailHome
+            isAutoCleaning = world.isAutoCleaning
+            timeAutoCleaning = world.timeAutoCleaning
+            timeSinceLastPickUp = world.timeSinceLastPickUp
+            timeSinceAllClean = world.timeSinceAllClean
+            timeSinceDocked = world.timeSinceDocked
+        }
+    }
+
+    private func run(_ world: HomeWorld, for seconds: Double) {
+        for _ in 0..<Int((seconds / frame).rounded()) { world.tick(dt: frame) }
+    }
+
+    private func runUntilDocked(_ world: HomeWorld, within seconds: Double) {
+        for _ in 0..<Int(seconds / frame) where !world.isDocked { world.tick(dt: frame) }
+    }
+
+    /// The standard home with its crumbs only at `messes`.
+    private func home(withMessAt messes: [HomePoint], mops: Bool = false) -> HomeWorld {
+        let standard = FloorPlan.standard
+        return HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
+            openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: messes
+        ), mops: mops)
+    }
+
+    /// Driven by hand for 3 seconds, with a crumb just caught and still sliding
+    /// in, wet floor behind the robot and another crumb left far off.
+    private func midClean() -> HomeWorld {
+        let world = home(withMessAt: [HomePoint(x: 290, y: 250), HomePoint(x: 526, y: 174)], mops: true)
+        world.place(at: HomePoint(x: 60, y: 250), heading: 0)
+        run(world, for: 3)
+        #expect(world.driving == .free)
+        #expect(world.pickUps.count == 1)
+        #expect(world.messes.count == 1)
+        #expect(!world.wetPatches.isEmpty)
+        return world
+    }
+
+    /// Part-way home with every mess caught.
+    private func partWayHome() -> HomeWorld {
+        let world = home(withMessAt: [HomePoint(x: 250, y: 250)])
+        world.place(at: HomePoint(x: 180, y: 250), heading: 0)
+        run(world, for: 1)
+        #expect(world.isAllClean)
+        if case .home = world.driving {} else { Issue.record("the robot is not on its way home") }
+        return world
+    }
+
+    /// Every mess caught and the stick let go a second ago, so the robot is
+    /// part-way through its wait before it sets off home again.
+    private func waitingToHeadHome() -> HomeWorld {
+        let world = partWayHome()
+        world.turn(0)
+        world.letGo()
+        run(world, for: 1)
+        #expect(world.driving == .free)
+        return world
+    }
+
+    /// Back on the dock for half a second, before the bin is emptied.
+    private func justDocked() -> HomeWorld {
+        let world = partWayHome()
+        runUntilDocked(world, within: 30)
+        #expect(world.isDocked)
+        run(world, for: 0.5)
+        #expect(world.binFill == 1)
+        return world
+    }
+
+    /// The whole home, 3 seconds into cleaning it by itself.
+    private func autoCleaning() -> HomeWorld {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        world.setAutoCleaning(true)
+        run(world, for: 3)
+        #expect(world.isAutoCleaning)
+        #expect(!world.isAllClean)
+        return world
+    }
+
+    @Test func aCleanWaitsWhereItWasLeftAndDrivesOnAtTheUsualSpeed() {
+        let world = midClean()
+        let left = Snapshot(world)
+        world.tick(dt: timeAway)
+        #expect(Snapshot(world) == left)
+
+        world.tick(dt: frame)
+        #expect(abs(world.robotPosition.distance(to: left.robotPosition) - HomeWorld.driveSpeed * frame) < 1e-9)
+        #expect(world.heading == left.heading)
+    }
+
+    @Test func aRobotPartWayHomeIsStillOnItsWayAndThenDocks() {
+        let world = partWayHome()
+        let left = Snapshot(world)
+        world.tick(dt: timeAway)
+        #expect(Snapshot(world) == left)
+        #expect(world.isOnTripHome)
+
+        runUntilDocked(world, within: 30)
+        #expect(world.isDocked)
+        #expect(world.robotPosition == world.plan.dockPosition)
+        #expect(world.timeSinceDocked == 0)
+    }
+
+    @Test func anAutoCleanWaitsWhereItWasLeftAndThenFinishes() {
+        let world = autoCleaning()
+        let left = Snapshot(world)
+        world.tick(dt: timeAway)
+        #expect(Snapshot(world) == left)
+        #expect(world.isAutoCleaning)
+
+        runUntilDocked(world, within: 300)
+        #expect(world.isDocked)
+        #expect(world.isAllClean)
+    }
+
+    @Test func theDockingWaitsWhereItWasLeft() {
+        let world = justDocked()
+        let left = Snapshot(world)
+        world.tick(dt: timeAway)
+        #expect(Snapshot(world) == left)
+    }
+
+    /// Beside a clean that was never left, the one that was goes on exactly the
+    /// same, so nothing out of sight moved on either.
+    @Test func aCleanThatWasLeftGoesOnLikeOneThatWasNot() {
+        for scene in [midClean, partWayHome, waitingToHeadHome, justDocked, autoCleaning] {
+            let left = scene()
+            let stayed = scene()
+            left.tick(dt: timeAway)
+            #expect(Snapshot(left) == Snapshot(stayed))
+            for _ in 0..<(60 * 4) {
+                left.tick(dt: frame)
+                stayed.tick(dt: frame)
+            }
+            #expect(Snapshot(left) == Snapshot(stayed))
+        }
+    }
+
+    @Test func fiveSecondsIsStillASlowFrameAndAnyLongerIsTimeAway() {
+        let start = HomePoint(x: 60, y: 250)
+        let world = home(withMessAt: [HomePoint(x: 526, y: 174)])
+        world.place(at: start, heading: 0)
+        world.tick(dt: 5.001)
+        #expect(world.robotPosition == start)
+        #expect(world.timeSinceLastPickUp == 0)
+
+        world.tick(dt: 5)
+        #expect(world.robotPosition.distance(to: start) > HomeWorld.driveSpeed)
+        #expect(world.timeSinceLastPickUp == 5)
+    }
+}
