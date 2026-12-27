@@ -1649,15 +1649,16 @@ final class HomeWorld {
 
     /// The player tapped a spot, which ends auto clean. The robot drives a
     /// route around the furniture to it, then carries on freely. A spot no
-    /// route leads to, or whose route ends behind a wall from it, becomes the
-    /// nearest floor one does reach, in the spot's own room first. Returns
-    /// false, changing nothing else, when no route leads to the spot and there
-    /// is no such floor or the robot is cut off from its dock.
+    /// route leads to, or whose route ends behind a wall from it or short of a
+    /// gap too tight to drive through, becomes the nearest floor one does
+    /// reach, in the spot's own room first. Returns false, changing nothing
+    /// else, when no route leads to the spot and there is no such floor or the
+    /// robot is cut off from its dock.
     @discardableResult
     func go(to target: HomePoint) -> Bool {
         isAutoCleaning = false
         var points = route(to: target)
-        if points == nil || isWalledOffFromItsSquare(target) {
+        if points == nil || isCutOffFromItsSquare(target) {
             points = routeToReachableFloor(near: target) ?? points
         }
         guard let points else { return false }
@@ -2434,16 +2435,18 @@ final class HomeWorld {
             && route(to: point) != nil
     }
 
-    /// Whether a wall or a closed door lies between `target` and the square
-    /// `route(to:)` heads for to get there: the nearest one routes pass, which
-    /// for something standing against a wall can be in the room behind it.
-    private func isWalledOffFromItsSquare(_ target: HomePoint) -> Bool {
-        nearestPassable(to: target, in: passableCells()).map { isWallBetween(target, center(of: $0)) } ?? false
+    /// Whether the robot cannot get to `target` from the square `route(to:)`
+    /// heads for on the way there: the nearest one routes pass. For something
+    /// standing against a wall that can be in the room behind it. For floor the
+    /// robot would fit on, furniture can leave too tight a gap in between.
+    private func isCutOffFromItsSquare(_ target: HomePoint) -> Bool {
+        guard let square = nearestPassable(to: target, in: passableCells()).map(center(of:)) else { return false }
+        return isWallBetween(target, square) || (!isBlocked(at: target) && !isOpenRun(from: square, to: target))
     }
 
     /// The route to the middle of the square nearest `target` that a route from
     /// the robot reaches, for a target `route(to:)` finds no way to or would
-    /// end behind a wall from. Squares in the target's own room come first, and
+    /// end cut off from. Squares in the target's own room come first, and
     /// any other only when none there can be reached. Nil when the robot cannot
     /// get to the spot in front of its dock either.
     private func routeToReachableFloor(near target: HomePoint) -> [HomePoint]? {
