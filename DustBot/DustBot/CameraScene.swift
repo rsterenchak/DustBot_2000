@@ -285,15 +285,33 @@ enum CameraScene {
         return min(back, limit)
     }
 
+    /// How far apart the ways looked along are when finding the least
+    /// `followBack` of a turn.
+    private static let turnLookSpacing = 5 * Double.pi / 180
+
+    /// The least `followBack` on the way round from looking along `shown` to
+    /// looking along `target`, by the shortest way.
+    static func leastFollowBack(robot: HomePoint, turningFrom shown: Double, to target: Double,
+                                in plan: FloorPlan) -> Double {
+        let gap = remainder(target - shown, 2 * Double.pi)
+        let looks = Int((abs(gap) / turnLookSpacing).rounded(.up))
+        return (0...looks).map { look in
+            let share = looks > 0 ? Double(look) / Double(looks) : 0
+            return followBack(robot: robot, heading: shown + gap * share, in: plan)
+        }.min() ?? 0
+    }
+
     /// The camera `glide` of the way from the eye of the robot at `robot`, at
     /// 0, to the follow camera behind it, at 1, both looking along `heading`.
     ///
     /// The follow camera keeps its distance from the robot in all: brought in
     /// by something behind it, it rises, and looks down more steeply to keep
-    /// the robot in the same place in the picture.
-    static func cameraPose(robot: HomePoint, heading: Double, glide: Double, in plan: FloorPlan) -> CameraPose {
+    /// the robot in the same place in the picture. `back` is how far behind
+    /// the robot it sits, or nil for as far as `followBack` allows.
+    static func cameraPose(robot: HomePoint, heading: Double, glide: Double, back: Double? = nil,
+                           in plan: FloorPlan) -> CameraPose {
         guard glide > 0 else { return cameraPose(robot: robot, heading: heading) }
-        let back = followBack(robot: robot, heading: heading, in: plan)
+        let back = back ?? followBack(robot: robot, heading: heading, in: plan)
         let height = (followDistance * followDistance + followHeight * followHeight - back * back).squareRoot()
         let tilt = atan2(height, back) - followAimAbove
         // Slow at both ends.
@@ -1392,11 +1410,15 @@ struct AutoCleanFilm: Equatable {
     /// would hide it.
     static func hasCornerShot(in room: RoomKind) -> Bool { room != .aisles }
 
+    /// Whether the camera is behind the robot, at the follow camera or gliding
+    /// to it or back.
+    var isBehindRobot: Bool { (glide ?? 0) > 0 }
+
     /// Whether the robot's body is in the picture: whenever the view is not
     /// from its eye.
     var isRobotShowing: Bool {
         if case .corner = shot { return true }
-        return (glide ?? 0) > 0
+        return isBehindRobot
     }
 
     /// Moves the film on to where auto clean has been running for `time`
@@ -1451,12 +1473,166 @@ struct AutoCleanFilm: Equatable {
     }
 
     /// Where the camera is for the shot now showing, with the robot at `robot`
-    /// and the view swung round to `heading`.
-    func pose(robot: HomePoint, heading: Double, in plan: FloorPlan) -> CameraPose {
+    /// and the view swung round to `heading`. From behind, it sits `back` from
+    /// the robot, or as far as it can when that is nil.
+    func pose(robot: HomePoint, heading: Double, back: Double? = nil, in plan: FloorPlan) -> CameraPose {
         if case .corner(_, let spot) = shot {
             return CameraScene.cornerPose(at: spot, watching: robot)
         }
-        return CameraScene.cameraPose(robot: robot, heading: heading, glide: glide ?? 0, in: plan)
+        return CameraScene.cameraPose(robot: robot, heading: heading, glide: glide ?? 0, back: back, in: plan)
+    }
+}
+
+/// The pull of a critically damped spring: it sets off gently, settles gently,
+/// and from a standstill never goes past where it is headed. It keeps its speed
+/// from one frame to the next, so a change of target bends the movement rather
+/// than starting it afresh.
+struct SettlingSpring: Equatable {
+    /// How fast it is moving, in units a second.
+    private(set) var speed = 0.0
+
+    /// How far it moves in `elapsed` seconds toward a target `gap` away. The
+    /// greater `quickness`, the sooner it gets there. The movement is worked
+    /// out exactly, so it is the same at any frame rate.
+    mutating func move(across gap: Double, quickness: Double, elapsed: TimeInterval) -> Double {
+        guard elapsed > 0 else { return 0 }
+        let decay = exp(-quickness * elapsed)
+        let push = (speed - quickness * gap) * elapsed
+        speed = (speed - quickness * push) * decay
+        return gap + (push - gap) * decay
+    }
+
+    /// Brings it to a stop where it is.
+    mutating func stop() { speed = 0 }
+
+    /// Takes away any speed in the positive direction.
+    mutating func stopGoingUp() { speed = min(speed, 0) }
+}
+
+/// A heading that eases after another by the shortest way round, up to a top
+/// speed, and comes to rest exactly on it.
+struct EasedTurn: Equatable {
+    /// How soon it gets round, as `SettlingSpring` says.
+    let quickness: Double
+    /// The fastest it turns, in radians a second.
+    let topSpeed: Double
+    /// The way it points now, in radians.
+    private(set) var heading: Double
+    private var spring = SettlingSpring()
+
+    /// Close enough to the target, and slow enough, to come to rest on it
+    /// without the step being seen, in radians and radians a second.
+    private static let restingGap = 1e-4
+    private static let restingSpeed = 1e-3
+
+    init(heading: Double, quickness: Double, topSpeed: Double) {
+        self.heading = heading
+        self.quickness = quickness
+        self.topSpeed = topSpeed
+    }
+
+    /// The robot's own body, turning at up to 500° a second.
+    static func body(heading: Double) -> EasedTurn {
+        EasedTurn(heading: heading, quickness: 12, topSpeed: 500 * .pi / 180)
+    }
+
+    /// The view while auto clean drives, softer than the body and turning at
+    /// up to 180° a second.
+    static func view(heading: Double) -> EasedTurn {
+        EasedTurn(heading: heading, quickness: 6, topSpeed: .pi)
+    }
+
+    /// How fast it is turning, in radians a second.
+    var speed: Double { spring.speed }
+
+    /// Turns toward `target` for `elapsed` seconds, carrying on from the speed
+    /// it already has.
+    mutating func turn(toward target: Double, elapsed: TimeInterval) {
+        guard elapsed > 0 else { return }
+        let gap = remainder(target - heading, 2 * Double.pi)
+        // Pulled from no farther off than this, the spring never gets past its
+        // top speed.
+        let pull = 2 * topSpeed / quickness
+        heading += spring.move(across: min(max(gap, -pull), pull), quickness: quickness, elapsed: elapsed)
+        if abs(remainder(target - heading, 2 * Double.pi)) < Self.restingGap, abs(speed) < Self.restingSpeed {
+            point(at: target)
+        }
+    }
+
+    /// Points it at `heading` at once and at rest.
+    mutating func point(at heading: Double) {
+        self.heading = heading
+        spring.stop()
+    }
+}
+
+/// What the Camera view eases between the robot's real moves: the way its body
+/// is drawn, the way the view looks, and how far behind the robot the follow
+/// camera sits. The robot itself turns a corner of its route all at once; none
+/// of this changes where it drives.
+///
+/// While the player steers, the view swings after the robot at
+/// `CameraScene.swingRate` instead of easing. Either way of turning goes on
+/// from where the other left the view.
+struct EasedMotion: Equatable {
+    private var body: EasedTurn
+    private var view: EasedTurn
+    /// How far behind the robot the follow camera sits, or nil while the view
+    /// is not from there.
+    private(set) var followBack: Double?
+    private var backSpring = SettlingSpring()
+
+    /// How soon the follow camera comes in, and how much more gently it moves
+    /// back out. Coming in is quicker than the view turns, so it is mostly in
+    /// by the time the view meets what is in the way.
+    private static let comingInQuickness = 12.0
+    private static let movingOutQuickness = 4.0
+
+    /// Everything at rest, facing `heading`.
+    init(heading: Double) {
+        body = .body(heading: heading)
+        view = .view(heading: heading)
+    }
+
+    /// The way the robot's body is drawn facing.
+    var bodyHeading: Double { body.heading }
+    /// The way the view looks.
+    var viewHeading: Double { view.heading }
+
+    /// Moves everything on by `elapsed` seconds, with the robot now at `robot`
+    /// facing `heading`. `isBehindRobot` says whether the view is from the
+    /// follow camera, or gliding to it or back; a cut to it starts it where it
+    /// belongs.
+    mutating func advance(robot: HomePoint, heading: Double, isAutoCleaning: Bool, isBehindRobot: Bool,
+                          elapsed: TimeInterval, in plan: FloorPlan) {
+        body.turn(toward: heading, elapsed: elapsed)
+        if isAutoCleaning {
+            view.turn(toward: heading, elapsed: elapsed)
+        } else {
+            view.point(at: CameraScene.swung(from: view.heading, toward: heading, elapsed: elapsed))
+        }
+        guard isBehindRobot else {
+            followBack = nil
+            backSpring.stop()
+            return
+        }
+        moveFollowCamera(robot: robot, heading: heading, elapsed: elapsed, in: plan)
+    }
+
+    /// Eases the follow camera toward the least room it has on the way round
+    /// to `heading`, and never lets it be farther back than it may be now.
+    private mutating func moveFollowCamera(robot: HomePoint, heading: Double, elapsed: TimeInterval, in plan: FloorPlan) {
+        let target = CameraScene.leastFollowBack(robot: robot, turningFrom: view.heading, to: heading, in: plan)
+        guard let back = followBack else {
+            followBack = target
+            return
+        }
+        let gap = target - back
+        let moved = max(back + backSpring.move(across: gap, quickness: gap < 0 ? Self.comingInQuickness : Self.movingOutQuickness,
+                                               elapsed: elapsed), 0)
+        let limit = CameraScene.followBack(robot: robot, heading: view.heading, in: plan)
+        if moved > limit { backSpring.stopGoingUp() }
+        followBack = min(moved, limit)
     }
 }
 
