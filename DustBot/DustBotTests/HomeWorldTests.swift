@@ -922,6 +922,76 @@ struct HomeWorldTests {
         #expect(world.speed == 0)
     }
 
+    // MARK: - Touches no route leads to
+
+    /// Once with the whole home open and once with the bedroom still shut.
+    @Test(arguments: [Set<RoomKind>([.livingRoom, .kitchen, .bedroom]), [.livingRoom, .kitchen]])
+    func aTouchAtTheRightEndOfTheKitchenLeadsToTheNearestKitchenFloorARouteReaches(open: Set<RoomKind>) throws {
+        let plan = FloorPlan.standard.opening(only: open)
+        let kitchen = roomFrame(.kitchen, in: plan)
+        // The end of the counter, the floor below it and the floor beside
+        // the table, each with the middle of the square it leads to.
+        let touches = [
+            (spot: HomePoint(x: 540, y: 30), end: HomePoint(x: 460, y: 68)),
+            (spot: HomePoint(x: 550, y: 68), end: HomePoint(x: 460, y: 68)),
+            (spot: HomePoint(x: 550, y: 110), end: HomePoint(x: 460, y: 140)),
+        ]
+        for touch in touches {
+            let world = HomeWorld(plan: plan)
+            world.place(at: plan.dockApproach, heading: 0)
+
+            let ring = try #require(MapTouch.send(world, to: touch.spot), "nothing for \(touch.spot.x), \(touch.spot.y)")
+            #expect(ring == touch.end)
+            #expect(kitchen.contains(ring))
+            #expect(!world.isBlocked(at: ring))
+
+            for _ in 0..<(60 * 30) where MapTouch.destination(in: world) != nil {
+                world.tick(dt: frame)
+                #expect(!world.isBlocked(at: world.robotPosition))
+            }
+            #expect(MapTouch.destination(in: world) == nil)
+            #expect(world.robotPosition.distance(to: ring) <= HomeWorld.driveSpeed * frame + 0.01)
+        }
+    }
+
+    @Test func aTouchOnOpenKitchenFloorStillLeadsExactlyThere() {
+        let world = HomeWorld()
+        world.place(at: world.plan.dockApproach, heading: 0)
+        let spot = HomePoint(x: 420, y: 100)
+        #expect(MapTouch.send(world, to: spot) == spot)
+    }
+
+    @Test func aRobotWalledOffFromItsDockIgnoresATouchBeyondTheWall() {
+        // A wall right across the home, between the robot and its dock.
+        let standard = FloorPlan.standard
+        let cutOff = FloorPlan(
+            size: standard.size, rooms: standard.rooms,
+            walls: standard.walls + [HomeWall(start: HomePoint(x: 200, y: 0), end: HomePoint(x: 200, y: standard.size.y))],
+            doorways: standard.doorways, openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: standard.messPositions
+        )
+        let world = HomeWorld(plan: cutOff)
+        world.place(at: HomePoint(x: 420, y: 100), heading: 0)
+        #expect(!world.go(to: HomePoint(x: 100, y: 250)))
+        #expect(world.driving == .free)
+    }
+
+    /// Once on the square above the kitchen table's right side, and once in
+    /// the gap beside the table, where the nearest square a route passes lies
+    /// through the wall in the bedroom.
+    @Test(arguments: [HomePoint(x: 540, y: 68), HomePoint(x: 546, y: 135)])
+    func aRobotInTheTightCornerOfTheKitchenDrivesOnAfterATouchNoRouteLeadsTo(start: HomePoint) {
+        let world = HomeWorld()
+        #expect(!world.isBlocked(at: start))
+        world.place(at: start, heading: 0)
+        // From the corner's own square no route leads out; from the gap none
+        // leads to that square.
+        let touch = start.y < 100 ? HomePoint(x: 420, y: 100) : HomePoint(x: 540, y: 30)
+        #expect(!world.go(to: touch))
+        #expect(world.driving == .free)
+    }
+
     // MARK: - The end of a clean
 
     /// The standard home with mess only at `messes`.
