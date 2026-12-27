@@ -1,5 +1,4 @@
 {
-  "_about": "What the merge gate may merge without a person in this iPhone app. This is a starting point that merges nothing but tests: list the app's source folders in allowed_roots (such as 'MyApp/MyApp/') once you have read the lists below, and add this app's own files to never. A refresh never changes this file. after_merge_workflows is empty, so an automatic merge uploads nothing; add 'testflight.yml' for a build after each one.",
   "backlog": "TODO.md",
   "branch_prefix": "claude/",
   "label": "merge-gate",
@@ -16,7 +15,13 @@
       "**/*View.swift",
       "**/*.svg",
       "**/*.png",
-      "**/*.html"
+      "**/*.html",
+      "DustBot/DustBot/Palette.swift",
+      "DustBot/DustBot/CameraScene.swift",
+      "DustBot/DustBot/CameraControls.swift",
+      "DustBot/DustBot/RobotCatalog.swift",
+      "docs/mockups/**",
+      "docs/icon/**"
     ]
   },
   "content_holds": [
@@ -53,9 +58,11 @@
       "reason": "talks to a server, signs in or sells"
     }
   ],
-  "allowed_roots": [],
+  "allowed_roots": [
+    "DustBot/DustBot/"
+  ],
   "tests": [
-    "**/*Tests/**"
+    "DustBot/DustBotTests/**"
   ],
   "bookkeeping": [],
   "never": [
@@ -75,7 +82,10 @@
     "**/Package.swift",
     "**/Package.resolved",
     "**/Podfile",
-    "**/Podfile.lock"
+    "**/Podfile.lock",
+    "DustBot/DustBotUITests/**",
+    "DustBot/DustBot/Collection.swift",
+    "DustBot/DustBot/DustBotApp.swift"
   ],
   "limits": {
     "source_files": 6,
