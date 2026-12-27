@@ -702,7 +702,7 @@
   - Unattended: yes
   <!-- id: 4ccdc4b8-6f7e-4e8a-b201-e171e1f9c812 -->
 
-- [ ] **[MEDIUM]** Fix touches on closed-off floor leaving the robot bumping against the furniture
+- [x] **[MEDIUM]** Fix touches on closed-off floor leaving the robot bumping against the furniture — Completed: 2026-12-27
   - Type: bug
   - Description: On the Map view, some floor is closed off by furniture, and a touch there never ends. The teal ring lands on the touched spot and the robot bumps at the gap in front of it until someone touches another spot or takes the stick. At home this is the floor by the top right corner of the kitchen table and the floor between the sofa and the plant; in the warehouse and the garage it is the corner behind the pallet and behind the tyres. The cause is in `HomeWorld.swift`: `route(to:)` leads to the nearest square of the floor grid and then adds the touched spot itself as the last point, because the robot would fit there. `go(to:)` rejects that only when a wall lies in between, not when furniture does.
   - Behavior:
