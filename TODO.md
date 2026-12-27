@@ -701,3 +701,17 @@
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Unattended: yes
   <!-- id: 4ccdc4b8-6f7e-4e8a-b201-e171e1f9c812 -->
+
+- [ ] **[MEDIUM]** Fix touches on closed-off floor leaving the robot bumping against the furniture
+  - Type: bug
+  - Description: On the Map view, some floor is closed off by furniture, and a touch there never ends. The teal ring lands on the touched spot and the robot bumps at the gap in front of it until someone touches another spot or takes the stick. At home this is the floor by the top right corner of the kitchen table and the floor between the sofa and the plant; in the warehouse and the garage it is the corner behind the pallet and behind the tyres. The cause is in `HomeWorld.swift`: `route(to:)` leads to the nearest square of the floor grid and then adds the touched spot itself as the last point, because the robot would fit there. `go(to:)` rejects that only when a wall lies in between, not when furniture does.
+  - Behavior:
+    1. In `go(to:)`, when the robot would fit on the touched spot but cannot drive the straight line to it from the middle of the square its route heads for, without touching anything, use the way that `routeToReachableFloor(near:)` gives, as for a spot behind a wall. `isOpenRun(from:to:)` already checks such a line.
+    2. With the robot in front of its dock and every room open, a touch at (544, 76) at home then leads to (460, 68) in the kitchen, and one at (222, 40) to (228, 76) in the living room. A touch at (18, 18) leads to (20, 124) in the warehouse and to (100, 20) in the garage. The teal ring marks that square and the robot arrives there.
+    3. A touch whose last stretch the robot can drive leads to the same place as today. So does a touch on furniture or against a wall, where the robot does not fit.
+    4. When `routeToReachableFloor(near:)` gives nothing, keep the route there is today. Leave `route(to:)` and `canReach(_:)` as they are, because the trip home, auto clean and the scattering of crumbs use them.
+  - Tests: in `HomeWorldTests.swift`, the four touches above through `MapTouch.send` return the squares given, and the robot drives to each without entering a wall or furniture and arrives. These must fail before the fix. A touch at (420, 100) in the kitchen still leads exactly there. The existing tests must pass unchanged.
+  - Out of scope: moving furniture, the trip home, auto clean, any view, and anything saved.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Unattended: yes
+  <!-- id: 5c055647-d725-40e8-8077-4a925a880ed9 -->
