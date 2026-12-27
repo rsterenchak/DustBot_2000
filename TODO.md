@@ -660,3 +660,17 @@
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Unattended: yes
   <!-- id: 66cfdff8-c357-4b83-b673-758c93c787f1 -->
+
+- [ ] **[MEDIUM]** Fix touches near a wall sending the robot into the room behind it
+  - Type: bug
+  - Description: On the Map view, a touch on something that stands against a wall can send the robot into the room on the other side. Touching the back half of the bikes in the garage's storage sends it to the workshop, the back of the long shelf at the top of the warehouse's racking sends it to the aisles, the corner of the loading bay's right pallet sends it to the aisles, and the floor below the kitchen table sends it to the bedroom. In the narrow gap to the right of the kitchen table it is worse: a touch at (546, 130) sends the robot into the bedroom, where it bumps against the wall under the kitchen again and again and never arrives. The cause is in `HomeWorld.swift`: `route(to:)` heads for the passable square nearest the touched spot in a straight line, even when a wall lies between the two, and `go(to:)` takes that route without a check.
+  - Behavior:
+    1. In `go(to:)`, when a wall or a closed door lies between the touched spot and the square its route heads for, use the way that `routeToReachableFloor(near:)` already gives: the nearest square a route reaches, in the touched room first. With the robot in front of its dock and every room open, a touch at (445, 280) in the garage then leads to (444, 340) in the storage, (490, 280) in the warehouse to (492, 332) in the racking, (270, 30) in the warehouse to (268, 100) in the loading bay, and (540, 150) and (546, 130) at home to (460, 140) in the kitchen. The teal ring marks that square, and once the robot gets there it drives on freely, as after any touch. Furniture in between does not count, so `isClearLine(from:to:)`, which also looks at furniture, does not fit as it is.
+    2. When `routeToReachableFloor(near:)` gives nothing, keep the route there is today.
+    3. A touch with no wall or closed door in between leads to the same place as today, doorways included. A touch in a closed room still leads to the same floor outside it as today.
+    4. Leave `route(to:)` and `canReach(_:)` as they are. The trip home, auto clean and the scattering of crumbs use them and must not change.
+  - Tests: in `HomeWorldTests.swift`, with the robot in front of its dock and every room open: the five touches above through `MapTouch.send` return the squares given, and the robot drives to each without entering a wall or furniture and arrives. These must fail before the fix. With only the living room open, a touch at (420, 100) still leads to a spot in the living room. A touch at (302, 83) in the kitchen doorway still leads exactly there. Keep to a few touches, because finding routes is slow. The existing tests must pass unchanged.
+  - Out of scope: moving furniture, a robot that is itself in the narrow gap beside the kitchen table, the trip home from there, any view, and anything saved.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Unattended: yes
+  <!-- id: 90edaa2f-602e-4ffc-bcb5-633d229179ce -->
