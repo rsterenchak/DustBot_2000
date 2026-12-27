@@ -217,7 +217,7 @@ struct HomeWorldTests {
             Furniture(kind: .coffeeTable, footprint: HomeRect(x: 66, y: 108, width: 110, height: 60)),
             Furniture(kind: .plant, footprint: HomeRect(x: 240, y: 22, width: 36, height: 36)),
             Furniture(kind: .kitchenCounter, footprint: HomeRect(x: 326, y: 8, width: 228, height: 40)),
-            Furniture(kind: .kitchenTable, footprint: HomeRect(x: 476, y: 82, width: 52, height: 52)),
+            Furniture(kind: .kitchenTable, footprint: HomeRect(x: 476, y: 78, width: 52, height: 52)),
             Furniture(kind: .bed, footprint: HomeRect(x: 436, y: 198, width: 118, height: 130)),
         ])
         #expect(plan.dockPosition == HomePoint(x: 24, y: 301))
@@ -922,6 +922,36 @@ struct HomeWorldTests {
         #expect(world.speed == 0)
     }
 
+    // MARK: - The floor behind the kitchen table
+
+    @Test func noGapAroundTheKitchenTableIsASqueezeForTheRobot() throws {
+        let plan = FloorPlan.standard
+        let table = try #require(plan.furniture.first { $0.kind == .kitchenTable }).footprint
+        let others = plan.furniture.filter { $0.kind != .kitchenTable }.map(\.footprint) + plan.walls.map(rect)
+        // A gap narrower than the robot is no way through at all; any wider
+        // must leave it room to spare.
+        let robot = 2 * HomeWorld.robotRadius
+        for other in others {
+            let width = gap(table, other)
+            #expect(width < robot || width >= 36, "a gap of \(width) to the piece at \(other.x), \(other.y) is a squeeze")
+        }
+    }
+
+    @Test func aRobotHeldTowardTheGapAboveTheKitchenTableStaysOutAndFindsItsWayHome() {
+        // The whole home open, with no mess.
+        let world = home(withMessAt: [])
+        world.place(at: HomePoint(x: 400, y: 80), heading: -10 * .pi / 180)
+        world.turn(0)
+        for _ in 0..<(60 * 4) {
+            world.tick(dt: frame)
+            #expect(world.robotPosition.x <= 476, "the robot is in behind the table")
+        }
+
+        world.letGo()
+        for _ in 0..<(60 * 30) where !world.isDocked { world.tick(dt: frame) }
+        #expect(world.isDocked)
+    }
+
     // MARK: - Touches no route leads to
 
     /// Once with the whole home open and once with the bedroom still shut.
@@ -977,12 +1007,23 @@ struct HomeWorldTests {
         #expect(world.driving == .free)
     }
 
-    /// Once on the square above the kitchen table's right side, and once in
-    /// the gap beside the table, where the nearest square a route passes lies
-    /// through the wall in the bedroom.
+    /// In a home whose kitchen table stands a little further from the counter,
+    /// so the robot fits behind it: once on the square above the table's right
+    /// side, and once in the gap beside the table, where the nearest square a
+    /// route passes lies through the wall in the bedroom.
     @Test(arguments: [HomePoint(x: 540, y: 68), HomePoint(x: 546, y: 135)])
     func aRobotInTheTightCornerOfTheKitchenDrivesOnAfterATouchNoRouteLeadsTo(start: HomePoint) {
-        let world = HomeWorld()
+        let standard = FloorPlan.standard
+        let world = HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls,
+            doorways: standard.doorways, openRooms: standard.openRooms,
+            furniture: standard.furniture.map { piece in
+                guard piece.kind == .kitchenTable else { return piece }
+                return Furniture(kind: .kitchenTable, footprint: HomeRect(x: 476, y: 82, width: 52, height: 52))
+            },
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: standard.messPositions
+        ))
         #expect(!world.isBlocked(at: start))
         world.place(at: start, heading: 0)
         // From the corner's own square no route leads out; from the gap none
