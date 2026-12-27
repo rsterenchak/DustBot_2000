@@ -741,7 +741,9 @@ struct FloorPlan: Equatable {
                 Furniture(kind: .coffeeTable, footprint: HomeRect(x: 66, y: 108, width: 110, height: 60)),
                 Furniture(kind: .plant, footprint: HomeRect(x: 240, y: 22, width: 36, height: 36)),
                 Furniture(kind: .kitchenCounter, footprint: HomeRect(x: 326, y: 8, width: 228, height: 40)),
-                Furniture(kind: .kitchenTable, footprint: HomeRect(x: 476, y: 82, width: 52, height: 52)),
+                // The gaps above and below the table are narrower than the robot,
+                // so it cannot get into the dead end behind it.
+                Furniture(kind: .kitchenTable, footprint: HomeRect(x: 476, y: 78, width: 52, height: 52)),
                 Furniture(kind: .bed, footprint: HomeRect(x: 436, y: 198, width: 118, height: 130)),
             ],
             dockPosition: HomePoint(x: 24, y: 301),

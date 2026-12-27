@@ -675,7 +675,7 @@
   - Unattended: yes
   <!-- id: 90edaa2f-602e-4ffc-bcb5-633d229179ce -->
 
-- [ ] **[MEDIUM]** Fix the robot getting stuck behind the kitchen table
+- [x] **[MEDIUM]** Fix the robot getting stuck behind the kitchen table — Completed: 2026-12-27
   - Type: bug
   - Description: Steering toward the right end of the kitchen slides the robot along the counter and into the dead end between the kitchen table and the outside wall, and from there it often cannot find its way home. The home button either does nothing or sends it bumping against the wall below, and once every mess is gone the clean may not end until someone steers it out by hand. The way in, between the counter and the table, is 34 points wide, and the robot is 32. Routes need more room than that, so `route(to:)` in `HomeWorld.swift` finds no way out of the dead end, or starts from a square in the bedroom, through the wall. Close the way in: with the table 4 points nearer the counter, the gap is 30 points and the robot runs past it.
   - Behavior:
