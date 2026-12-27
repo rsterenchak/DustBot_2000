@@ -121,6 +121,7 @@ App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift 
 - **Adding a Swift file needs no project change.** Files under `DustBot/DustBot/` and `DustBot/DustBotTests/` are picked up from the folder; leave `DustBot/DustBot.xcodeproj` alone unless the entry is about project settings.
 - **`docs/mockups/` holds designs for screens not yet built.** Where a mockup and the code disagree about a screen that exists, the code is current.
 - **Leave `scripts/` and `.github/` alone** unless the entry is about the pipeline.
+- **A run started with the merge gate leaves its pull request open.** The gate starts `test.yml` on the branch and merges only what `.github/merge-gate.json` allows without Robert: the rules types and tests, never a screen, a sound or saved progress. A gate merge starts no Test and no TestFlight upload.
 
 ---
 
