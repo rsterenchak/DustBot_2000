@@ -715,3 +715,19 @@
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Unattended: yes
   <!-- id: 5c055647-d725-40e8-8077-4a925a880ed9 -->
+
+- [ ] **[MEDIUM]** Smooth the robot's turns and the camera while auto clean drives
+  - Type: bug
+  - Description: During auto clean the robot snaps to a new heading in a single frame at every corner of its route, because `followRoute` in `HomeWorld.swift` sets `heading` straight to the angle of the next point. The Camera view draws the body at that raw heading, so the robot jerks round, and `CameraScene.swung` then turns the view after it at a flat 300° a second, starting and stopping dead. In the follow shot the camera also slides in and out behind the robot as it swings past walls and furniture. Ease all three in what is drawn. Where the robot really drives stays exactly as it is.
+  - Behavior:
+    1. The body: draw it at a heading that eases toward `world.heading` by the shortest way round, starting and stopping gently, never overshooting. A 90° corner is about 95% turned in 0.4 seconds, and it never turns faster than 500° a second. The body rests exactly at the dock's heading once docked.
+    2. The view while auto clean is on, in both the follow shot and the robot's-eye shot: ease toward `world.heading` the same way but softer. A 90° corner is about 95% turned in 0.9 seconds, and it never turns faster than 180° a second.
+    3. The follow camera's distance behind the robot: ease it too. It starts coming in as soon as a turn begins, by looking at the shortest `followBack` between the way it looks now and the way it is turning to, and it moves back out gently. It is never farther back than `followBack` allows for where it is now, so it still never enters a wall, a closed door or furniture.
+    4. A second turn that starts before the first is finished carries on from the speed the turn already has, with no jolt.
+    5. Driving by hand is unchanged: the view still follows the stick with `swung`, at up to 300° a second. Taking the stick in the middle of a turn, or starting auto clean, goes on from the way the view looks at that moment with no jump.
+  - Implementation notes: a critically damped spring gives this. For a gap `g` to the target held within ±2 × top speed / w, over `dt`: `e = exp(-w × dt)`, `k = (v - w × g) × dt`, turn by `g + (k - g) × e`, and `v = (v - w × k) × e`. Use w = 12 and 500° a second for the body, and w = 6 and 180° a second for the view. Keep the state and the maths in a plain type in `CameraScene.swift`, with no RealityKit, and let `CameraView.swift` only draw it. The corner shot keeps watching the robot as today. Do not render the app during the run.
+  - Tests: in `CameraSceneTests.swift`, stepping at 60 and at 30 frames a second: the times and top speeds above hold for turns of 45°, 90° and 175°; no overshoot; the shortest way round across ±180°; a new target in mid-turn changes the speed by no more than one frame's worth; no time passing changes nothing; and it ends exactly on the target. Drive a whole auto clean at home, in the warehouse and in the garage with every room open, and check that on every frame of a follow shot the camera is outside every wall, closed door and piece of furniture. The existing tests must pass unchanged.
+  - Out of scope: `HomeWorld.swift`, so the route, speed, cleaning, wheel prints and wet shine do not change. The Map view, the mini map, how long each shot lasts, and anything saved.
+  - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
+  - Unattended: yes
+  <!-- id: eafd2f49-8aba-4ca1-bf64-5a56a2a1a552 -->
