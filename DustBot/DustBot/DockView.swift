@@ -411,26 +411,49 @@ struct DockView: View {
 
 // MARK: - Drawing
 
-/// The charging dock seen from above: a graphite block with a white top face
-/// and a teal light showing it has power. Home again shows the same dock.
+/// The self-emptying dock seen from above, with the wall on its left. Home again
+/// and the pause screen show the same dock.
 struct DockArt: View {
     var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack {
-                RoundedRectangle(cornerRadius: width * 0.3)
-                    .fill(LinearGradient(colors: [Color(hex: 0x3A3F46), Color(hex: 0x17191D)],
-                                         startPoint: .leading, endPoint: .trailing))
-                RoundedRectangle(cornerRadius: width * 0.22)
-                    .fill(LinearGradient(colors: [Color(hex: 0xFCFCFD), Color(hex: 0xD6DAE0)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .padding(width * 0.14)
-                Circle()
-                    .fill(Color.accentTeal)
-                    .frame(width: width * 0.16, height: width * 0.16)
-            }
-            .shadow(color: .black.opacity(0.22), radius: 8, y: 6)
+        Canvas { context, size in
+            DockTopArt.draw(in: CGRect(origin: .zero, size: size), in: context)
         }
+        .shadow(color: .black.opacity(0.22), radius: 8, y: 6)
+    }
+}
+
+/// Draws the dock from above, filling a frame with the wall along its left: the
+/// tower's graphite lid with a white edge along the wall and the teal light at
+/// its front, and the dark charging pad with its gold contacts in front of it.
+/// The Map view draws its dock with this too.
+enum DockTopArt {
+    static func draw(in frame: CGRect, in context: GraphicsContext) {
+        let dock = DockFromAbove(in: frame)
+        let corner = frame.width * 0.16
+
+        let pad = Path(roundedRect: dock.pad, cornerRadii: rounded(front: corner))
+        context.fill(pad, with: .color(Color(hex: CameraScene.dockGraphiteHex)))
+        for contact in dock.contacts {
+            context.fill(Path(roundedRect: contact, cornerRadius: contact.height * 0.25),
+                         with: .color(Color(hex: CameraScene.dockContactHex)))
+        }
+        // The tower's shadow on the pad, which parts it from the lid of the
+        // same graphite.
+        let shadowEnd = dock.pad.minX + frame.width * 0.14
+        context.fill(pad, with: .linearGradient(
+            Gradient(colors: [.black.opacity(0.6), .black.opacity(0)]),
+            startPoint: CGPoint(x: dock.pad.minX, y: frame.midY), endPoint: CGPoint(x: shadowEnd, y: frame.midY)
+        ))
+
+        let tower = Path(roundedRect: dock.tower, cornerRadii: rounded(front: corner))
+        context.fill(tower, with: .color(Color(hex: CameraScene.dockGraphiteHex)))
+        context.fill(Path(dock.wallEdge), with: .color(Color(hex: CameraScene.dockTowerHex)))
+        context.fill(Path(roundedRect: dock.light, cornerRadius: dock.light.width / 2), with: .color(.accentTeal))
+    }
+
+    /// Round corners on the side away from the wall only.
+    private static func rounded(front radius: CGFloat) -> RectangleCornerRadii {
+        RectangleCornerRadii(topLeading: 0, bottomLeading: 0, bottomTrailing: radius, topTrailing: radius)
     }
 }
 

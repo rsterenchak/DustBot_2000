@@ -311,7 +311,7 @@ private final class CameraStage {
         let isGlow = solid.kind == .parcelGlow || solid.kind == .dockGlow || solid.kind == .trailDot
         let isGlossy = solid.kind == .spill || solid.kind == .wheelPrint
         let surface: any RealityKit.Material
-        if solid.kind == .robotLight {
+        if solid.kind == .robotLight || solid.kind == .dockLight {
             // Lit from within, but solid.
             surface = UnlitMaterial(color: uiColour(solid.colour))
         } else if isGlow {

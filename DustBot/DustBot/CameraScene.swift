@@ -3,6 +3,7 @@
 //  DustBot
 //
 
+import CoreGraphics
 import Foundation
 
 /// A point or a size in the Camera view's 3D scene, in home points.
@@ -69,7 +70,11 @@ struct SceneSolid: Equatable {
         /// the box it rolls up into.
         case doorFrame
         case furniture(FurnitureKind)
+        /// The self-emptying dock: its charging pad, and the tower behind it
+        /// with its opening and legs.
         case dock
+        /// The teal light on the front of the dock's tower, lit from within.
+        case dockLight
         case crumb
         /// A sticky spill's puddle and the lighter sheen on it, drawn glossy.
         case spill
@@ -468,6 +473,17 @@ enum CameraScene {
     /// a stack, the top one last, in every view.
     static let paintTinHex: UInt32 = 0xD3D8DC
     static let paintLidHexes: [UInt32] = [0xC2473E, 0x4577B0, 0xE3B83C]
+    /// The graphite of the dock's charging pad and of the lid on its tower as
+    /// 0xRRGGBB, then the pad's grip lines and its gold contacts, the dark
+    /// inside of the opening the robot backs into, the tower's white body and
+    /// the pale line where its bin door opens, in every view. Its light is
+    /// the accent teal.
+    static let dockGraphiteHex: UInt32 = 0x2A2F36
+    static let dockGripHex: UInt32 = 0x464D56
+    static let dockContactHex: UInt32 = 0xC9A24B
+    static let dockOpeningHex: UInt32 = 0x14171B
+    static let dockTowerHex: UInt32 = 0xF4F5F7
+    static let dockDoorLineHex: UInt32 = 0xC4C9CF
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -489,8 +505,12 @@ enum CameraScene {
         static let pillow = SceneColour(hex: 0xF1F5F8)
         static let door = SceneColour(hex: 0xD9BC8C)
         static let doorFrame = SceneColour(hex: 0x9A7651)
-        static let dock = SceneColour(hex: 0x1E2227)
-        static let dockTop = SceneColour(hex: 0xFFFFFF)
+        static let dockGraphite = SceneColour(hex: dockGraphiteHex)
+        static let dockGrip = SceneColour(hex: dockGripHex)
+        static let dockContact = SceneColour(hex: dockContactHex)
+        static let dockOpening = SceneColour(hex: dockOpeningHex)
+        static let dockTower = SceneColour(hex: dockTowerHex)
+        static let dockDoorLine = SceneColour(hex: dockDoorLineHex)
         static let crumb = SceneColour(hex: crumbHex)
         static let spill = SceneColour(hex: spillHex)
         static let spillSheen = SceneColour(hex: spillSheenHex)
@@ -1194,10 +1214,6 @@ enum CameraScene {
 
     // MARK: The dock
 
-    /// The dock's length along its heading and its width across it.
-    private static let dockLength = 22.0
-    private static let dockWidth = 46.0
-
     /// How much wider than the dock the glow under it is.
     static let dockGlowMargin = 14.0
     /// How strongly the dock's glow shows with Reduce Motion on, and the
@@ -1206,17 +1222,13 @@ enum CameraScene {
     /// The least the dock's glow shows, at the start and end of a pulse.
     static let dockGlowFaintStrength = 0.12
 
-    /// The middle of the dock on the floor, just behind where the robot parks.
-    private static func dockCentre(of plan: FloorPlan) -> HomePoint {
-        plan.dockPosition - HomePoint(angle: plan.dockHeading) * 5
-    }
-
     /// The soft teal glow lying on the floor under the dock while the way home
-    /// is shown: a flat round patch centred on the dock and a little wider
-    /// than it, drawn like the glow under the waiting parcel.
+    /// is shown: a flat round patch centred on the charging pad and a little
+    /// wider than the dock, drawn like the glow under the waiting parcel.
     static func dockGlow(for plan: FloorPlan) -> SceneSolid {
-        let diameter = max(dockLength, dockWidth) + dockGlowMargin
-        return solid(.dockGlow, .cylinder, dockCentre(of: plan), width: diameter, depth: diameter,
+        let diameter = DockShape.towerWidth + dockGlowMargin
+        let centre = dockWall(of: plan) + HomePoint(angle: plan.dockHeading) * DockShape.padMiddle
+        return solid(.dockGlow, .cylinder, centre, width: diameter, depth: diameter,
                      from: 0.05, to: 0.35, Colours.glow)
     }
 
@@ -1243,23 +1255,60 @@ enum CameraScene {
               from: 0.4, to: 0.6, Colours.glow)
     }
 
-    /// A low graphite block with a white top, set just behind where the robot
-    /// parks as the Map view draws it, so the robot sits over its front.
+    /// The middle of the wall behind the dock, which every size in `DockShape`
+    /// is measured out from.
+    private static func dockWall(of plan: FloorPlan) -> HomePoint {
+        plan.dockPosition - HomePoint(angle: plan.dockHeading) * DockShape.parkedOut
+    }
+
+    /// The self-emptying dock against the wall behind where the robot parks: a
+    /// charging pad on the floor, and a tower standing on two legs over an
+    /// opening that the back of the parked robot fits into.
     private static func dock(for plan: FloorPlan) -> [SceneSolid] {
-        let centre = dockCentre(of: plan)
-        let length = dockLength, width = dockWidth, body = 8.0, top = 1.0
-        return [
-            SceneSolid(kind: .dock, shape: .box, centre: ScenePoint(centre, height: body / 2),
-                       size: ScenePoint(x: length, y: body, z: width), yaw: plan.dockHeading, colour: Colours.dock),
-            SceneSolid(kind: .dock, shape: .box, centre: ScenePoint(centre, height: body + top / 2),
-                       size: ScenePoint(x: length, y: top, z: width), yaw: plan.dockHeading, colour: Colours.dockTop),
-        ]
+        typealias Shape = DockShape
+        let wall = dockWall(of: plan)
+        func part(_ piece: OutlinePiece, from bottom: Double, to top: Double, _ colour: SceneColour,
+                  kind: SceneSolid.Kind = .dock) -> SceneSolid {
+            placed(piece, kind, at: wall, heading: plan.dockHeading, from: bottom, to: top, colour)
+        }
+
+        let pad = OutlinePiece.rounded(from: Shape.back, to: Shape.padFront, width: Shape.padWidth,
+                                       corner: Shape.padCorner, roundsBack: true).map {
+            part($0, from: 0, to: Shape.padHeight, Colours.dockGraphite)
+        }
+        let grips = Shape.gripsAcross.map { across in
+            part(.box(from: Shape.gripBack, to: Shape.gripFront, across: across, width: Shape.gripWidth),
+                 from: Shape.padHeight, to: Shape.gripTop, Colours.dockGrip)
+        }
+        let contacts = Shape.contactsAcross.map { across in
+            part(.box(from: Shape.contactBack, to: Shape.contactFront, across: across, width: Shape.contactWidth),
+                 from: Shape.padHeight, to: Shape.contactTop, Colours.dockContact)
+        }
+
+        let panel = part(.box(from: Shape.back, to: Shape.panelFront, width: 2 * Shape.legInside),
+                         from: 0, to: Shape.openingHeight, Colours.dockOpening)
+        let legWidth = Shape.towerWidth / 2 - Shape.legInside
+        let legs = [-1.0, 1].map { side in
+            part(.box(from: Shape.back, to: Shape.legFront, across: side * (Shape.legInside + legWidth / 2), width: legWidth),
+                 from: 0, to: Shape.openingHeight, Colours.dockTower)
+        }
+
+        let outline = OutlinePiece.rounded(from: Shape.back, to: Shape.towerFront, width: Shape.towerWidth,
+                                           corner: Shape.towerCorner, roundsBack: false)
+        let body = outline.map { part($0, from: Shape.openingHeight, to: Shape.bodyTop, Colours.dockTower) }
+        let lid = outline.map { part($0, from: Shape.bodyTop, to: Shape.lidTop, Colours.dockGraphite) }
+        let light = part(.box(from: Shape.towerFront, to: Shape.lightFront, width: Shape.lightWidth),
+                         from: Shape.lightBottom, to: Shape.lightTop, Colours.glow, kind: .dockLight)
+        let doorLine = part(.box(from: Shape.towerFront, to: Shape.doorLineFront, width: Shape.doorLineWidth),
+                            from: Shape.doorLineBottom, to: Shape.doorLineTop, Colours.dockDoorLine)
+
+        return pad + grips + contacts + [panel] + legs + body + lid + [light, doorLine]
     }
 
     // MARK: - The robot
 
-    /// The heights the robot's body is built from. Its shell stands just
-    /// above the dock, so the robot shows on top of it when parked, and its
+    /// The heights the robot's body is built from. Its base stands
+    /// just clear of the dock's charging pad when it is parked, and its
     /// sensor stays below the nearest slice drawn from the robot's own eye.
     private static let robotBaseBottom = 1.5
     private static let robotShellBottom = 6.0
@@ -1271,13 +1320,9 @@ enum CameraScene {
     /// from its edge, a raised round sensor, and a teal light in a dark strip
     /// at the front.
     static func robot(_ shape: BodyShape, colour: RobotColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
-        let ahead = HomePoint(angle: heading)
-        let right = HomePoint(angle: heading + .pi / 2)
         func part(_ kind: SceneSolid.Kind, _ piece: OutlinePiece, from bottom: Double, to top: Double,
                   _ colour: SceneColour) -> SceneSolid {
-            SceneSolid(kind: kind, shape: piece.shape,
-                       centre: ScenePoint(robot + ahead * piece.ahead + right * piece.across, height: (bottom + top) / 2),
-                       size: ScenePoint(x: piece.length, y: top - bottom, z: piece.width), yaw: heading, colour: colour)
+            placed(piece, kind, at: robot, heading: heading, from: bottom, to: top, colour)
         }
         let shell = SceneColour(hex: colour.shellHex.light)
         let sensor = OutlinePiece.round(ahead: 0.5, radius: 4.2)
@@ -1294,8 +1339,18 @@ enum CameraScene {
         ]
     }
 
-    /// One box or cylinder of the robot's outline on the floor, placed by how
-    /// far its middle is ahead of the robot's and to its right.
+    /// The solid standing on `piece` between two heights, with `piece` placed
+    /// from `origin` and turned to `heading`.
+    private static func placed(_ piece: OutlinePiece, _ kind: SceneSolid.Kind, at origin: HomePoint, heading: Double,
+                               from bottom: Double, to top: Double, _ colour: SceneColour) -> SceneSolid {
+        let spot = origin + HomePoint(angle: heading) * piece.ahead + HomePoint(angle: heading + .pi / 2) * piece.across
+        return SceneSolid(kind: kind, shape: piece.shape, centre: ScenePoint(spot, height: (bottom + top) / 2),
+                          size: ScenePoint(x: piece.length, y: top - bottom, z: piece.width), yaw: heading, colour: colour)
+    }
+
+    /// One box or cylinder of an outline on the floor, the robot's or the
+    /// dock's, placed by how far its middle is ahead of the point the outline
+    /// is measured from and to the right of it.
     private struct OutlinePiece {
         let shape: SceneSolid.Shape
         let ahead: Double
@@ -1307,8 +1362,28 @@ enum CameraScene {
             OutlinePiece(shape: .box, ahead: ahead, across: across, length: length, width: width)
         }
 
+        /// A box reaching from `back` to `front` ahead.
+        static func box(from back: Double, to front: Double, across: Double = 0, width: Double) -> OutlinePiece {
+            .box(ahead: (back + front) / 2, across: across, length: front - back, width: width)
+        }
+
         static func round(ahead: Double, across: Double = 0, radius: Double) -> OutlinePiece {
             OutlinePiece(shape: .cylinder, ahead: ahead, across: across, length: 2 * radius, width: 2 * radius)
+        }
+
+        /// The pieces that fill a rectangle reaching from `back` to `front`,
+        /// `width` across, with its front corners rounded to a radius of
+        /// `corner`, and its back ones too when `roundsBack` is set.
+        static func rounded(from back: Double, to front: Double, width: Double, corner: Double,
+                            roundsBack: Bool) -> [OutlinePiece] {
+            let side = width / 2 - corner
+            let fullFrom = roundsBack ? back + corner : back, fullTo = front - corner
+            return [
+                .box(from: back, to: front, width: 2 * side),
+                .box(from: fullFrom, to: fullTo, width: width),
+            ] + (roundsBack ? [fullFrom, fullTo] : [fullTo]).flatMap { ahead in
+                [-side, side].map { .round(ahead: ahead, across: $0, radius: corner) }
+            }
         }
     }
 
@@ -1359,6 +1434,104 @@ enum CameraScene {
                               _ colour: SceneColour) -> SceneSolid {
         SceneSolid(kind: kind, shape: shape, centre: ScenePoint(centre, height: (bottom + top) / 2),
                    size: ScenePoint(x: width, y: top - bottom, z: depth), yaw: 0, colour: colour)
+    }
+}
+
+/// The self-emptying dock's sizes in home points: how far out from the middle of
+/// the wall behind it each part reaches, how wide it is across, and how high.
+/// The Camera view builds the dock from these, and `DockFromAbove` places the
+/// parts seen from above by them.
+enum DockShape {
+    /// How far out the parked robot's centre is.
+    static let parkedOut = 24.0
+    /// Where everything starts: against the skirting board.
+    static let back = 5.5
+
+    // The charging pad. All of it is lower than the underside of the robot.
+    static let padFront = 32.5
+    static let padWidth = 42.0
+    static let padHeight = 1.2
+    static let padCorner = 4.0
+    static var padMiddle: Double { (back + padFront) / 2 }
+    /// The thin raised lines on the pad, two on each side.
+    static let gripsAcross = [-16.0, -11, 11, 16]
+    static let gripBack = 15.0
+    static let gripFront = 29.0
+    static let gripWidth = 1.0
+    static let gripTop = 1.3
+    /// The two gold contacts, side by side under the middle of the parked
+    /// robot.
+    static let contactsAcross = [-3.0, 3]
+    static let contactLength = 9.0
+    static let contactWidth = 3.0
+    static let contactTop = 1.4
+    static var contactBack: Double { parkedOut - contactLength / 2 }
+    static var contactFront: Double { parkedOut + contactLength / 2 }
+
+    // The opening under the tower, between its two legs.
+    static let openingHeight = 21.0
+    static let panelFront = 7.5
+    static let legFront = 10.0
+    /// How far across each leg starts. It ends at the tower's side.
+    static let legInside = 19.0
+
+    // The tower over it.
+    static let towerFront = 14.0
+    static let towerWidth = 46.0
+    static let towerCorner = 4.0
+    static let bodyTop = 46.0
+    static let lidTop = 49.0
+    static let lightWidth = 14.0
+    static let lightBottom = 28.0
+    static let lightTop = 30.5
+    static let lightFront = 14.4
+    static let doorLineWidth = 34.0
+    static let doorLineBottom = 37.0
+    static let doorLineTop = 37.6
+    static let doorLineFront = 14.2
+}
+
+/// Where each part of the dock is in a picture of it from above, with the wall
+/// along the picture's left edge. The tower is drawn deeper than it is, so its
+/// lid and the pad both show at any size.
+struct DockFromAbove: Equatable {
+    /// The top of the tower, from the wall out.
+    let tower: CGRect
+    /// The thin white edge of the tower along the wall. The lid is the rest.
+    let wallEdge: CGRect
+    /// The teal light, at the tower's front edge.
+    let light: CGRect
+    /// The part of the charging pad in front of the tower.
+    let pad: CGRect
+    let contacts: [CGRect]
+
+    /// How much of the picture's depth the tower takes, how much its white
+    /// edge does, and how much its light does.
+    private static let towerShare = 0.4
+    private static let edgeShare = 0.07
+    private static let lightShare = 0.09
+
+    init(in frame: CGRect) {
+        let front = frame.minX + frame.width * Self.towerShare
+        let acrossScale = frame.height / DockShape.towerWidth
+        let padScale = (frame.maxX - front) / (DockShape.padFront - DockShape.towerFront)
+
+        /// The rectangle from `left` to `right`, `width` home points across
+        /// and `across` of them off the dock's middle.
+        func strip(from left: Double, to right: Double, across: Double = 0, width: Double) -> CGRect {
+            CGRect(x: left, y: frame.midY + (across - width / 2) * acrossScale,
+                   width: right - left, height: width * acrossScale)
+        }
+
+        tower = strip(from: frame.minX, to: front, width: DockShape.towerWidth)
+        wallEdge = strip(from: frame.minX, to: frame.minX + frame.width * Self.edgeShare, width: DockShape.towerWidth)
+        light = strip(from: front - frame.width * Self.lightShare, to: front, width: DockShape.lightWidth)
+        pad = strip(from: front, to: frame.maxX, width: DockShape.padWidth)
+        contacts = DockShape.contactsAcross.map { across in
+            strip(from: front + (DockShape.contactBack - DockShape.towerFront) * padScale,
+                  to: front + (DockShape.contactFront - DockShape.towerFront) * padScale,
+                  across: across, width: DockShape.contactWidth)
+        }
     }
 }
 
