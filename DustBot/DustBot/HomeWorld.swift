@@ -1641,13 +1641,18 @@ final class HomeWorld {
 
     /// The player tapped a spot, which ends auto clean. The robot drives a
     /// route around the furniture to it, then carries on freely. A spot no
-    /// route leads to becomes the nearest floor one does. Returns false,
-    /// changing nothing else, when there is no such floor or the robot is cut
-    /// off from its dock.
+    /// route leads to, or whose route ends behind a wall from it, becomes the
+    /// nearest floor one does reach, in the spot's own room first. Returns
+    /// false, changing nothing else, when no route leads to the spot and there
+    /// is no such floor or the robot is cut off from its dock.
     @discardableResult
     func go(to target: HomePoint) -> Bool {
         isAutoCleaning = false
-        guard let points = route(to: target) ?? routeToReachableFloor(near: target) else { return false }
+        var points = route(to: target)
+        if points == nil || isWalledOffFromItsSquare(target) {
+            points = routeToReachableFloor(near: target) ?? points
+        }
+        guard let points else { return false }
         follow(points)
         return true
     }
@@ -2116,9 +2121,7 @@ final class HomeWorld {
     /// Whether the straight line from `a` to `b` crosses no wall, closed
     /// door or furniture.
     private func isClearLine(from a: HomePoint, to b: HomePoint) -> Bool {
-        for barrier in barriers where Self.crosses(a, b, barrier.start, barrier.end) {
-            return false
-        }
+        if isWallBetween(a, b) { return false }
         for piece in plan.furniture {
             let r = piece.footprint
             if r.contains(a) || r.contains(b) { return false }
@@ -2129,6 +2132,12 @@ final class HomeWorld {
             }
         }
         return true
+    }
+
+    /// Whether the straight line from `a` to `b` crosses a wall or a closed
+    /// door, whatever furniture it passes over.
+    private func isWallBetween(_ a: HomePoint, _ b: HomePoint) -> Bool {
+        barriers.contains { Self.crosses(a, b, $0.start, $0.end) }
     }
 
     /// Whether the segments `p1`–`p2` and `q1`–`q2` touch or cross.
@@ -2416,11 +2425,18 @@ final class HomeWorld {
             && route(to: point) != nil
     }
 
+    /// Whether a wall or a closed door lies between `target` and the square
+    /// `route(to:)` heads for to get there: the nearest one routes pass, which
+    /// for something standing against a wall can be in the room behind it.
+    private func isWalledOffFromItsSquare(_ target: HomePoint) -> Bool {
+        nearestPassable(to: target, in: passableCells()).map { isWallBetween(target, center(of: $0)) } ?? false
+    }
+
     /// The route to the middle of the square nearest `target` that a route from
-    /// the robot reaches, for a target `route(to:)` finds no way to. Squares in
-    /// the target's own room come first, and any other only when none there can
-    /// be reached. Nil when the robot cannot get to the spot in front of its
-    /// dock either.
+    /// the robot reaches, for a target `route(to:)` finds no way to or would
+    /// end behind a wall from. Squares in the target's own room come first, and
+    /// any other only when none there can be reached. Nil when the robot cannot
+    /// get to the spot in front of its dock either.
     private func routeToReachableFloor(near target: HomePoint) -> [HomePoint]? {
         let passable = passableCells()
         // In a gap too tight for routes, the square nearest the robot can lie
