@@ -716,7 +716,7 @@
   - Unattended: yes
   <!-- id: 5c055647-d725-40e8-8077-4a925a880ed9 -->
 
-- [ ] **[MEDIUM]** Smooth the robot's turns and the camera while auto clean drives
+- [x] **[MEDIUM]** Smooth the robot's turns and the camera while auto clean drives — Completed: 2026-12-27
   - Type: bug
   - Description: During auto clean the robot snaps to a new heading in a single frame at every corner of its route, because `followRoute` in `HomeWorld.swift` sets `heading` straight to the angle of the next point. The Camera view draws the body at that raw heading, so the robot jerks round, and `CameraScene.swung` then turns the view after it at a flat 300° a second, starting and stopping dead. In the follow shot the camera also slides in and out behind the robot as it swings past walls and furniture. Ease all three in what is drawn. Where the robot really drives stays exactly as it is.
   - Behavior:

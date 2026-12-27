@@ -1803,3 +1803,324 @@ struct AutoCleanFilmTests {
         #expect(film.isRobotShowing)
     }
 }
+
+/// The robot's body, the view and the follow camera easing round the corners
+/// auto clean turns all at once.
+@MainActor
+struct EasedMotionTests {
+
+    /// One of the two eased headings, with what it must keep to.
+    enum Turner: CaseIterable {
+        case body, view
+
+        func start(at heading: Double) -> EasedTurn {
+            switch self {
+            case .body: .body(heading: heading)
+            case .view: .view(heading: heading)
+            }
+        }
+
+        /// When a 90° corner is about 95% turned.
+        var cornerTime: TimeInterval { self == .body ? 0.4 : 0.9 }
+        /// The fastest it may turn, in degrees a second.
+        var topSpeed: Double { self == .body ? 500 : 180 }
+    }
+
+    private static let frameRates = [60.0, 30]
+    /// Every place with all its rooms open, and with only the first.
+    private static let plans = Place.allCases.flatMap { place in
+        [place.plan, place.plan.opening(only: [place.rooms[0]])]
+    }
+
+    /// On open floor, with the living room's bottom wall not far off.
+    private let besideWall = HomePoint(x: 200, y: 300)
+    /// Facing away from that wall, which is then close behind.
+    private let awayFromWall = -Double.pi / 2
+
+    private static func radians(_ degrees: Double) -> Double { degrees * .pi / 180 }
+
+    /// The headings `turn` goes through on its way to `target`, one a frame,
+    /// from where it is until it rests there.
+    private func headings(of turn: EasedTurn, to target: Double, frameRate: Double) -> [Double] {
+        var turn = turn
+        var headings = [turn.heading]
+        while headings.count < 1000, turn.heading != target || turn.speed != 0 {
+            turn.turn(toward: target, elapsed: 1 / frameRate)
+            headings.append(turn.heading)
+        }
+        return headings
+    }
+
+    // MARK: - One turn
+
+    @Test(arguments: Turner.allCases, frameRates)
+    func aCornerIsAboutTurnedInItsTime(turner: Turner, frameRate: Double) {
+        func share(of degrees: Double, after time: TimeInterval) -> Double {
+            let corner = Self.radians(degrees)
+            let path = headings(of: turner.start(at: 0), to: corner, frameRate: frameRate)
+            return path[min(Int((time * frameRate).rounded()), path.count - 1)] / corner
+        }
+        #expect((0.945...0.965).contains(share(of: 90, after: turner.cornerTime)))
+        #expect((0.945...0.975).contains(share(of: 45, after: turner.cornerTime)))
+        // The top speed holds a longer turn back, but by no more than the rest
+        // of it takes at that speed.
+        let extra = (175 - 90) / turner.topSpeed
+        #expect(share(of: 175, after: turner.cornerTime) < 0.9)
+        #expect(share(of: 175, after: turner.cornerTime + extra) > 0.95)
+    }
+
+    @Test(arguments: Turner.allCases, frameRates)
+    func aTurnStartsAndStopsGentlyAndNeverOvershoots(turner: Turner, frameRate: Double) throws {
+        for degrees in [45.0, 90, 175, -45, -90, -175] {
+            let target = Self.radians(degrees)
+            let path = headings(of: turner.start(at: 0), to: target, frameRate: frameRate)
+            // It ends exactly there, and soon enough.
+            #expect(path.last == target)
+            #expect(Double(path.count) / frameRate < 3)
+            let steps = zip(path, path.dropFirst()).map { ($1 - $0) * (target > 0 ? 1 : -1) }
+            // Always on toward the target and never past it.
+            #expect(steps.allSatisfy { $0 >= 0 })
+            #expect(path.allSatisfy { abs($0) <= abs(target) })
+            let fastest = try #require(steps.max())
+            #expect(fastest * frameRate <= Self.radians(turner.topSpeed) + 1e-9)
+            #expect(try #require(steps.first) < fastest)
+            #expect(try #require(steps.last) < fastest / 100)
+        }
+    }
+
+    @Test(arguments: Turner.allCases, frameRates)
+    func aTurnGoesTheShortestWayAcrossTheBack(turner: Turner, frameRate: Double) {
+        for (from, to) in [(170.0, -170.0), (-170, 170), (100, -120), (350, 10)] {
+            let start = Self.radians(from), target = Self.radians(to)
+            let gap = remainder(target - start, 2 * .pi)
+            let path = headings(of: turner.start(at: start), to: target, frameRate: frameRate)
+            #expect(path.last == target)
+            // All but the last, which is put back on the target's own turn.
+            for heading in path.dropLast() {
+                let share = (heading - start) / gap
+                #expect(share >= 0 && share <= 1, "from \(from)° to \(to)°")
+            }
+        }
+    }
+
+    // MARK: - One turn after another
+
+    @Test(arguments: Turner.allCases, frameRates)
+    func aNewTargetInMidTurnCarriesOnFromTheSpeedItHas(turner: Turner, frameRate: Double) {
+        let frame = 1 / frameRate
+        var turning = turner.start(at: 0)
+        for _ in 0..<Int((turner.cornerTime / 3 * frameRate).rounded()) {
+            turning.turn(toward: Self.radians(90), elapsed: frame)
+        }
+        let speed = turning.speed
+        #expect(speed > Self.radians(turner.topSpeed) / 4)
+        for degrees in [90.0, 180, 60, 0, -90] {
+            var next = turning
+            next.turn(toward: Self.radians(degrees), elapsed: frame)
+            // The most the spring can pull in one frame, from as far off as it
+            // ever pulls.
+            let pull = min(abs(Self.radians(degrees) - turning.heading), 2 * turning.topSpeed / turning.quickness)
+            let change = (turning.quickness * turning.quickness * pull + 2 * turning.quickness * speed) * frame
+            #expect(abs(next.speed - speed) <= change)
+            // The shorter the frame, the less it changes: nothing is sudden.
+            var sliver = turning
+            sliver.turn(toward: Self.radians(degrees), elapsed: 1e-6)
+            #expect(abs(sliver.speed - speed) < 1e-3)
+            #expect(abs(sliver.heading - turning.heading) < 1e-4)
+        }
+    }
+
+    @Test(arguments: Turner.allCases, frameRates)
+    func aSecondTurnTheSameWayRunsStraightOnFromTheFirst(turner: Turner, frameRate: Double) {
+        let frame = 1 / frameRate
+        let target = Self.radians(135)
+        var turning = turner.start(at: 0)
+        for _ in 0..<Int((turner.cornerTime / 2 * frameRate).rounded()) {
+            turning.turn(toward: Self.radians(90), elapsed: frame)
+        }
+        let path = headings(of: turning, to: target, frameRate: frameRate)
+        #expect(path.last == target)
+        for (before, after) in zip(path, path.dropFirst()) {
+            #expect(after >= before && after <= target)
+            #expect((after - before) * frameRate <= Self.radians(turner.topSpeed) + 1e-9)
+        }
+    }
+
+    @Test(arguments: Turner.allCases)
+    func noTimePassingChangesNothing(turner: Turner) {
+        var turning = turner.start(at: 0.3)
+        turning.turn(toward: 2, elapsed: 0.1)
+        let before = turning
+        for elapsed in [0.0, -1] {
+            turning.turn(toward: -2, elapsed: elapsed)
+            #expect(turning == before)
+        }
+
+        var motion = EasedMotion(heading: 0)
+        for isAutoCleaning in [true, false] {
+            motion.advance(robot: besideWall, heading: awayFromWall, isAutoCleaning: isAutoCleaning, isBehindRobot: true,
+                           elapsed: 0.1, in: .standard)
+            let still = motion
+            motion.advance(robot: besideWall, heading: awayFromWall, isAutoCleaning: isAutoCleaning, isBehindRobot: true,
+                           elapsed: 0, in: .standard)
+            #expect(motion.bodyHeading == still.bodyHeading)
+            #expect(motion.viewHeading == still.viewHeading)
+            #expect(motion.followBack == still.followBack)
+        }
+    }
+
+    // MARK: - By hand
+
+    @Test(arguments: frameRates)
+    func byHandTheViewSwingsJustAsItDid(frameRate: Double) {
+        let frame = 1 / frameRate
+        var motion = EasedMotion(heading: 0)
+        var swung = 0.0
+        for tick in 0..<200 {
+            let heading = tick < 80 ? 2.5 : -1.2
+            motion.advance(robot: besideWall, heading: heading, isAutoCleaning: false, isBehindRobot: false,
+                           elapsed: frame, in: .standard)
+            swung = CameraScene.swung(from: swung, toward: heading, elapsed: frame)
+            #expect(motion.viewHeading == swung)
+            #expect(motion.followBack == nil)
+        }
+    }
+
+    @Test(arguments: frameRates, [true, false])
+    func takingOverInMidTurnGoesOnFromTheWayTheViewLooks(frameRate: Double, startsOnAuto: Bool) {
+        let frame = 1 / frameRate
+        var motion = EasedMotion(heading: 0)
+        for tick in 0..<Int(frameRate * 4) {
+            // Changes hands a quarter of a second into the turn.
+            let isAutoCleaning = (Double(tick) * frame < 0.25) == startsOnAuto
+            let before = motion.viewHeading
+            motion.advance(robot: besideWall, heading: 2, isAutoCleaning: isAutoCleaning, isBehindRobot: true,
+                           elapsed: frame, in: .standard)
+            let fastest = isAutoCleaning ? Double.pi : CameraScene.swingRate
+            #expect(motion.viewHeading >= before)
+            #expect(motion.viewHeading - before <= fastest * frame + 1e-9)
+        }
+        #expect(motion.viewHeading == 2)
+    }
+
+    // MARK: - The follow camera's distance
+
+    @Test(arguments: frameRates)
+    func theFollowCameraComesInAsATurnBeginsAndMovesBackOutGently(frameRate: Double) throws {
+        let frame = 1 / frameRate
+        let plan = FloorPlan.standard
+        // Behind a robot facing along the wall there is room; behind one
+        // facing away from it there is little.
+        let along = 0.0, away = awayFromWall
+        let far = CameraScene.followBack(robot: besideWall, heading: along, in: plan)
+        let near = CameraScene.followBack(robot: besideWall, heading: away, in: plan)
+        #expect(far > near + 30)
+
+        var motion = EasedMotion(heading: along)
+        func step(toward heading: Double) throws -> Double {
+            motion.advance(robot: besideWall, heading: heading, isAutoCleaning: true, isBehindRobot: true,
+                           elapsed: frame, in: plan)
+            return try #require(motion.followBack)
+        }
+        var back = try step(toward: along)
+        #expect(back == far)
+
+        // In at once, before the view has anything in its way.
+        let first = try step(toward: away)
+        #expect(first < far)
+        #expect(CameraScene.followBack(robot: besideWall, heading: motion.viewHeading, in: plan) > first)
+        back = first
+        for _ in 0..<Int(frameRate * 3) {
+            let next = try step(toward: away)
+            #expect(next <= back + 0.001)
+            back = next
+        }
+        #expect(abs(back - near) < 0.1)
+
+        // Out again without a jump, and gently.
+        var fastest = 0.0
+        for tick in 0..<Int(frameRate * 4) {
+            let next = try step(toward: along)
+            if tick == 0 { #expect(next - back < 1) }
+            #expect(next >= back - 0.001)
+            fastest = max(fastest, (next - back) * frameRate)
+            back = next
+        }
+        #expect(abs(back - far) < 0.5)
+        #expect(fastest < 150)
+    }
+
+    @Test func aCutToTheFollowCameraStartsItWhereItBelongs() {
+        let plan = FloorPlan.standard
+        var motion = EasedMotion(heading: 0)
+        for isBehindRobot in [true, false] {
+            motion.advance(robot: besideWall, heading: 0, isAutoCleaning: true, isBehindRobot: isBehindRobot,
+                           elapsed: 0.1, in: plan)
+        }
+        #expect(motion.followBack == nil)
+        motion.advance(robot: besideWall, heading: awayFromWall, isAutoCleaning: true, isBehindRobot: true, elapsed: 0.1, in: plan)
+        #expect(motion.followBack == CameraScene.leastFollowBack(robot: besideWall, turningFrom: motion.viewHeading,
+                                                                 to: awayFromWall, in: plan))
+    }
+
+    @Test func theLeastRoomOnTheWayRoundCountsBothEndsAndTheMiddle() {
+        let plan = FloorPlan.standard
+        func back(_ heading: Double) -> Double { CameraScene.followBack(robot: besideWall, heading: heading, in: plan) }
+        // From facing one way along the wall round to the other, by way of
+        // facing away from it.
+        let least = CameraScene.leastFollowBack(robot: besideWall, turningFrom: -0.1, to: 0.1 - .pi, in: plan)
+        #expect(least <= back(awayFromWall) + 0.5)
+        #expect(least < back(-0.1) && least < back(0.1 - .pi))
+        #expect(CameraScene.leastFollowBack(robot: besideWall, turningFrom: 1, to: 1, in: plan) == back(1))
+    }
+
+    // MARK: - A whole auto clean
+
+    @Test(arguments: plans, frameRates)
+    func throughAWholeAutoCleanTheCameraStaysOutOfEverything(plan: FloorPlan, frameRate: Double) throws {
+        let frame = 1 / frameRate
+        let world = HomeWorld(plan: plan)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        var film = AutoCleanFilm()
+        var motion = EasedMotion(heading: world.heading)
+        let walls = plan.walls + plan.closedDoorways.map(\.span)
+        let wallReach = CameraScene.wallThickness / 2 + CameraScene.nearReach
+        var followFrames = 0
+        var sharpestCorner = 0.0
+        for _ in 0..<Int(frameRate * 300) where !world.isDocked {
+            let headingBefore = world.heading, before = motion
+            world.tick(dt: frame)
+            film.advance(to: world.timeAutoCleaning, robot: world.robotPosition, isOnTripHome: world.isOnTripHome,
+                         elapsed: frame, reduceMotion: false, in: plan)
+            let isAutoCleaning = world.timeAutoCleaning != nil
+            motion.advance(robot: world.robotPosition, heading: world.heading, isAutoCleaning: isAutoCleaning,
+                           isBehindRobot: film.isBehindRobot, elapsed: frame, in: plan)
+            sharpestCorner = max(sharpestCorner, abs(remainder(world.heading - headingBefore, 2 * .pi)))
+
+            let bodyTurn = abs(remainder(motion.bodyHeading - before.bodyHeading, 2 * .pi))
+            #expect(bodyTurn <= Self.radians(500) * frame + 1e-9)
+            if isAutoCleaning {
+                let viewTurn = abs(remainder(motion.viewHeading - before.viewHeading, 2 * .pi))
+                #expect(viewTurn <= Self.radians(180) * frame + 1e-9)
+            }
+
+            guard film.isBehindRobot else { continue }
+            followFrames += 1
+            let back = try #require(motion.followBack)
+            #expect(back > 0)
+            #expect(back <= CameraScene.followBack(robot: world.robotPosition, heading: motion.viewHeading, in: plan))
+            let camera = film.pose(robot: world.robotPosition, heading: motion.viewHeading, back: back, in: plan).position.onMap
+            let toWall = walls.map { $0.closestPoint(to: camera).distance(to: camera) }.min() ?? .infinity
+            #expect(toWall >= wallReach, "in a wall or a closed door at \(camera.x), \(camera.y)")
+            let toFurniture = plan.furniture.map { $0.footprint.closestPoint(to: camera).distance(to: camera) }.min() ?? .infinity
+            #expect(toFurniture >= CameraScene.nearReach - 1e-9, "in the furniture at \(camera.x), \(camera.y)")
+        }
+        #expect(world.isDocked)
+        #expect(followFrames > 100)
+        // The robot itself does turn corners all at once.
+        #expect(sharpestCorner > Self.radians(500) * frame)
+        // At rest on the dock, facing just as the dock does.
+        #expect(motion.bodyHeading == plan.dockHeading)
+    }
+}

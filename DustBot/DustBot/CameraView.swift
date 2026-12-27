@@ -22,7 +22,9 @@ import UIKit
 /// While auto clean drives, the view glides out to follow the robot from
 /// behind and above, with the robot's own body in the picture, then cuts
 /// between that, a high corner of the room and the robot's eye as
-/// `AutoCleanFilm` says. It is back in the robot's eye once auto clean ends.
+/// `AutoCleanFilm` says. The robot's body and the view ease round each corner
+/// of the route, as `EasedMotion` says. The view is back in the robot's eye
+/// once auto clean ends.
 /// With Reduce Motion on the glides are cuts too.
 ///
 /// Everything here is made on the device, with no camera feed and no camera
@@ -116,9 +118,10 @@ private final class CameraStage {
     private var trailShown: [HomePoint] = []
     private var materials: [Surface: SimpleMaterial] = [:]
     private var isBuilt = false
-    /// The way the camera looks now, swinging after the robot's heading.
-    /// Unset until the first frame, which starts at the heading with no swing.
-    private var shownHeading: Double?
+    /// The way the robot's body and the view are turned now, easing after the
+    /// robot's heading. Unset until the first frame, which starts at the
+    /// heading with no turn.
+    private var motion: EasedMotion?
     /// Which shot shows while auto clean drives, and the glide out of the
     /// robot's eye and back.
     private var film = AutoCleanFilm()
@@ -177,8 +180,8 @@ private final class CameraStage {
 
     /// Puts the camera where the robot is now, or where the film of auto clean
     /// has it once that has been running for `autoCleanTime`, nil while it is
-    /// off. Swings the view toward the robot's heading and glides it for the
-    /// time since the last frame, puts the robot's body in the picture unless
+    /// off. Turns the view and the robot's body toward the robot's heading and
+    /// glides the view for the time since the last frame, puts the robot's body in the picture unless
     /// the view is from its eye, sets the width of
     /// view for the screen's shape, lays any of `messes` not on the floor yet, moves
     /// the crumbs in flight into the robot and shrinks a cleaned spill,
@@ -190,21 +193,18 @@ private final class CameraStage {
                 flights: [PickUpFlight], wetPatches: [WetPatch], parcel: ParcelShown, dockGlow strength: Double?,
                 trail: [HomePoint], autoCleanTime: TimeInterval?, isOnTripHome: Bool, reduceMotion: Bool) {
         let elapsed = lastFrame.map { time.timeIntervalSince($0) } ?? 0
-        let shown: Double
-        if let previous = shownHeading {
-            shown = CameraScene.swung(from: previous, toward: heading, elapsed: elapsed)
-        } else {
-            shown = heading
-        }
-        shownHeading = shown
         film.advance(to: autoCleanTime, robot: robot, isOnTripHome: isOnTripHome, elapsed: elapsed,
                      reduceMotion: reduceMotion, in: plan)
+        var motion = self.motion ?? EasedMotion(heading: heading)
+        motion.advance(robot: robot, heading: heading, isAutoCleaning: autoCleanTime != nil,
+                       isBehindRobot: film.isBehindRobot, elapsed: elapsed, in: plan)
+        self.motion = motion
         lastFrame = time
-        let pose = film.pose(robot: robot, heading: shown, in: plan)
+        let pose = film.pose(robot: robot, heading: motion.viewHeading, back: motion.followBack, in: plan)
 
         robotBody.isEnabled = film.isRobotShowing
         robotBody.position = Self.vector(ScenePoint(robot, height: 0))
-        robotBody.orientation = Self.turn(heading)
+        robotBody.orientation = Self.turn(motion.bodyHeading)
 
         camera.position = Self.vector(pose.position)
         // The camera looks along its own -z with +x to its right.
