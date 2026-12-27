@@ -1640,12 +1640,14 @@ final class HomeWorld {
     }
 
     /// The player tapped a spot, which ends auto clean. The robot drives a
-    /// route around the furniture to it, then carries on freely. Returns
-    /// false, changing nothing else, when no route exists.
+    /// route around the furniture to it, then carries on freely. A spot no
+    /// route leads to becomes the nearest floor one does. Returns false,
+    /// changing nothing else, when there is no such floor or the robot is cut
+    /// off from its dock.
     @discardableResult
     func go(to target: HomePoint) -> Bool {
         isAutoCleaning = false
-        guard let points = route(to: target) else { return false }
+        guard let points = route(to: target) ?? routeToReachableFloor(near: target) else { return false }
         follow(points)
         return true
     }
@@ -2412,6 +2414,55 @@ final class HomeWorld {
         let square = center(of: cell(containing: point))
         return !isBlocked(at: point) && collisionNormal(at: square, clearance: Self.routeClearance) == nil
             && route(to: point) != nil
+    }
+
+    /// The route to the middle of the square nearest `target` that a route from
+    /// the robot reaches, for a target `route(to:)` finds no way to. Squares in
+    /// the target's own room come first, and any other only when none there can
+    /// be reached. Nil when the robot cannot get to the spot in front of its
+    /// dock either.
+    private func routeToReachableFloor(near target: HomePoint) -> [HomePoint]? {
+        let passable = passableCells()
+        // In a gap too tight for routes, the square nearest the robot can lie
+        // on the far side of a wall, and no route from there is the robot's.
+        guard let start = nearestPassable(to: robotPosition, in: passable),
+              isClearLine(from: robotPosition, to: center(of: start)),
+              let dockSquare = nearestPassable(to: plan.dockApproach, in: passable) else { return nil }
+        let reachable = cellsJoined(to: start, passable: passable)
+        guard reachable[dockSquare.row * columns + dockSquare.column] else { return nil }
+
+        var goal: FloorCell?
+        if let room = plan.room(containing: target) {
+            var inRoom = reachable
+            for row in 0..<rows {
+                for column in 0..<columns
+                where !room.frame.contains(center(of: FloorCell(column: column, row: row))) {
+                    inRoom[row * columns + column] = false
+                }
+            }
+            goal = nearestPassable(to: target, in: inRoom)
+        }
+        return (goal ?? nearestPassable(to: target, in: reachable)).flatMap { route(to: center(of: $0)) }
+    }
+
+    /// Which cells a route starting on `start` can get to. Steps along the
+    /// rows and columns are enough to find them all, because a route steps
+    /// diagonally only where both squares beside the step are open.
+    private func cellsJoined(to start: FloorCell, passable: [Bool]) -> [Bool] {
+        var joined = [Bool](repeating: false, count: columns * rows)
+        joined[start.row * columns + start.column] = true
+        var frontier = [start]
+        while let cell = frontier.popLast() {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let next = FloorCell(column: cell.column + dx, row: cell.row + dy)
+                guard next.column >= 0, next.column < columns, next.row >= 0, next.row < rows else { continue }
+                let index = next.row * columns + next.column
+                guard passable[index], !joined[index] else { continue }
+                joined[index] = true
+                frontier.append(next)
+            }
+        }
+        return joined
     }
 
     /// Whether the robot could drive the straight line from `a` to `b` without
