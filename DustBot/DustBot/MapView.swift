@@ -152,7 +152,7 @@ struct MapView: View {
             heading: world.heading,
             messes: world.restingMesses,
             pickUps: world.pickUpFlights,
-            cleaned: world.cleanedCells,
+            cleaned: world.cleanedRuns,
             route: world.plannedRoute,
             destination: MapTouch.destination(in: world),
             parcel: world.parcelSpot,
@@ -356,7 +356,7 @@ private struct MapScene {
     let heading: Double
     let messes: [Mess]
     let pickUps: [PickUpFlight]
-    let cleaned: Set<FloorCell>
+    let cleaned: [CleanedRun]
     let route: [HomePoint]
     let destination: HomePoint?
     /// Where the reward parcel waits, or nil while mess remains.
@@ -620,20 +620,30 @@ enum MapArt {
     }
 
     /// The pale band of floor the robot has been over, with a sparkle here
-    /// and there. The squares never overlap, so one fill keeps the band even.
-    private static func drawCleaned(_ cells: Set<FloorCell>, in context: GraphicsContext) {
+    /// and there. The runs never overlap, so one fill keeps the band even.
+    private static func drawCleaned(_ runs: [CleanedRun], in context: GraphicsContext) {
         let size = HomeWorld.cellSize
         var band = Path()
         var sparkles = Path()
-        for cell in cells {
-            let origin = CGPoint(x: Double(cell.column) * size, y: Double(cell.row) * size)
-            band.addRect(CGRect(origin: origin, size: CGSize(width: size, height: size)))
-            if (cell.column * 31 + cell.row * 17) % 41 == 0 {
-                sparkles.addPath(sparkle(at: CGPoint(x: origin.x + size / 2, y: origin.y + size / 2)))
+        for run in runs {
+            band.addRect(rect(run.frame))
+            for column in sparkleColumns(in: run) {
+                sparkles.addPath(sparkle(at: CGPoint(x: (Double(column) + 0.5) * size, y: (Double(run.row) + 0.5) * size)))
             }
         }
         context.fill(band, with: .color(.white.opacity(0.5)))
         context.fill(sparkles, with: .color(.white))
+    }
+
+    /// The columns of `run` whose cells sparkle: those where
+    /// `column * 31 + row * 17` is a multiple of 41. That holds for one column
+    /// in every 41, the one that leaves the same remainder as `row * 14`, so
+    /// they are stepped to rather than looked for cell by cell.
+    static func sparkleColumns(in run: CleanedRun) -> StrideThrough<Int> {
+        let start = run.columns.lowerBound
+        // Both are at least 0, and `start * 40` is `-start` in remainders of 41.
+        let first = start + (run.row * 14 + start * 40) % 41
+        return stride(from: first, through: run.columns.upperBound, by: 41)
     }
 
     private static func sparkle(at centre: CGPoint) -> Path {

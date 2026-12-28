@@ -673,6 +673,23 @@ enum CameraScene {
     private static let wetShineTop = 0.35
     private static let wetShineThickness = 0.04
 
+    /// How many strengths a drying shine is shown at, evenly spaced from dry to
+    /// wettest: few enough to share, close enough together to look like a
+    /// smooth fade.
+    static let wetShineLevels = 24
+
+    /// The level nearest to a shine of `opacity`, from 0 for dry to
+    /// `wetShineLevels - 1` for wettest.
+    static func wetShineLevel(for opacity: Double) -> Int {
+        let wettest = Double(wetShineLevels - 1)
+        return Int((min(max(opacity / wetShineStrength, 0), 1) * wettest).rounded())
+    }
+
+    /// How strongly a shine at `level` covers what is under it.
+    static func wetShineOpacity(atLevel level: Int) -> Double {
+        wetShineStrength * Double(level) / Double(wetShineLevels - 1)
+    }
+
     /// One flat shine for each of `patches`, in the same order, fading as its
     /// patch dries.
     static func wetShines(for patches: [WetPatch], in plan: FloorPlan) -> [SceneSolid] {

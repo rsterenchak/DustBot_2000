@@ -101,8 +101,12 @@ private final class CameraStage {
     private let camera = Entity()
     /// What is drawn for each mess, by its id.
     private var crumbs: [Int: Entity] = [:]
-    /// The shine drawn for each wet patch, by its id.
-    private var wetShines: [Int: ModelEntity] = [:]
+    /// The shine drawn for each wet patch and the level it is drawn at, by the
+    /// patch's id.
+    private var wetShines: [Int: (shine: ModelEntity, level: Int)] = [:]
+    /// The material every shine at a level shares, by that level, each made
+    /// the first time it is needed.
+    private var wetMaterials: [Int: PhysicallyBasedMaterial] = [:]
     /// Has the shines' depth drawn before their colour, so where two overlap
     /// only the upper one shows and the stripe has no brighter bands.
     private let wetShineOrder = ModelSortGroupComponent(group: ModelSortGroup(depthPass: .prePass), order: 0)
@@ -237,17 +241,20 @@ private final class CameraStage {
         }
 
         let wet = Set(wetPatches.map(\.id))
-        for (id, shine) in wetShines where !wet.contains(id) {
-            shine.removeFromParent()
+        for (id, laid) in wetShines where !wet.contains(id) {
+            laid.shine.removeFromParent()
             wetShines[id] = nil
         }
         for (patch, solid) in zip(wetPatches, CameraScene.wetShines(for: wetPatches, in: plan)) {
-            if let shine = wetShines[patch.id] {
-                shine.model?.materials = [wetMaterial(for: solid.colour, opacity: solid.opacity)]
+            let level = CameraScene.wetShineLevel(for: solid.opacity)
+            if let laid = wetShines[patch.id] {
+                guard laid.level != level else { continue }
+                laid.shine.model?.materials = [wetMaterial(for: solid.colour, level: level)]
+                wetShines[patch.id] = (laid.shine, level)
             } else {
                 let shine = entity(for: solid)
                 shine.components.set(wetShineOrder)
-                wetShines[patch.id] = shine
+                wetShines[patch.id] = (shine, level)
                 root.addChild(shine)
             }
         }
@@ -317,7 +324,7 @@ private final class CameraStage {
         } else if isGlow {
             surface = glowMaterial(for: solid.colour)
         } else if solid.kind == .wetShine {
-            surface = wetMaterial(for: solid.colour, opacity: solid.opacity)
+            surface = wetMaterial(for: solid.colour, level: CameraScene.wetShineLevel(for: solid.opacity))
         } else {
             surface = material(for: solid.colour, isGlossy: isGlossy)
         }
@@ -347,13 +354,16 @@ private final class CameraStage {
         return made
     }
 
-    /// A see-through colour as glossy as a spill, for the wet floor.
-    private func wetMaterial(for colour: SceneColour, opacity: Double) -> PhysicallyBasedMaterial {
+    /// A see-through colour as glossy as a spill, for the wet floor at `level`.
+    /// Every shine is the one colour, so the level alone tells them apart.
+    private func wetMaterial(for colour: SceneColour, level: Int) -> PhysicallyBasedMaterial {
+        if let made = wetMaterials[level] { return made }
         var made = PhysicallyBasedMaterial()
         made.baseColor = .init(tint: uiColour(colour))
         made.roughness = .init(scale: Self.glossyRoughness)
         made.metallic = .init(scale: 0)
-        made.blending = .transparent(opacity: .init(scale: Float(opacity)))
+        made.blending = .transparent(opacity: .init(scale: Float(CameraScene.wetShineOpacity(atLevel: level))))
+        wetMaterials[level] = made
         return made
     }
 
