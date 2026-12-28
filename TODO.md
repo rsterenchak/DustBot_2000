@@ -766,7 +766,7 @@
   - Unattended: yes
   <!-- id: 3269982b-a114-43e2-bff0-45529592da8b -->
 
-- [ ] **[HIGH]** Fix the frame rate dropping more and more as a clean goes on
+- [x] **[HIGH]** Fix the frame rate dropping more and more as a clean goes on — Completed: 2026-12-28
   - Type: bug
   - Description: On a phone the game skips frames, and it gets choppier the longer a clean runs. Reading the code points at three causes, none of them measured. First, `MiniMapArt.draw` in `CameraControls.swift` and `MapArt.drawCleaned` in `MapView.swift` build a new path with one square for every cleaned cell each time they redraw, which is every time the robot moves, so the work grows with the cleaned floor: up to about 3,100 cells at home and 7,150 in the warehouse and the garage. Second, `CameraStage.update` in `CameraView.swift` makes a new material for each wet patch on every frame, up to about 30 at once. Third, `runWorld()` in `ContentView.swift` moves the robot after a 16 ms sleep, out of step with the screen, so some frames show no movement or two moves at once, and the Camera view is updated once for the move and again for the frame. Make each frame cost about the same from the start of a clean to its end. Nothing should look, sound or drive differently.
   - Behavior:
