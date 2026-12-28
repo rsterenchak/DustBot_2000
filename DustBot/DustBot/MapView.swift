@@ -372,7 +372,8 @@ private struct MapScene {
 
 /// Draws the home from above in home points, as in docs/mockups/map-view.html:
 /// floors, the rug, mess, the cleaned band, furniture, walls, the trail home,
-/// the dock, the waiting parcel, the route and its ring, and the robot on top. Closed rooms are drawn as
+/// the dock's charging pad, the waiting parcel, the route and its ring, the robot,
+/// and the dock's tower over the back of a parked one. Closed rooms are drawn as
 /// `ClosedRoomArt` describes. Home again borrows it to draw one room on its
 /// own, and the whole home with a room joining it.
 enum MapArt {
@@ -406,7 +407,8 @@ enum MapArt {
         }
         context.fill(TrailDots.path(for: scene.trail.map { point($0) }, radius: TrailDots.mapRadius),
                      with: .color(Color.accentTeal.opacity(TrailDots.opacity)))
-        drawDock(at: scene.plan.dockPosition, in: context)
+        let dock = dockFrame(at: scene.plan.dockPosition)
+        DockTopArt.drawPad(in: dock, in: context)
         if let dockPulse {
             let radius = DockPulse.mapRadius(at: dockPulse)
             context.stroke(circle(DockPulse.mapCentre(of: scene.plan), radius),
@@ -422,6 +424,7 @@ enum MapArt {
         }
         drawRobot(at: scene.robot, heading: scene.heading, colour: scene.colour, binFill: scene.binFill,
                   in: context)
+        DockTopArt.drawTower(in: dock, in: context)
     }
 
     /// Draws one room of `plan` by itself, open, with its furniture and a
@@ -484,7 +487,7 @@ enum MapArt {
                 ClosedRoomArt.drawDoor(from: start, to: end, width: 6, of: plan.place, in: door)
             }
         }
-        drawDock(at: plan.dockPosition, in: context)
+        DockTopArt.draw(in: dockFrame(at: plan.dockPosition), in: context)
         if let room, flash > 0 {
             context.stroke(Path(rect(room.frame).insetBy(dx: 5, dy: 5)),
                            with: .color(Color.accentTeal.opacity(min(1, flash))), lineWidth: 10)
@@ -935,11 +938,10 @@ enum MapArt {
         }
     }
 
-    /// The dock against the wall behind where the robot parks.
-    private static func drawDock(at position: HomePoint, in context: GraphicsContext) {
-        let dock = CGRect(x: position.x - 16, y: position.y - 23, width: DockPulse.mapDockSize.x,
-                          height: DockPulse.mapDockSize.y)
-        DockTopArt.draw(in: dock, in: context)
+    /// Where the dock is drawn, in home points: against the wall behind
+    /// `position`, where the robot parks.
+    static func dockFrame(at position: HomePoint) -> CGRect {
+        CGRect(x: position.x - 16, y: position.y - 23, width: DockPulse.mapDockSize.x, height: DockPulse.mapDockSize.y)
     }
 
     // MARK: The route and the robot
@@ -963,6 +965,8 @@ enum MapArt {
         context.stroke(inner, with: .color(.accentTeal), lineWidth: 5)
     }
 
+    /// How far the robot's body is drawn from its centre, in home points.
+    static let bodyRadius = 19.0
     /// The size of the dust bin's window on the robot's lid, in home points.
     static let binWindowSize = HomePoint(x: 16, y: 12)
     /// How far the robot's bumper is drawn from its centre, and how thick.
@@ -978,12 +982,13 @@ enum MapArt {
         let centre = point(position)
         context.fill(circle(CGPoint(x: centre.x, y: centre.y + 4), 20),
                      with: .color(Color(red: 32 / 255, green: 38 / 255, blue: 46 / 255).opacity(0.25)))
-        let body = circle(centre, 19)
+        let body = circle(centre, bodyRadius)
         context.fill(body, with: .linearGradient(
             Gradient(colors: [colour.shell.light, colour.shell.dark]),
-            startPoint: CGPoint(x: centre.x, y: centre.y - 19), endPoint: CGPoint(x: centre.x, y: centre.y + 19)
+            startPoint: CGPoint(x: centre.x, y: centre.y - bodyRadius),
+            endPoint: CGPoint(x: centre.x, y: centre.y + bodyRadius)
         ))
-        context.stroke(body, with: .color(Color(hex: 0x9AA5B1)), lineWidth: 2.5)
+        context.stroke(body, with: .color(Color(hex: CameraScene.fromAboveOutlineHex)), lineWidth: 2.5)
         var bumper = Path()
         bumper.addArc(center: centre, radius: bumperRadius,
                       startAngle: .radians(heading - 0.95), endAngle: .radians(heading + 0.95), clockwise: false)

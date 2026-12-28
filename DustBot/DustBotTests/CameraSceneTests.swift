@@ -1352,9 +1352,10 @@ struct DockSceneTests {
         #expect(abs(dock.tower.minY - frame.minY) < slack && abs(dock.tower.maxY - frame.maxY) < slack)
         #expect(abs(dock.tower.maxX - dock.pad.minX) < slack)
         #expect(abs(dock.tower.width - frame.width * 0.4) < slack)
-        #expect(dock.wallEdge.minX == dock.tower.minX && dock.wallEdge.width < dock.tower.width / 4)
         #expect(abs(dock.light.maxX - dock.tower.maxX) < slack)
-        #expect(dock.light.minX > dock.wallEdge.maxX)
+        #expect(abs(dock.light.width - frame.width * 0.12) < slack)
+        #expect(dock.light.minX > dock.tower.minX)
+        #expect(dock.light.minY > dock.tower.minY && dock.light.maxY < dock.tower.maxY)
 
         #expect(dock.contacts.count == 2)
         #expect(dock.contacts.allSatisfy { dock.pad.contains($0) })
@@ -1363,6 +1364,27 @@ struct DockSceneTests {
         for part in [dock.tower.midY, dock.pad.midY, dock.light.midY, middle] {
             #expect(abs(part - frame.midY) < slack)
         }
+    }
+
+    @Test(arguments: Place.allCases)
+    func onTheMapTheTowerCoversTheParkedRobotsBackButNotItsBin(place: Place) {
+        let plan = place.plan
+        let robot = plan.dockPosition
+        // The Map draws the dock with the wall on its left, so the robot has
+        // to park facing right.
+        #expect(plan.dockHeading == 0)
+        let dock = DockFromAbove(in: MapArt.dockFrame(at: robot))
+
+        let robotBack = robot.x - MapArt.bodyRadius
+        #expect(dock.tower.maxX > robotBack + 5)
+        #expect(dock.tower.minY < robot.y - MapArt.bodyRadius && dock.tower.maxY > robot.y + MapArt.bodyRadius)
+
+        let wallLine = robot.x - DockShape.parkedOut
+        #expect(dock.light.minX > wallLine && dock.light.minX > robotBack)
+        #expect(abs(dock.light.midY - robot.y) < 1e-9)
+
+        let binBack = robot.x - MapArt.binWindowSize.x / 2
+        #expect(dock.tower.maxX - binBack <= 1)
     }
 }
 
