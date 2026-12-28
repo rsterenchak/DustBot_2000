@@ -749,7 +749,7 @@
   - Unattended: yes
   <!-- id: 849e1839-7124-4610-b48f-619c17f24728 -->
 
-- [ ] **[MEDIUM]** Fix the dock not reading as a white tower from above
+- [x] **[MEDIUM]** Fix the dock not reading as a white tower from above — Completed: 2026-12-28
   - Type: bug
   - Description: From above, the dock is drawn as a graphite lid with only a thin white edge along the wall (`DockTopArt` in `DockView.swift`), so it reads as a dark block, not the white tower the Camera view shows. On the Map the parked robot is also drawn over it (`MapArt.draw` draws the dock before the robot) and hides nearly all of it, though in the Camera view the robot's back is tucked under the tower. Draw the tower white from above, and on the Map draw it on top of the robot.
   - Behavior:

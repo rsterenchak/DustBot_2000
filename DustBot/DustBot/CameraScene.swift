@@ -484,6 +484,9 @@ enum CameraScene {
     static let dockOpeningHex: UInt32 = 0x14171B
     static let dockTowerHex: UInt32 = 0xF4F5F7
     static let dockDoorLineHex: UInt32 = 0xC4C9CF
+    /// The grey line round the dock's tower and round the Map view's robot when
+    /// they are drawn from above, as 0xRRGGBB, so white shows on a pale floor.
+    static let fromAboveOutlineHex: UInt32 = 0x9AA5B1
 
     private enum Colours {
         static let wall = SceneColour(hex: 0xE6E3DE)
@@ -1492,24 +1495,21 @@ enum DockShape {
 }
 
 /// Where each part of the dock is in a picture of it from above, with the wall
-/// along the picture's left edge. The tower is drawn deeper than it is, so its
-/// lid and the pad both show at any size.
+/// along the picture's left edge. The tower is drawn deeper than it is, so it
+/// and the pad both show at any size.
 struct DockFromAbove: Equatable {
     /// The top of the tower, from the wall out.
     let tower: CGRect
-    /// The thin white edge of the tower along the wall. The lid is the rest.
-    let wallEdge: CGRect
     /// The teal light, at the tower's front edge.
     let light: CGRect
     /// The part of the charging pad in front of the tower.
     let pad: CGRect
     let contacts: [CGRect]
 
-    /// How much of the picture's depth the tower takes, how much its white
-    /// edge does, and how much its light does.
+    /// How much of the picture's depth the tower takes, and how much its
+    /// light does.
     private static let towerShare = 0.4
-    private static let edgeShare = 0.07
-    private static let lightShare = 0.09
+    private static let lightShare = 0.12
 
     init(in frame: CGRect) {
         let front = frame.minX + frame.width * Self.towerShare
@@ -1524,7 +1524,6 @@ struct DockFromAbove: Equatable {
         }
 
         tower = strip(from: frame.minX, to: front, width: DockShape.towerWidth)
-        wallEdge = strip(from: frame.minX, to: frame.minX + frame.width * Self.edgeShare, width: DockShape.towerWidth)
         light = strip(from: front - frame.width * Self.lightShare, to: front, width: DockShape.lightWidth)
         pad = strip(from: front, to: frame.maxX, width: DockShape.padWidth)
         contacts = DockShape.contactsAcross.map { across in
