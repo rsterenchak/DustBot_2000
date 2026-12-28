@@ -765,3 +765,18 @@
   - File: `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/MapView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
   <!-- id: 3269982b-a114-43e2-bff0-45529592da8b -->
+
+- [ ] **[HIGH]** Fix the frame rate dropping more and more as a clean goes on
+  - Type: bug
+  - Description: On a phone the game skips frames, and it gets choppier the longer a clean runs. Reading the code points at three causes, none of them measured. First, `MiniMapArt.draw` in `CameraControls.swift` and `MapArt.drawCleaned` in `MapView.swift` build a new path with one square for every cleaned cell each time they redraw, which is every time the robot moves, so the work grows with the cleaned floor: up to about 3,100 cells at home and 7,150 in the warehouse and the garage. Second, `CameraStage.update` in `CameraView.swift` makes a new material for each wet patch on every frame, up to about 30 at once. Third, `runWorld()` in `ContentView.swift` moves the robot after a 16 ms sleep, out of step with the screen, so some frames show no movement or two moves at once, and the Camera view is updated once for the move and again for the frame. Make each frame cost about the same from the start of a clean to its end. Nothing should look, sound or drive differently.
+  - Behavior:
+    1. The cleaned floor: `HomeWorld` also keeps it as runs, each a row and an unbroken range of cleaned columns, brought up to date as cells are cleaned and never worked out again from the whole set. In a row no two runs touch or overlap. A cell that is already clean changes nothing, neither the set nor the runs.
+    2. The mini map and the Map draw one rectangle for each run instead of one for each cell. The sparkles on the Map stay on the same cells as today.
+    3. The wet shine: its strength is rounded to one of 24 even levels from dry to wettest. The material for each level is made once and shared, and a patch gets another one only when its level changes. The shine fades over the same 6 seconds.
+    4. The robot moves once for each frame the screen shows, driven by a `CADisplayLink` in place of the sleep, and still by however long really passed. The link stops when the clean ends or its task is cancelled. Pausing, and the rule that a tick longer than `HomeWorld.longestTick` changes nothing, work as today.
+  - Implementation notes: keep `cleanedCells` and `isCleaned` as they are for everything else that reads them. Leave `CameraScene.wetShines` as it is and put the rounding in a small function beside it, so it can be tested without a screen. Put the display link in a small class in `ContentView.swift`, not a new file.
+  - Tests: in `HomeWorldTests.swift`, for all three places, after auto clean has driven a whole clean: the runs cover exactly `cleanedCells`, no two in a row touch or overlap, and there are far fewer runs than cells. Driving again over floor that is already clean leaves both unchanged. In `CameraSceneTests.swift`: a patch drying from wet to dry goes through at most 24 levels, never gets stronger, and is never more than one level from its exact strength. Every existing test must pass unchanged. Do not render the app during the run.
+  - Out of scope: how anything looks, the lights and shadows, the number of parts in the 3D rooms, the robot's speed and routes, sounds, vibration, and anything saved.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBot/MapView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
+  - Unattended: yes
+  <!-- id: f316a17d-944f-4955-b917-73e10fadb6da -->
