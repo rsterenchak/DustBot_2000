@@ -748,3 +748,20 @@
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/MapView.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
   <!-- id: 849e1839-7124-4610-b48f-619c17f24728 -->
+
+- [ ] **[MEDIUM]** Fix the dock not reading as a white tower from above
+  - Type: bug
+  - Description: From above, the dock is drawn as a graphite lid with only a thin white edge along the wall (`DockTopArt` in `DockView.swift`), so it reads as a dark block, not the white tower the Camera view shows. On the Map the parked robot is also drawn over it (`MapArt.draw` draws the dock before the robot) and hides nearly all of it, though in the Camera view the robot's back is tucked under the tower. Draw the tower white from above, and on the Map draw it on top of the robot.
+  - Behavior:
+    1. The tower from above: fill all of it in `CameraScene.dockTowerHex` instead of graphite, with the same rounded front corners, and outline it with one thin line in `0x9AA5B1`, the grey already around the robot on the Map, so white still shows on the Dock screen's pale background and on pale floors. The separate white wall edge goes.
+    2. The teal light stays at the middle of the tower's front edge and gets a little deeper, 12% of the picture's depth instead of 9%, so it can be seen at the Map's size.
+    3. The charging pad and its two gold contacts do not change. The tower's soft shadow still falls just in front of it.
+    4. On the Map: draw the pad where the dock is drawn today, under the route and the robot, and draw the tower, its shadow and its light after the robot. A parked robot then has its back under the tower with the teal light showing, and a robot driving through that spot passes under it, as in the Camera view. The parked robot still covers the contacts, as it would in real life.
+    5. The Dock screen, Home again and the pause screen's button share this drawing, so they get the white tower too. There the robot stays in front, where it is today. The small plans of each place get it as well.
+    6. The dock keeps its size and place everywhere, and the teal ring round it while the way home shows does not change.
+  - Implementation notes: split `DockTopArt.draw` into one step for the pad and one for the tower, with `draw` doing both for every picture that has no robot in between. `DockFromAbove` places the parts, so change its light there and drop `wallEdge`. Keep the outline's colour in one place.
+  - Tests: in `CameraSceneTests.swift`, update `fromAboveTheTowerIsAlongTheWallWithThePadInFrontOfIt` for the missing wall edge and the deeper light, which must stay inside the tower. Add one for all three places: with the dock's picture where the Map draws it, the tower reaches over the back of the robot parked at `dockPosition`, its light is on the robot's side of the wall line, and it covers no more than 1 home point of the bin window on the robot's lid. Every other existing test must pass unchanged. Do not render the app during the run.
+  - Out of scope: the Camera view's 3D dock, `HomeWorld.swift`, the mini map's small square, where the robot parks, sounds, and anything saved.
+  - File: `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/MapView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
+  - Unattended: yes
+  <!-- id: 3269982b-a114-43e2-bff0-45529592da8b -->
