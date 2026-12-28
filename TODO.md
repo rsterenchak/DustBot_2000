@@ -732,7 +732,7 @@
   - Unattended: yes
   <!-- id: eafd2f49-8aba-4ca1-bf64-5a56a2a1a552 -->
 
-- [ ] **[MEDIUM]** Make the robot's dock look like a real self-emptying tower
+- [x] **[MEDIUM]** Make the robot's dock look like a real self-emptying tower — Completed: 2026-12-27
   - Type: feature
   - Description: In the Camera view the dock is one low black block with a white top (`dock(for:)` in `CameraScene.swift`), and from above it is a plain rounded rectangle. Replace it with a self-emptying dock: a dark charging pad on the floor with two gold contacts, and a white tower against the wall that the back of the robot tucks under when it parks. Draw the same dock from above in the Map view, on the Dock screen and everywhere else `DockArt` is used. Only its look changes. The robot parks, turns and backs in exactly as today, and the dock still isn't something it bumps into.
   - Behavior: sizes are in home points, measured out from the middle of the wall behind the dock along `dockHeading` (the robot parks with its centre 24 out) and across it from the dock's middle.

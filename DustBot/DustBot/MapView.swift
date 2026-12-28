@@ -935,13 +935,11 @@ enum MapArt {
         }
     }
 
-    /// The graphite dock against the wall behind where the robot parks, with
-    /// its teal power light.
+    /// The dock against the wall behind where the robot parks.
     private static func drawDock(at position: HomePoint, in context: GraphicsContext) {
         let dock = CGRect(x: position.x - 16, y: position.y - 23, width: DockPulse.mapDockSize.x,
                           height: DockPulse.mapDockSize.y)
-        context.fill(Path(roundedRect: dock, cornerRadius: 6), with: .color(Color(hex: 0x1E2227)))
-        context.fill(circle(CGPoint(x: dock.midX, y: dock.midY), 4), with: .color(Color(hex: 0x7FD1C4)))
+        DockTopArt.draw(in: dock, in: context)
     }
 
     // MARK: The route and the robot

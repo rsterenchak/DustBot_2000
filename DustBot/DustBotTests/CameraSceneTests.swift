@@ -3,6 +3,7 @@
 //  DustBotTests
 //
 
+import CoreGraphics
 import Foundation
 import Testing
 @testable import DustBot
@@ -645,9 +646,16 @@ struct CameraSceneTests {
 
     @Test func theDockSitsAtTheDockPosition() {
         let dock = CameraScene.solids(for: plan).filter { $0.kind == .dock }
-        #expect(!dock.isEmpty)
-        #expect(dock.allSatisfy { $0.floorDistance(to: plan.dockPosition) == 0 })
-        #expect(dock.allSatisfy { $0.top < CameraScene.cameraHeight - CameraScene.nearReach })
+        // The parked robot stands over the middle of the charging pad, which
+        // stays far below the view from its eye.
+        let pad = dock.filter { $0.top <= 1.4 }
+        #expect(pad.contains { $0.floorDistance(to: plan.dockPosition) == 0 })
+        #expect(pad.allSatisfy { $0.top < CameraScene.cameraHeight - CameraScene.nearReach })
+        // The tower stands behind the robot's centre.
+        let tower = dock.filter { $0.top > 1.4 }
+        #expect(!tower.isEmpty)
+        let out = HomePoint(angle: plan.dockHeading)
+        #expect(tower.flatMap(\.floorCorners).allSatisfy { ($0 - plan.dockPosition).dot(out) < -9 })
     }
 
     @Test func thereIsOneCrumbClusterPerMess() {
@@ -1065,10 +1073,17 @@ struct RobotBodyTests {
         }
     }
 
-    @Test func theBodyShowsOnTopOfTheDockButNotInTheRobotsEye() {
+    @Test func theBodyShowsOnTopOfTheDocksPadButNotInTheRobotsEye() {
+        let plan = FloorPlan.standard
         let solids = CameraScene.robot(.round, colour: .teal, at: .zero, heading: 0)
-        let dockTop = CameraScene.solids(for: .standard).filter { $0.kind == .dock }.map(\.top).max() ?? 0
-        #expect(solids.contains { $0.top > dockTop && $0.size.x > HomeWorld.robotRadius })
+        let dock = CameraScene.solids(for: plan).filter { $0.kind == .dock }
+        let padTop = dock.map(\.top).filter { $0 <= 1.4 }.max() ?? 0
+        #expect(padTop > 0)
+        #expect(solids.allSatisfy { $0.bottom > padTop })
+        // Everything higher stands behind the parked robot's centre.
+        let out = HomePoint(angle: plan.dockHeading)
+        #expect(dock.filter { $0.top > padTop }.flatMap(\.floorCorners)
+            .allSatisfy { ($0 - plan.dockPosition).dot(out) < 0 })
         // The lowest the nearest drawn slice reaches from the robot's eye, on
         // a screen no taller than it is wide.
         let slice = CameraScene.nearDistance * tan(CameraScene.horizontalFieldOfView * .pi / 360)
@@ -1078,6 +1093,275 @@ struct RobotBodyTests {
     @Test func theHomeItselfHasNoRobotInIt() {
         for place in Place.allCases {
             #expect(!CameraScene.solids(for: place.plan).contains { $0.kind == .robotBody || $0.kind == .robotLight })
+        }
+    }
+}
+
+/// The self-emptying dock: a charging pad, and a tower that the back of the
+/// parked robot fits under.
+@MainActor
+struct DockSceneTests {
+
+    private func dock(in plan: FloorPlan) -> [SceneSolid] {
+        CameraScene.solids(for: plan).filter { $0.kind == .dock || $0.kind == .dockLight }
+    }
+
+    /// The charging pad, its grip lines and its contacts, all below the
+    /// underside of the robot.
+    private func pad(in plan: FloorPlan) -> [SceneSolid] { dock(in: plan).filter { $0.top <= 1.4 } }
+
+    /// Everything but the pad: the tower, its opening and its legs.
+    private func tower(in plan: FloorPlan) -> [SceneSolid] { dock(in: plan).filter { $0.top > 1.4 } }
+
+    private func solids(_ hex: UInt32, in solids: [SceneSolid]) -> [SceneSolid] {
+        solids.filter { $0.colour == SceneColour(hex: hex) }
+    }
+
+    /// The stretch of floor `solids` cover: how far out from the middle of the
+    /// wall behind the dock, and how far to either side of it.
+    private func floor(under solids: [SceneSolid], in plan: FloorPlan) -> (out: ClosedRange<Double>, across: ClosedRange<Double>) {
+        let ahead = HomePoint(angle: plan.dockHeading), right = HomePoint(angle: plan.dockHeading + .pi / 2)
+        let corners = solids.flatMap(\.floorCorners).map { $0 - (plan.dockPosition - ahead * 24) }
+        let out = corners.map { $0.dot(ahead) }, across = corners.map { $0.dot(right) }
+        return ((out.min() ?? 0)...(out.max() ?? 0), (across.min() ?? 0)...(across.max() ?? 0))
+    }
+
+    private func isClose(_ a: ClosedRange<Double>, _ b: ClosedRange<Double>) -> Bool {
+        abs(a.lowerBound - b.lowerBound) < 1e-9 && abs(a.upperBound - b.upperBound) < 1e-9
+    }
+
+    /// How far `camera` is from the nearest of `solids`, up and down as well
+    /// as across the floor.
+    private func distance(from camera: ScenePoint, to solids: [SceneSolid]) -> Double {
+        solids.map { solid in
+            let up = max(solid.bottom - camera.y, camera.y - solid.top, 0)
+            return HomePoint(x: solid.floorDistance(to: camera.onMap), y: up).length
+        }.min() ?? .infinity
+    }
+
+    /// Everywhere near the dock the robot's centre can be, right down to the
+    /// wall.
+    private func spotsNearTheDock(in plan: FloorPlan, spacing: Double) -> [HomePoint] {
+        let world = HomeWorld(plan: plan)
+        let radius = HomeWorld.robotRadius
+        return stride(from: radius, through: 160, by: spacing).flatMap { x in
+            stride(from: plan.dockPosition.y - 120, through: plan.size.y - radius, by: spacing).map { HomePoint(x: x, y: $0) }
+        }.filter { !world.isBlocked(at: $0) }
+    }
+
+    // MARK: - Its parts
+
+    @Test(arguments: Place.allCases)
+    func thePadIsALowGraphiteRectangleCentredWhereTheRobotBacksOn(place: Place) {
+        let plan = place.plan
+        let base = solids(0x2A2F36, in: pad(in: plan))
+        let floor = floor(under: base, in: plan)
+        #expect(isClose(floor.out, 5.5...32.5))
+        #expect(isClose(floor.across, -21...21))
+        #expect(base.allSatisfy { $0.bottom == 0 && abs($0.top - 1.2) < 1e-9 })
+        #expect(base.filter { $0.shape == .cylinder }.count == 4)
+
+        // The glow stays centred on the pad and shows all the way round it.
+        let glow = CameraScene.dockGlow(for: plan)
+        let middle = plan.dockPosition - HomePoint(angle: plan.dockHeading) * 5
+        #expect(glow.centre.onMap.distance(to: middle) < 1e-9)
+        #expect(glow.size.x == 60 && glow.size.z == 60)
+        #expect(base.flatMap(\.floorCorners).allSatisfy { $0.distance(to: middle) < 30 })
+    }
+
+    @Test func twoGoldContactsAndFourGripLinesLieOnThePadClearOfTheRobot() {
+        let plan = FloorPlan.standard
+        let contacts = solids(0xC9A24B, in: pad(in: plan)), grips = solids(0x464D56, in: pad(in: plan))
+        #expect(contacts.count == 2)
+        #expect(grips.count == 4)
+        #expect(contacts.allSatisfy { $0.size.x == 9 && $0.size.z == 3 })
+        // Side by side, with the middle of the parked robot between them.
+        let under = floor(under: contacts, in: plan)
+        #expect(isClose(under.out, 19.5...28.5))
+        #expect(abs(under.across.lowerBound + under.across.upperBound) < 1e-9)
+        #expect(contacts[0].centre.onMap.distance(to: contacts[1].centre.onMap) > 3)
+        for grip in grips {
+            let across = floor(under: [grip], in: plan).across
+            #expect(across.lowerBound > under.across.upperBound || across.upperBound < under.across.lowerBound)
+        }
+        let robotBottom = CameraScene.robot(.round, colour: .teal, at: .zero, heading: 0).map(\.bottom).min() ?? 0
+        for solid in contacts + grips {
+            #expect(abs(solid.bottom - 1.2) < 1e-9)
+            #expect(solid.top > 1.2 && solid.top < robotBottom)
+        }
+        #expect(isClose(floor(under: pad(in: plan), in: plan).out, 5.5...32.5))
+        #expect(isClose(floor(under: pad(in: plan), in: plan).across, -21...21))
+    }
+
+    @Test func theTowerStandsOnTwoLegsOverADarkOpening() {
+        let plan = FloorPlan.standard
+        let tower = tower(in: plan)
+        let panel = solids(0x14171B, in: tower)
+        #expect(panel.count == 1)
+        #expect(isClose(floor(under: panel, in: plan).out, 5.5...7.5))
+        #expect(panel.allSatisfy { $0.bottom == 0 && $0.top == 21 })
+
+        let white = solids(0xF4F5F7, in: tower)
+        let legs = white.filter { $0.bottom == 0 }
+        #expect(legs.count == 2)
+        for leg in legs {
+            let floor = floor(under: [leg], in: plan)
+            #expect(isClose(floor.out, 5.5...10))
+            #expect(isClose(floor.across, 19...23) || isClose(floor.across, -23 ... -19))
+            #expect(leg.top == 21)
+        }
+
+        let body = white.filter { $0.bottom > 0 }, lid = solids(0x2A2F36, in: tower)
+        for part in [body, lid] {
+            #expect(isClose(floor(under: part, in: plan).out, 5.5...14))
+            #expect(isClose(floor(under: part, in: plan).across, -23...23))
+            #expect(part.filter { $0.shape == .cylinder }.count == 2)
+        }
+        #expect(body.allSatisfy { $0.bottom == 21 && $0.top == 46 })
+        #expect(lid.allSatisfy { $0.bottom == 46 && $0.top == 49 })
+    }
+
+    @Test func theTealLightIsOnTheTowersFrontUnderTheBinDoorsLine() throws {
+        let plan = FloorPlan.standard
+        let lights = dock(in: plan).filter { $0.kind == .dockLight }
+        #expect(lights.count == 1)
+        let light = try #require(lights.first)
+        #expect(light.colour == SceneColour(hex: Palette.accentTealHex))
+        #expect(light.size.z == 14)
+        let line = try #require(solids(CameraScene.dockDoorLineHex, in: tower(in: plan)).first)
+        #expect(line.size.y < 1)
+        #expect(line.bottom > light.top)
+        for part in [light, line] {
+            let floor = floor(under: [part], in: plan)
+            #expect(floor.out.lowerBound > 14 - 1e-9 && floor.out.upperBound < 15)
+            #expect(abs(floor.across.lowerBound + floor.across.upperBound) < 1e-9)
+            #expect(part.bottom > 21 && part.top < 46)
+        }
+    }
+
+    @Test func theDockIsTheSameInEveryPlace() {
+        let home = FloorPlan.standard
+        for place in Place.allCases {
+            let here = dock(in: place.plan)
+            #expect(here.count == dock(in: home).count)
+            for (a, b) in zip(here, dock(in: home)) {
+                #expect(a.kind == b.kind && a.shape == b.shape && a.colour == b.colour && a.yaw == b.yaw)
+                #expect(a.size == b.size && a.centre.y == b.centre.y)
+                let offset = (a.centre.onMap - place.plan.dockPosition) - (b.centre.onMap - home.dockPosition)
+                #expect(offset.length < 1e-9)
+            }
+        }
+    }
+
+    // MARK: - What is round it
+
+    @Test(arguments: Place.allCases)
+    func noPartReachesIntoAWallOrAnythingElse(place: Place) {
+        let plan = place.plan
+        let around = CameraScene.solids(for: plan).filter {
+            switch $0.kind {
+            case .wall, .skirting, .door, .doorFrame, .furniture: true
+            default: false
+            }
+        } + CameraScene.parcel(at: plan.parcelPosition).filter { $0.kind == .parcel }
+        #expect(around.contains { $0.kind == .wall } && around.contains { $0.kind == .skirting })
+        /// How far two solids reach into each other, 0 or less when they only
+        /// touch. Every one of these stands square to the map.
+        func overlap(_ a: SceneSolid, _ b: SceneSolid) -> Double {
+            func shared(_ side: KeyPath<HomePoint, Double>) -> Double {
+                let p = a.floorCorners.map { $0[keyPath: side] }, q = b.floorCorners.map { $0[keyPath: side] }
+                return min(p.max()!, q.max()!) - max(p.min()!, q.min()!)
+            }
+            return min(shared(\.x), shared(\.y), min(a.top, b.top) - max(a.bottom, b.bottom))
+        }
+        for part in dock(in: plan) {
+            for solid in around {
+                #expect(overlap(part, solid) < 1e-9, "the dock reaches into \(solid.kind)")
+            }
+        }
+    }
+
+    @Test(arguments: Place.allCases, BodyShape.allCases)
+    func theParkedRobotTucksUnderTheTowerWithoutTouchingIt(place: Place, shape: BodyShape) {
+        let plan = place.plan
+        let robot = CameraScene.robot(shape, colour: .teal, at: plan.dockPosition, heading: plan.dockHeading)
+        for part in robot {
+            let body = floor(under: [part], in: plan)
+            for solid in tower(in: plan) {
+                let other = floor(under: [solid], in: plan)
+                let isClear = part.top < solid.bottom || part.bottom > solid.top
+                    || !body.out.overlaps(other.out) || !body.across.overlaps(other.across)
+                #expect(isClear, "the \(shape) robot touches the tower")
+            }
+            #expect(part.bottom > (pad(in: plan).map(\.top).max() ?? 0))
+        }
+        #expect(floor(under: robot, in: plan).out.lowerBound < 14)
+    }
+
+    // MARK: - The cameras
+
+    @Test(arguments: Place.allCases)
+    func theRobotsEyeNeverReachesIntoTheTower(place: Place) {
+        let plan = place.plan
+        let tower = tower(in: plan)
+        let spots = spotsNearTheDock(in: plan, spacing: 2)
+        #expect(spots.count > 1000)
+        // Right up against the wall in front of the dock too.
+        #expect(spots.contains { $0.x == HomeWorld.robotRadius && abs($0.y - plan.dockPosition.y) <= 2 })
+        let nearest = spots.map { spot in
+            distance(from: CameraScene.cameraPose(robot: spot, heading: 0).position, to: tower)
+        }.min() ?? 0
+        #expect(nearest >= CameraScene.nearReach)
+    }
+
+    @Test(arguments: Place.allCases)
+    func theFollowCameraNeverReachesIntoTheTower(place: Place) {
+        let plan = place.plan
+        let tower = tower(in: plan)
+        let headings = (0..<8).map { Double($0) * .pi / 4 }
+        let spots = spotsNearTheDock(in: plan, spacing: 8) + [plan.dockPosition]
+        let nearest = spots.flatMap { spot in
+            headings.map { heading in
+                distance(from: CameraScene.cameraPose(robot: spot, heading: heading, glide: 1, in: plan).position, to: tower)
+            }
+        }.min() ?? 0
+        #expect(nearest >= CameraScene.nearReach)
+    }
+
+    @Test(arguments: Place.allCases)
+    func theGlideOutOfTheParkedRobotsEyeClearsTheTower(place: Place) {
+        let plan = place.plan
+        let tower = tower(in: plan)
+        for step in 0...200 {
+            let camera = CameraScene.cameraPose(robot: plan.dockPosition, heading: plan.dockHeading,
+                                                glide: Double(step) / 200, in: plan).position
+            #expect(distance(from: camera, to: tower) >= CameraScene.nearReach, "\(step) of 200 of the way out")
+        }
+    }
+
+    // MARK: - From above
+
+    /// The Map view's dock, the Dock screen's and the pause screen's small one.
+    @Test(arguments: [CGRect(x: 8, y: 278, width: 22, height: 46), CGRect(x: 0, y: 0, width: 72, height: 264),
+                      CGRect(x: 0, y: 0, width: 14, height: 51)])
+    func fromAboveTheTowerIsAlongTheWallWithThePadInFrontOfIt(frame: CGRect) {
+        let dock = DockFromAbove(in: frame)
+        let slack = 1e-9
+        // The two fill the picture exactly, so the dock keeps its size.
+        #expect(abs(dock.tower.minX - frame.minX) < slack && abs(dock.pad.maxX - frame.maxX) < slack)
+        #expect(abs(dock.tower.minY - frame.minY) < slack && abs(dock.tower.maxY - frame.maxY) < slack)
+        #expect(abs(dock.tower.maxX - dock.pad.minX) < slack)
+        #expect(abs(dock.tower.width - frame.width * 0.4) < slack)
+        #expect(dock.wallEdge.minX == dock.tower.minX && dock.wallEdge.width < dock.tower.width / 4)
+        #expect(abs(dock.light.maxX - dock.tower.maxX) < slack)
+        #expect(dock.light.minX > dock.wallEdge.maxX)
+
+        #expect(dock.contacts.count == 2)
+        #expect(dock.contacts.allSatisfy { dock.pad.contains($0) })
+        #expect(!dock.contacts[0].intersects(dock.contacts[1]))
+        let middle = (dock.contacts[0].midY + dock.contacts[1].midY) / 2
+        for part in [dock.tower.midY, dock.pad.midY, dock.light.midY, middle] {
+            #expect(abs(part - frame.midY) < slack)
         }
     }
 }
