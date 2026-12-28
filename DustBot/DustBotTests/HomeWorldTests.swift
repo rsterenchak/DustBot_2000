@@ -4367,6 +4367,83 @@ struct AutoCleanTests {
     }
 }
 
+/// The cleaned floor kept as runs, which the maps draw, beside the cells it is
+/// made of.
+@MainActor
+struct CleanedRunTests {
+
+    private let frame = 1.0 / 60
+
+    /// A whole clean of `place` driven by auto clean, back on the dock.
+    private func cleaned(_ place: Place) -> HomeWorld {
+        let world = HomeWorld(plan: place.plan)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        for _ in 0..<(60 * 300) where !world.isDocked { world.tick(dt: frame) }
+        #expect(world.isDocked)
+        return world
+    }
+
+    private func cells(of run: CleanedRun) -> [FloorCell] {
+        run.columns.map { FloorCell(column: $0, row: run.row) }
+    }
+
+    @Test(arguments: Place.allCases)
+    func theRunsAreTheCleanedCellsInFarFewerPieces(place: Place) {
+        let world = cleaned(place)
+        let runs = world.cleanedRuns
+        #expect(Set(runs.flatMap(cells)) == world.cleanedCells)
+        #expect(runs.reduce(0) { $0 + $1.columns.count } == world.cleanedCells.count)
+        // In order, with at least one cell not yet clean between two in a row.
+        for (run, next) in zip(runs, runs.dropFirst()) {
+            #expect(run.row < next.row
+                || (run.row == next.row && run.columns.upperBound + 1 < next.columns.lowerBound))
+        }
+        #expect(runs.count * 4 < world.cleanedCells.count,
+                "\(runs.count) runs for \(world.cleanedCells.count) cells")
+    }
+
+    @Test(arguments: Place.allCases)
+    func drivingOverCleanFloorAgainChangesNeither(place: Place) {
+        let world = cleaned(place)
+        func driveOutOfTheDock() {
+            world.place(at: world.plan.dockPosition, heading: world.plan.dockHeading)
+            for _ in 0..<60 { world.tick(dt: frame) }
+        }
+        driveOutOfTheDock()
+        let cells = world.cleanedCells
+        let runs = world.cleanedRuns
+        driveOutOfTheDock()
+        #expect(world.robotPosition.distance(to: world.plan.dockPosition) > HomeWorld.robotRadius)
+        #expect(world.cleanedCells == cells)
+        #expect(world.cleanedRuns == runs)
+    }
+
+    @Test func aRunCoversTheFloorOfItsCells() throws {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 250), heading: 0)
+        world.tick(dt: 1)
+        let run = try #require(world.cleanedRuns.first)
+        let first = world.center(of: FloorCell(column: run.columns.lowerBound, row: run.row))
+        let last = world.center(of: FloorCell(column: run.columns.upperBound, row: run.row))
+        let half = HomeWorld.cellSize / 2
+        #expect(run.frame.minX == first.x - half && run.frame.maxX == last.x + half)
+        #expect(run.frame.minY == first.y - half && run.frame.maxY == first.y + half)
+    }
+
+    @Test(arguments: Place.allCases)
+    func theMapSparklesOnTheSameCells(place: Place) {
+        let world = cleaned(place)
+        let sparkling = world.cleanedRuns.flatMap { run in
+            MapArt.sparkleColumns(in: run).map { FloorCell(column: $0, row: run.row) }
+        }
+        let expected = world.cleanedCells.filter { ($0.column * 31 + $0.row * 17) % 41 == 0 }
+        #expect(!expected.isEmpty)
+        #expect(sparkling.count == expected.count)
+        #expect(Set(sparkling) == expected)
+    }
+}
+
 /// The wet stripe a mopping robot leaves behind it.
 @MainActor
 struct MoppingTests {
@@ -4859,5 +4936,12 @@ struct TimeAwayTests {
         world.tick(dt: 5)
         #expect(world.robotPosition.distance(to: start) > HomeWorld.driveSpeed)
         #expect(world.timeSinceLastPickUp == 5)
+    }
+
+    /// The screen's own time stands still while the phone is asleep.
+    @Test func aFrameLastsAsLongAsTheScreenSaysUnlessTheClockSaysTheAppWasAway() {
+        #expect(FrameLink.elapsed(onScreen: frame, onClock: frame + 0.004) == frame)
+        #expect(FrameLink.elapsed(onScreen: 0.5, onClock: 0.5) == 0.5)
+        #expect(FrameLink.elapsed(onScreen: frame, onClock: timeAway) == timeAway)
     }
 }

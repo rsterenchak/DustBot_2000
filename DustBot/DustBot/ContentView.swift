@@ -5,6 +5,7 @@
 //  Created by Robert Sterenchak on 12/17/26.
 //
 
+import QuartzCore
 import SwiftUI
 
 /// Shows whichever screen the game flow is on.
@@ -251,19 +252,65 @@ struct ContentView: View {
         flow.finishClean()
     }
 
-    /// Moves the robot on about once a frame, by however long really passed,
-    /// until the clean ends and this task is cancelled. Time spent paused is
-    /// passed over, never made up afterwards.
+    /// Moves the robot on once for each frame the screen shows, by however
+    /// long really passed, until the clean ends and this task is cancelled.
+    /// Time spent paused is passed over, never made up afterwards.
     private func runWorld() async {
-        let clock = ContinuousClock()
-        var last = clock.now
+        let frames = FrameLink { dt in pause.tick(world, dt: dt) }
+        frames.start()
+        defer { frames.stop() }
+        // The link does the work; this only waits to be cancelled, which ends
+        // a sleep at once.
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(16))
-            let now = clock.now
-            let elapsed = now - last
-            last = now
-            pause.tick(world, dt: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
+            try? await Task.sleep(for: .seconds(3600))
         }
+    }
+}
+
+/// Calls back once for each frame the screen shows, in step with it, with the
+/// time since the last one.
+final class FrameLink: NSObject {
+    private let onFrame: (TimeInterval) -> Void
+    private var link: CADisplayLink?
+    /// When the last frame was, by the screen's own time and by a clock that
+    /// keeps counting while the phone is asleep.
+    private var lastShown: CFTimeInterval = 0
+    private var lastInstant = ContinuousClock.now
+
+    init(onFrame: @escaping (TimeInterval) -> Void) {
+        self.onFrame = onFrame
+    }
+
+    func start() {
+        guard link == nil else { return }
+        lastShown = CACurrentMediaTime()
+        lastInstant = .now
+        let link = CADisplayLink(target: self, selector: #selector(frameShown))
+        // The common modes, so a thumb on the screen does not hold it up.
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    /// Ends the callbacks. The display link holds on to this object until then.
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func frameShown(_ link: CADisplayLink) {
+        let now = ContinuousClock.now
+        let onClock = (now - lastInstant) / .seconds(1)
+        let onScreen = link.timestamp - lastShown
+        lastInstant = now
+        lastShown = link.timestamp
+        onFrame(Self.elapsed(onScreen: onScreen, onClock: onClock))
+    }
+
+    /// How long a frame lasted. The screen's time is even from frame to frame,
+    /// but it stands still while the phone is asleep, so time away is taken
+    /// from the clock and `HomeWorld.longestTick` can tell it from a slow frame.
+    static func elapsed(onScreen: TimeInterval, onClock: TimeInterval) -> TimeInterval {
+        onClock > HomeWorld.longestTick ? onClock : onScreen
     }
 }
 

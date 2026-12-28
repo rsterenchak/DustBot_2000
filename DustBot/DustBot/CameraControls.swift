@@ -564,7 +564,7 @@ private struct MiniMap: View {
         // Read here, in the body, so the card redraws as the robot moves.
         let robot = world.robotPosition
         let heading = world.heading
-        let cleaned = world.cleanedCells
+        let cleaned = world.cleanedRuns
         let messes = world.restingMesses
         let pickUps = world.pickUpFlights
         let hint = world.isHintShowing
@@ -611,7 +611,7 @@ private enum MiniMapArt {
     /// is, or nil when the hint is not showing, and `dockPulse` the same for
     /// the ring around the dock while the way home is shown. `trail` is the
     /// dots leading to the dock, empty unless the way home is shown.
-    static func draw(plan: FloorPlan, cleaned: Set<FloorCell>, messes: [Mess], pickUps: [PickUpFlight],
+    static func draw(plan: FloorPlan, cleaned: [CleanedRun], messes: [Mess], pickUps: [PickUpFlight],
                      pulse: Double?, dockPulse: Double?, trail: [HomePoint], parcel: HomePoint?, parcelScale: Double,
                      robot: HomePoint, heading: Double, layout: MapLayout, in context: GraphicsContext) {
         let home = layout.homeFrame
@@ -622,12 +622,12 @@ private enum MiniMapArt {
             context.fill(Path(CGRect(origin: corner, size: size)), with: .color(ClosedRoomArt.floor))
         }
 
-        let side = HomeWorld.cellSize * layout.scale
         var band = Path()
-        for cell in cleaned {
-            let corner = layout.screenPoint(for: HomePoint(x: Double(cell.column) * HomeWorld.cellSize,
-                                                           y: Double(cell.row) * HomeWorld.cellSize))
-            band.addRect(CGRect(x: corner.x, y: corner.y, width: side, height: side))
+        for run in cleaned {
+            let frame = run.frame
+            let corner = layout.screenPoint(for: HomePoint(x: frame.minX, y: frame.minY))
+            band.addRect(CGRect(x: corner.x, y: corner.y,
+                                width: frame.width * layout.scale, height: frame.height * layout.scale))
         }
         var floor = context
         floor.clip(to: Path(home))

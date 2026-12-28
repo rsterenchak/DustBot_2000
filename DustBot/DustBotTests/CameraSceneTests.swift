@@ -750,6 +750,28 @@ struct CameraSceneTests {
         #expect(zip(shines, shines.dropFirst()).allSatisfy { $0.opacity < $1.opacity })
     }
 
+    @Test func aDryingShineStepsDownThroughAFewEvenLevels() {
+        #expect(CameraScene.wetShineLevels == 24)
+        let step = CameraScene.wetShineStrength / 23
+        let frames = Int(HomeWorld.wetPatchLifetime * 60)
+        var levels: [Int] = []
+        for frame in 0...frames {
+            let exact = CameraScene.wetShineStrength * (1 - Double(frame) / Double(frames))
+            let level = CameraScene.wetShineLevel(for: exact)
+            let shown = CameraScene.wetShineOpacity(atLevel: level)
+            #expect(abs(shown - exact) <= step + tolerance)
+            if let last = levels.last {
+                #expect(level <= last)
+                #expect(shown <= CameraScene.wetShineOpacity(atLevel: last))
+            }
+            levels.append(level)
+        }
+        #expect(Set(levels).count <= 24)
+        // From as wet as it gets all the way to nothing.
+        #expect(CameraScene.wetShineOpacity(atLevel: levels[0]) == CameraScene.wetShineStrength)
+        #expect(CameraScene.wetShineOpacity(atLevel: levels[frames]) == 0)
+    }
+
     @Test func aRobotWithNoMopLeavesNoShine() {
         let world = HomeWorld()
         world.driveOff()

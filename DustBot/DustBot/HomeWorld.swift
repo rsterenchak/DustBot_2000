@@ -651,6 +651,20 @@ struct FloorCell: Hashable {
     let row: Int
 }
 
+/// An unbroken stretch of cleaned floor along one row of the floor grid, so
+/// it can be drawn as one rectangle.
+struct CleanedRun: Equatable {
+    let row: Int
+    let columns: ClosedRange<Int>
+
+    /// The floor it covers.
+    var frame: HomeRect {
+        let size = HomeWorld.cellSize
+        return HomeRect(x: Double(columns.lowerBound) * size, y: Double(row) * size,
+                        width: Double(columns.count) * size, height: size)
+    }
+}
+
 /// The fixed layout of the home: rooms, walls, furniture, the dock, where
 /// mess starts and which rooms are open. Nothing here changes while the robot
 /// cleans.
@@ -1351,6 +1365,9 @@ final class HomeWorld {
     private(set) var driving: Driving = .docked
     private(set) var messes: [Mess]
     private(set) var cleanedCells: Set<FloorCell> = []
+    /// The same floor as `cleanedCells`, in as few stretches as it takes: from
+    /// the top row down and left to right along each, no two in a row touching.
+    private(set) var cleanedRuns: [CleanedRun] = []
     /// How many messes have been caught since the clean began.
     private(set) var caughtCount = 0
     /// Mess caught in the last `pickUpDuration`, still sliding into the robot.
@@ -2105,10 +2122,47 @@ final class HomeWorld {
             for column in minColumn...maxColumn {
                 let cell = FloorCell(column: column, row: row)
                 if center(of: cell).distance(to: robotPosition) <= reach {
-                    cleanedCells.insert(cell)
+                    markCleaned(cell)
                 }
             }
         }
+    }
+
+    /// Adds `cell` to the cleaned floor: it lengthens the run beside it, joins
+    /// the two it lies between, or starts a run of its own. A cell that is
+    /// already clean changes nothing.
+    private func markCleaned(_ cell: FloorCell) {
+        guard !isCleaned(cell) else { return }
+        cleanedCells.insert(cell)
+
+        // Halve the way to the first run that lies after the cell.
+        var next = 0
+        var end = cleanedRuns.count
+        while next < end {
+            let middle = (next + end) / 2
+            let run = cleanedRuns[middle]
+            if (run.row, run.columns.lowerBound) < (cell.row, cell.column) {
+                next = middle + 1
+            } else {
+                end = middle
+            }
+        }
+
+        func run(at index: Int) -> CleanedRun? {
+            guard cleanedRuns.indices.contains(index), cleanedRuns[index].row == cell.row else { return nil }
+            return cleanedRuns[index]
+        }
+        var first = cell.column, last = cell.column
+        var touched = next..<next
+        if let before = run(at: next - 1), before.columns.upperBound == cell.column - 1 {
+            first = before.columns.lowerBound
+            touched = next - 1..<next
+        }
+        if let after = run(at: next), after.columns.lowerBound == cell.column + 1 {
+            last = after.columns.upperBound
+            touched = touched.lowerBound..<next + 1
+        }
+        cleanedRuns.replaceSubrange(touched, with: [CleanedRun(row: cell.row, columns: first...last)])
     }
 
     func isCleaned(_ cell: FloorCell) -> Bool { cleanedCells.contains(cell) }
