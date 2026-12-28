@@ -64,11 +64,11 @@ enum MapTouch {
     /// Sends the robot along a route to the touched spot. A spot the robot
     /// cannot stand on, such as the middle of the sofa, becomes the nearest
     /// floor it can reach. Returns where the robot is now heading, or nil
-    /// when there is no way there and nothing changed. A robot on its dock
-    /// stays there: its clean is over.
+    /// when there is no way there and nothing changed. A parked robot leaves
+    /// its dock for the spot; one that is off duty stays on it.
     @discardableResult
     static func send(_ world: HomeWorld, to spot: HomePoint) -> HomePoint? {
-        guard !world.isDocked, world.go(to: spot) else { return nil }
+        guard !world.isOffDuty, world.go(to: spot) else { return nil }
         return destination(in: world)
     }
 
@@ -85,16 +85,16 @@ enum MapTouch {
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
 /// cleaned floor as a pale band, with a sticky spill as a honey puddle and the
 /// prints it leaves lying over it, and the robot at the end of it, the window
-/// of its dust bin on its lid, which empties once it is back on its dock. While the
+/// of its dust bin on its lid, which empties once the clean ends on its dock. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
-/// left the home button pops in, glowing teal. While the way home is shown, the
+/// left the home button glows teal. While the way home is shown, the
 /// button's rings and a teal ring around the dock pulse together. Catching the last mess sweeps sparkles
 /// across the view, under the controls, and pops the reward parcel in beside
 /// the dock, ringed in teal.
 ///
 /// Touching a floor spot rings it in teal and the robot drives a dotted route
-/// there. Top left is the pause button, joined once no mess is left by the
-/// home button, which sends the robot back to its dock; top right, a small
+/// there. Top left are the pause button and, while the robot is off its dock,
+/// the home button, which sends it back there; top right, a small
 /// picture of the camera view goes back to steering. No text. While the clean
 /// is paused the map takes no touches.
 struct MapView: View {

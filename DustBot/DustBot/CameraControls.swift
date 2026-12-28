@@ -57,11 +57,12 @@ final class CleanPause {
 
     /// Pauses the clean of `world` and lets go of the stick, so a thumb lifted
     /// while it is paused cannot leave the robot turning. Returns whether this
-    /// press did so: false when already paused or once the robot has docked,
-    /// when the clean is over.
+    /// press did so: false when already paused or once the robot has docked
+    /// with no mess left, when the clean is over. A parked robot's clean is
+    /// still going on, so it can be paused.
     @discardableResult
     func pause(_ world: HomeWorld) -> Bool {
-        guard !isPaused, !world.isDocked else { return false }
+        guard !isPaused, !world.isOffDuty else { return false }
         world.letGo()
         isPaused = true
         return true
@@ -86,12 +87,10 @@ final class CleanPause {
 
 /// Where the pause button, the home button and the auto clean button sit at
 /// the top left of the Camera view and the Map view, measured from the row's
-/// own corner: the pause button first and the home button to its right, level
-/// with it and far enough off that its widest pulse ring stays clear of the
-/// pause button. The auto clean button, in the Camera view only, sits right
-/// beside the pause button, over the home button's place: it shows only while
-/// mess is left and the home button only once none is, so the two never show
-/// together.
+/// own corner: the pause button first, the auto clean button right beside it
+/// in the Camera view only, and the home button last. All are level, and the
+/// home button is far enough off that its widest pulse ring stays clear of the
+/// button before it. Each keeps its place while another is away.
 struct CleanButtonsLayout: Equatable {
     /// How far the row sits from the screen's edges.
     static let margin: CGFloat = 20
@@ -99,7 +98,7 @@ struct CleanButtonsLayout: Equatable {
     static let pauseDiameter: CGFloat = 44
     /// The auto clean button's width, which is also its touch area.
     static let autoDiameter: CGFloat = 44
-    /// The space left between the pause button and the widest ring.
+    /// The space left between the widest ring and the button before it.
     private static let ringGap: CGFloat = 2
     /// The space left between the pause button and the auto clean button.
     private static let autoGap: CGFloat = 10
@@ -115,7 +114,8 @@ struct CleanButtonsLayout: Equatable {
     }
 
     var homeFrame: CGRect {
-        CGRect(x: Self.pauseDiameter + Self.ringGap + ringReach, y: 0, width: homeDiameter, height: homeDiameter)
+        CGRect(x: (autoFrame ?? pauseFrame).maxX + Self.ringGap + ringReach, y: 0,
+               width: homeDiameter, height: homeDiameter)
     }
 
     /// The home button's pulse ring at its widest.
@@ -129,16 +129,16 @@ struct CleanButtonsLayout: Equatable {
     }
 
     /// The room the buttons take up, rings aside.
-    var size: CGSize { CGSize(width: max(homeFrame.maxX, autoFrame?.maxX ?? 0), height: homeDiameter) }
+    var size: CGSize { CGSize(width: homeFrame.maxX, height: homeDiameter) }
 
     /// How far past the home button's edge its rings spread.
     private var ringReach: CGFloat { homeDiameter * (HomeButtonPulse.maxScale - 1) / 2 }
 }
 
 /// The pause button, the auto clean button where `layout` has a place for it
-/// and, once no mess is left, the view's own `home` button popping in beside
-/// the pause button as the auto clean button goes. All are gone once the robot
-/// is docked.
+/// and mess is left, and the view's own `home` button. The home button is away
+/// while the robot is parked and pops in again as it leaves; all are gone once
+/// it has docked with no mess left.
 struct CleanButtons<Home: View>: View {
     let world: HomeWorld
     let layout: CleanButtonsLayout
@@ -152,13 +152,13 @@ struct CleanButtons<Home: View>: View {
         let homeFrame = layout.homeFrame
         ZStack(alignment: .topLeading) {
             ZStack {
-                if !world.isDocked {
+                if !world.isOffDuty {
                     pauseButton.transition(.opacity)
                 }
             }
             .frame(width: pauseFrame.width, height: pauseFrame.height)
             .offset(x: pauseFrame.minX, y: pauseFrame.minY)
-            .animation(.easeOut(duration: 0.2), value: world.isDocked)
+            .animation(.easeOut(duration: 0.2), value: world.isOffDuty)
 
             if let autoFrame = layout.autoFrame {
                 ZStack {
@@ -171,7 +171,6 @@ struct CleanButtons<Home: View>: View {
                 .animation(.easeOut(duration: 0.2), value: world.isAutoButtonShowing)
             }
 
-            // Last, so it pops in over the auto clean button fading out.
             ZStack {
                 if world.isHomeButtonShowing {
                     home.transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
@@ -328,12 +327,11 @@ struct PauseScreen: View {
 }
 
 /// The controls laid over the Camera view, as in docs/mockups/camera-view.html:
-/// the pause and auto clean buttons top left, the mini map top right, the thumb
-/// stick bottom left and the robot's own bumper along the bottom edge, which
-/// slides away while auto clean shows the robot from behind. Once no
-/// mess is left the auto clean button goes and the home button pops in beside
-/// the pause button, glowing teal as a hint. No text; each control has a spoken
-/// label only.
+/// the pause, auto clean and home buttons top left, the mini map top right, the
+/// thumb stick bottom left and the robot's own bumper along the bottom edge,
+/// which slides away while auto clean shows the robot from behind. Once no
+/// mess is left the auto clean button goes and the home button glows teal as a
+/// hint. No text; each control has a spoken label only.
 struct CameraControls: View {
     let world: HomeWorld
     let pause: CleanPause

@@ -1210,9 +1210,14 @@ enum DockingHold {
 /// once none is left. Taking the stick, tapping a spot or pressing the home
 /// button ends it.
 ///
+/// Sent home with mess left, the robot parks on its dock and waits there with
+/// everything as it was. Taking the stick, tapping a spot or turning auto
+/// clean on drives it off again to finish the clean.
+///
 /// What the robot catches collects in its dust bin, which starts each clean
 /// empty, only ever fills while the robot cleans, and is full once the last
-/// mess is in. Back on the dock, the bin is sucked empty as `DockingHold` says.
+/// mess is in. Docked with no mess left, the bin is sucked empty as
+/// `DockingHold` says.
 @Observable
 final class HomeWorld {
     /// How the robot is choosing where to go.
@@ -1505,9 +1510,19 @@ final class HomeWorld {
 
     var isDocked: Bool { driving == .docked }
 
-    /// How long the robot has been back on its dock, or nil while it is out
-    /// cleaning and before it first leaves.
-    var timeSinceDocked: TimeInterval? { isDocked ? dockedAge : nil }
+    /// Whether the robot waits on its dock part-way through a clean: back from
+    /// a trip home with mess left, until the player drives it off again. Never
+    /// for a robot that has not left its dock yet.
+    var isParked: Bool { isDocked && dockedAge != nil && !isAllClean }
+
+    /// Whether the robot sits on its dock and takes no orders: before it first
+    /// leaves, and once it has docked with every mess caught.
+    var isOffDuty: Bool { isDocked && !isParked }
+
+    /// How long the robot has been back on its dock with the clean finished,
+    /// or nil while it is out cleaning, while it is parked and before it first
+    /// leaves.
+    var timeSinceDocked: TimeInterval? { isDocked && !isParked ? dockedAge : nil }
 
     /// How long the robot has been driving on auto clean, or nil while that is
     /// off. It stands still while the clean is paused.
@@ -1543,22 +1558,22 @@ final class HomeWorld {
     }
 
     /// How full the dust bin looks, from 0 to 1: rising as mess arrives, then
-    /// falling to empty as the dock sucks it out. It moves only as the world
-    /// is ticked, so it holds still while a clean is paused, and both views
-    /// show the same fill at every moment.
+    /// falling to empty as the dock sucks it out at the end of the clean. A
+    /// parked robot's bin keeps its fill. It moves only as the world is ticked,
+    /// so it holds still while a clean is paused, and both views show the same
+    /// fill at every moment.
     var binFill: Double {
         guard let timeSinceDocked else { return caughtFill }
         return caughtFill * DockingHold.emptyingLevel(at: timeSinceDocked)
     }
 
-    /// Whether the home button shows: only once no mess is left, so a trip
-    /// home is always the end of a finished clean, and no longer once the
-    /// robot is on its dock.
-    var isHomeButtonShowing: Bool { isAllClean && !isDocked }
+    /// Whether the home button shows: whenever the robot is off its dock,
+    /// whether mess is left or not.
+    var isHomeButtonShowing: Bool { !isDocked }
 
     /// Whether the auto clean button shows: while there is mess to drive to
-    /// and the robot is off its dock.
-    var isAutoButtonShowing: Bool { !isAllClean && !isDocked }
+    /// and the robot is out cleaning or parked.
+    var isAutoButtonShowing: Bool { !isAllClean && !isOffDuty }
 
     /// Whether the leftover mess should be pointed out: some remains and none
     /// has been picked up for `hintDelay`.
@@ -1646,9 +1661,10 @@ final class HomeWorld {
     /// and is held until changed, so 0 drives straight on. A positive turn
     /// raises the heading, which is the robot's right because the map's y
     /// points down. Taking the stick ends auto clean and any route or trip
-    /// home and drives freely. Does nothing while the robot sits on its dock.
+    /// home and drives freely, and drives a parked robot off its dock. Does
+    /// nothing while the robot is off duty.
     func turn(_ amount: Double) {
-        guard driving != .docked else { return }
+        guard !isOffDuty else { return }
         isAutoCleaning = false
         turnAmount = min(max(amount, -1), 1)
         isSteering = true
@@ -1693,16 +1709,17 @@ final class HomeWorld {
 
     /// The player pressed the auto clean button. Turned on, the robot drives
     /// itself to every mess and then home, once any route it is already on
-    /// ends. Turned off, it drives on freely the way it is facing. Does
-    /// nothing while the robot sits on its dock.
+    /// ends. With mess left it leaves the dock it is parked on, or breaks off
+    /// a trip home, at once. Turned off, it drives on freely the way it is
+    /// facing. Does nothing while the robot is off duty.
     func setAutoCleaning(_ isOn: Bool) {
-        guard isOn != isAutoCleaning, driving != .docked else { return }
+        guard isOn != isAutoCleaning, !isOffDuty else { return }
         isAutoCleaning = isOn
         autoCleanAge = 0
         autoCleanTarget = nil
         autoCleanMissed = []
         letGo()
-        if !isOn {
+        if !isOn || isParked || (isOnTripHome && !isAllClean) {
             driving = .free
             refreshTrail()
         }
@@ -1726,8 +1743,9 @@ final class HomeWorld {
     }
 
     /// The player pressed the home button, which ends auto clean. Sends the
-    /// robot home and returns whether that started a trip: a press while it is already on its way,
-    /// docking or docked, or with no route to the dock, changes nothing.
+    /// robot home, where it parks if mess is still left, and returns whether
+    /// that started a trip: a press while it is already on its way, docking or
+    /// docked, or with no route to the dock, changes nothing.
     @discardableResult
     func pressHome() -> Bool {
         isAutoCleaning = false

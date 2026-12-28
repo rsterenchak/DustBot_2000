@@ -3174,21 +3174,23 @@ struct DockingTests {
 
     // MARK: - The home button
 
-    @Test func theHomeButtonShowsFromTheLastPickUpUntilTheRobotDocks() {
+    @Test func theHomeButtonShowsWheneverTheRobotIsOffItsDock() {
         // Two messes well apart, so one is caught while the other remains.
         let spots = [HomePoint(x: 150, y: 250), HomePoint(x: 250, y: 250)]
         let world = HomeWorld(plan: plan(.standard, withMessAt: spots))
         #expect(!world.isHomeButtonShowing)
         #expect(world.caughtCount == 0)
         world.place(at: HomePoint(x: 60, y: 250), heading: 0)
-        #expect(!world.isHomeButtonShowing)
+        #expect(world.isHomeButtonShowing)
 
         run(world) { world.messes.count == 1 }
         #expect(world.caughtCount == 1)
-        #expect(!world.isHomeButtonShowing)
-        // Heading home with mess left does not bring the button in either.
+        #expect(world.isHomeButtonShowing)
+        // With mess left the way home is not pointed out.
+        #expect(!world.isShowingWayHome)
+        #expect(world.trailHome.isEmpty)
         #expect(world.sendHome())
-        #expect(!world.isHomeButtonShowing)
+        #expect(world.isHomeButtonShowing)
         #expect(world.go(to: spots[1]))
 
         run(world) { world.isAllClean }
@@ -3272,6 +3274,162 @@ struct DockingTests {
         world.place(at: HomePoint(x: 420, y: 100), heading: 0)
         #expect(!world.pressHome())
         #expect(world.driving == .free)
+    }
+
+    // MARK: - Parked with mess left
+
+    /// A clean of all of `place`, sent home by its button once a few messes
+    /// are caught, with most still left.
+    private func headingHome(in place: Place) -> HomeWorld {
+        let world = HomeWorld(plan: place.plan)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        run(world) { world.caughtCount >= 3 }
+        #expect(world.pressHome())
+        #expect(!world.isAutoCleaning)
+        #expect(!world.isAllClean)
+        return world
+    }
+
+    /// The same, back on its dock and with the last catch settled in the bin.
+    private func parked(in place: Place) -> HomeWorld {
+        let world = headingHome(in: place)
+        run(world) { world.isDocked }
+        #expect(world.isParked)
+        for _ in 0..<60 { world.tick(dt: frame) }
+        return world
+    }
+
+    @Test(arguments: Place.allCases)
+    func sentHomeWithMessLeftTheRobotParksAndNothingIsLost(place: Place) {
+        let world = headingHome(in: place)
+        let messAtThePress = world.messes.map(\.id)
+        let caughtAtThePress = world.caughtCount
+        let cleanedAtThePress = world.cleanedCells
+        let levelAtThePress = world.binLevel
+        run(world) { world.isDocked }
+
+        #expect(world.isParked)
+        #expect(!world.isOffDuty)
+        #expect(world.robotPosition == world.plan.dockPosition)
+        #expect(world.speed == 0)
+        // Only what it met on the way was caught.
+        let caughtOnTheWay = world.caughtCount - caughtAtThePress
+        #expect(Set(messAtThePress).subtracting(world.messes.map(\.id)).count <= caughtOnTheWay)
+        #expect(world.cleanedCells.isSuperset(of: cleanedAtThePress))
+        #expect(world.binLevel >= levelAtThePress)
+
+        // Long past when a finished clean's bin is empty and its tick drawn.
+        for _ in 0..<60 { world.tick(dt: frame) }
+        let mess = world.messes
+        let cleaned = world.cleanedCells
+        let level = world.binLevel
+        for _ in 0..<(60 * 5) { world.tick(dt: frame) }
+        #expect(world.isParked)
+        #expect(world.timeSinceDocked == nil)
+        #expect(world.messes == mess)
+        #expect(world.cleanedCells == cleaned)
+        #expect(world.binLevel == level)
+        #expect(level > 0)
+        #expect(world.binFill == level)
+        #expect(world.timeSinceAllClean == nil)
+        #expect(world.parcelSpot == nil)
+        #expect(!world.isHomeButtonShowing)
+        #expect(world.isAutoButtonShowing)
+    }
+
+    @Test(arguments: Place.allCases, ["stick", "auto clean", "touch"])
+    func aParkedRobotIsDrivenOffAndGoesOnWhereItWas(place: Place, way: String) {
+        let world = parked(in: place)
+        let mess = world.messes
+        let cleaned = world.cleanedCells
+        let level = world.binLevel
+        switch way {
+        case "stick": world.turn(0)
+        case "auto clean": world.setAutoCleaning(true)
+        default: #expect(MapTouch.send(world, to: world.plan.dockApproach) != nil)
+        }
+
+        #expect(!world.isDocked)
+        #expect(!world.isParked)
+        #expect(world.isHomeButtonShowing)
+        #expect(world.isAutoCleaning == (way == "auto clean"))
+        #expect(world.messes == mess)
+        #expect(world.cleanedCells == cleaned)
+        #expect(world.binLevel == level)
+        #expect(world.binFill == level)
+
+        for _ in 0..<30 { world.tick(dt: frame) }
+        #expect(!world.isDocked)
+        #expect(world.robotPosition.distance(to: world.plan.dockPosition) > HomeWorld.robotRadius)
+        #expect(world.binFill >= level)
+    }
+
+    @Test(arguments: Place.allCases)
+    func afterParkingAutoCleanFinishesTheCleanAndDocksAsUsual(place: Place) {
+        let world = parked(in: place)
+        world.setAutoCleaning(true)
+        for _ in 0..<(60 * 300) where !world.isDocked { world.tick(dt: frame) }
+        #expect(world.isDocked)
+        #expect(world.isAllClean)
+        #expect(!world.isParked)
+        #expect(world.isOffDuty)
+        #expect(!world.isAutoCleaning)
+        #expect(world.timeSinceDocked == 0)
+        #expect(world.binLevel == 1)
+        for _ in 0..<(60 * 2) { world.tick(dt: frame) }
+        #expect(world.binFill == 0)
+    }
+
+    @Test(arguments: Place.allCases, ["on its way", "turning", "backing in"])
+    func autoCleanPressedOnTheWayHomeGoesBackToCleaningAtOnce(place: Place, stage: String) {
+        let world = headingHome(in: place)
+        run(world) {
+            switch world.driving {
+            case .home: stage == "on its way"
+            case .turningToDock: stage == "turning"
+            case .backingIn: stage == "backing in"
+            case .free, .route, .docked: false
+            }
+        }
+        #expect(!world.isAllClean)
+
+        world.setAutoCleaning(true)
+        #expect(!world.isOnTripHome)
+        world.tick(dt: frame)
+        #expect(world.isAutoCleaning)
+        #expect(!world.isDocked)
+        guard case .route = world.driving else {
+            Issue.record("the robot is not on its way to a mess")
+            return
+        }
+    }
+
+    @Test(arguments: Place.allCases)
+    func aRobotThatHasNotLeftItsDockIsNotParked(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        world.tick(dt: 1)
+        #expect(world.isDocked)
+        #expect(!world.isAllClean)
+        #expect(!world.isParked)
+        #expect(world.isOffDuty)
+        #expect(!world.isAutoButtonShowing)
+        #expect(!world.isHomeButtonShowing)
+        world.driveOff()
+        #expect(!world.isParked)
+        #expect(!world.isOffDuty)
+    }
+
+    @Test func pickingUpTheLastMessOnTheWayHomeEndsTheCleanInsteadOfParking() {
+        // Behind the dock spot, so it is caught only as the robot backs in.
+        let dock = FloorPlan.standard.dockPosition
+        let world = HomeWorld(plan: plan(.standard, withMessAt: [dock + HomePoint(x: -12, y: 0)]))
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(world.pressHome())
+        run(world) { world.isDocked }
+        #expect(world.isAllClean)
+        #expect(!world.isParked)
+        #expect(world.timeSinceDocked == 0)
     }
 
     // MARK: - The trail
@@ -3854,7 +4012,7 @@ struct SpillTests {
         #expect(world.messes.allSatisfy(isPrint))
         #expect(!world.messes.isEmpty)
         #expect(!world.isAllClean)
-        #expect(!world.isHomeButtonShowing)
+        #expect(!world.isShowingWayHome)
         #expect(world.parcelSpot == nil)
     }
 
@@ -4359,8 +4517,8 @@ struct AutoCleanTests {
         for _ in 0..<(60 * 300) where !world.isDocked {
             world.tick(dt: frame)
             #expect(world.isAutoButtonShowing == !world.isAllClean)
-            // The home button takes over its spot, so they never show together.
-            #expect(!(world.isAutoButtonShowing && world.isHomeButtonShowing))
+            // The home button shows beside it, and stays once it is gone.
+            #expect(world.isHomeButtonShowing == !world.isDocked)
         }
         #expect(world.isDocked)
         #expect(!world.isAutoButtonShowing)

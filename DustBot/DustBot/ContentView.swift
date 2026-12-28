@@ -21,13 +21,14 @@ import SwiftUI
 /// all use it.
 ///
 /// One home is shared by the Camera view and the Map view. It runs while
-/// either is showing, and a robot that drives back onto its dock ends the
-/// clean: the home buttons on both screens, there once no mess is left, only
-/// send the robot driving back. Once it docks the connection chime plays, the
+/// either is showing, and a robot that drives back onto its dock with no mess
+/// left ends the clean: the home buttons on both screens only send the robot
+/// driving back. With mess left it parks there instead, and the clean goes on
+/// once the player drives it off. Once the clean ends the connection chime plays, the
 /// dock sucks the dust bin empty and a teal tick draws itself, and then Home
 /// again follows. Cleaning the last mess sends the robot back by itself and is celebrated: a tune, sparkles across the view
 /// and the success vibration, together and once, and from then on the reward
-/// parcel waits beside the dock in both views. Every docking earns exactly one reward, which Home
+/// parcel waits beside the dock in both views. Every docking that ends a clean earns exactly one reward, which Home
 /// again reveals from a parcel and shows changing the home or the robot. A room earned is open from the next clean on,
 /// and a model or colour earned is picked for the next build once the player
 /// goes on from Home again. A room of another place, such as the warehouse's
@@ -40,7 +41,8 @@ import SwiftUI
 /// The motor hum started on the Dock plays on through both views. Each mess
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
 /// docking winds it down, a chime follows as the robot connects, then a rush of air as the bin empties, and pausing
-/// silences it at once until the player carries on, when it revs up again. Driving into a sticky spill
+/// silences it at once until the player carries on, when it revs up again. A parked robot's motor is silent
+/// until it drives off. Driving into a sticky spill
 /// squelches, and each print the wheels then lay ticks. Pick-ups, the last mess, fresh
 /// bumps, spills, prints, docking, connecting and the emptying are felt as well as heard, each through
 /// `GameHaptics`.
@@ -143,6 +145,8 @@ struct ContentView: View {
             guard docked && isCleaning else { return }
             GameAudio.shared.windDownMotor()
             GameHaptics.shared.play(.docking)
+            // Parked with mess left, the clean is not over and earns nothing.
+            guard !world.isParked else { return }
             let before = collection.state
             let earned = collection.awardNext()
             rewardChange = RewardChange.of(earned, before: before)
@@ -151,6 +155,12 @@ struct ContentView: View {
         .task(id: world.isDocked) {
             guard world.isDocked && isCleaning else { return }
             await finishDocking()
+        }
+        // Driven off again. Also seen when a new clean replaces one left while
+        // parked, whose motor the Dock has already started.
+        .onChange(of: world.isParked) { _, parked in
+            guard !parked && isCleaning else { return }
+            GameAudio.shared.startMotor()
         }
         .onChange(of: isCleaning) { _, cleaning in
             if !cleaning { GameAudio.shared.stopMotor() }
@@ -205,11 +215,12 @@ struct ContentView: View {
         GameAudio.shared.stopMotor()
     }
 
-    /// Carry on: the motor revs up again and the clean goes on where it was.
+    /// Carry on: the motor revs up again and the clean goes on where it was. A
+    /// parked robot stays parked, with its motor silent.
     private func carryOn() {
         guard pause.end() else { return }
         feelPausePress()
-        GameAudio.shared.startMotor()
+        if !world.isParked { GameAudio.shared.startMotor() }
     }
 
     /// Back to the Dock: the clean is thrown away with nothing earned. The
@@ -229,12 +240,14 @@ struct ContentView: View {
     /// the rush of air as the bin empties with its own, then Home again once
     /// the tick has been seen. The bin and the tick are drawn from the
     /// world's time since docking. The reward is already saved by now, so
-    /// closing the app here loses nothing.
+    /// closing the app here loses nothing. A parked robot gets the chime alone.
     private func finishDocking() async {
+        let isParked = world.isParked
         do {
             try await Task.sleep(for: .seconds(DockingHold.chimeStart))
             GameAudio.shared.playConnection()
             GameHaptics.shared.play(.connected)
+            if isParked { return }
             try await Task.sleep(for: .seconds(DockingHold.emptyingStart - DockingHold.chimeStart))
             GameAudio.shared.playEmptying()
             GameHaptics.shared.play(.binEmptying)
