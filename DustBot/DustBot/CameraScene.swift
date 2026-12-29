@@ -500,6 +500,19 @@ enum CameraScene {
     static let dockOpeningHex: UInt32 = 0x14171B
     static let dockTowerHex: UInt32 = 0xF4F5F7
     static let dockDoorLineHex: UInt32 = 0xC4C9CF
+    /// The yellow of the sweeper's body and the bars on its bumper as 0xRRGGBB,
+    /// then its brushes, the graphite of their hubs and of the panel on top, the
+    /// near-black of its bumper and the beacon's base, its grille, its beacon,
+    /// and its wheels and their hubs, in every view. Its housing is in the
+    /// robot's picked colour, and its light is the accent teal.
+    static let sweeperBodyHex: UInt32 = 0xF2B61F
+    static let sweeperBrushHex: UInt32 = 0xE0803C
+    static let sweeperGraphiteHex: UInt32 = 0x2A2F36
+    static let sweeperBlackHex: UInt32 = 0x1E2227
+    static let sweeperGrilleHex: UInt32 = 0x9AA3AD
+    static let sweeperBeaconHex: UInt32 = 0xFF9A2E
+    static let sweeperWheelHex: UInt32 = 0x23262A
+    static let sweeperWheelHubHex: UInt32 = 0xA9B0B8
     /// The grey line round the dock's tower and round the Map view's robot when
     /// they are drawn from above, as 0xRRGGBB, so white shows on a pale floor.
     static let fromAboveOutlineHex: UInt32 = 0x9AA5B1
@@ -592,6 +605,14 @@ enum CameraScene {
         static let paintLids = paintLidHexes.map { SceneColour(hex: $0) }
         static let robotBase = SceneColour(hex: 0x2A2F36)
         static let robotSensor = SceneColour(hex: 0xE4E7EB)
+        static let sweeperBody = SceneColour(hex: sweeperBodyHex)
+        static let sweeperBrush = SceneColour(hex: sweeperBrushHex)
+        static let sweeperGraphite = SceneColour(hex: sweeperGraphiteHex)
+        static let sweeperBlack = SceneColour(hex: sweeperBlackHex)
+        static let sweeperGrille = SceneColour(hex: sweeperGrilleHex)
+        static let sweeperBeacon = SceneColour(hex: sweeperBeaconHex)
+        static let sweeperWheel = SceneColour(hex: sweeperWheelHex)
+        static let sweeperWheelHub = SceneColour(hex: sweeperWheelHubHex)
     }
 
     // MARK: - The home
@@ -1343,9 +1364,9 @@ enum CameraScene {
 
     // MARK: - The robot
 
-    /// The heights the robot's body is built from. Its base stands
-    /// just clear of the dock's charging pad when it is parked, and its
-    /// sensor stays below the nearest slice drawn from the robot's own eye.
+    /// The heights every robot's body but the sweeper's is built from. The
+    /// base stands just clear of the dock's charging pad when it is parked, and
+    /// the sensor stays below the nearest slice drawn from the robot's own eye.
     private static let robotBaseBottom = 1.5
     private static let robotShellBottom = 6.0
     private static let robotShellTop = 9.5
@@ -1354,13 +1375,14 @@ enum CameraScene {
     /// The robot itself, standing at `robot` and facing `heading`: a graphite
     /// base in the outline of `shape`, a shell in `colour` set in a little
     /// from its edge, a raised round sensor, and a teal light in a dark strip
-    /// at the front.
+    /// at the front. The sweeper is built from `SweeperShape` instead.
     static func robot(_ shape: BodyShape, colour: RobotColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
         func part(_ kind: SceneSolid.Kind, _ piece: OutlinePiece, from bottom: Double, to top: Double,
                   _ colour: SceneColour) -> SceneSolid {
             placed(piece, kind, at: robot, heading: heading, from: bottom, to: top, colour)
         }
         let shell = SceneColour(hex: colour.shellHex.light)
+        guard shape != .sweeper else { return sweeper(housing: shell, at: robot, heading: heading) }
         let sensor = OutlinePiece.round(ahead: 0.5, radius: 4.2)
         let strip = OutlinePiece.box(ahead: 9.2, length: 2.6, width: 8)
         let light = OutlinePiece.box(ahead: 9.2, length: 1.6, width: 6)
@@ -1375,6 +1397,63 @@ enum CameraScene {
         ]
     }
 
+    /// The sweeper standing at `robot` and facing `heading`, with its rear
+    /// housing in the colour `housing` and every other part in its own.
+    private static func sweeper(housing: SceneColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
+        typealias Shape = SweeperShape
+        func part(_ piece: OutlinePiece, from bottom: Double, to top: Double, _ colour: SceneColour,
+                  kind: SceneSolid.Kind = .robotBody) -> SceneSolid {
+            placed(piece, kind, at: robot, heading: heading, from: bottom, to: top, colour)
+        }
+
+        let brushes = [-1.0, 1].flatMap { side in
+            let across = side * Shape.brushAcross
+            return [
+                part(.round(ahead: Shape.brushAhead, across: across, radius: Shape.brushDiameter / 2),
+                     from: Shape.brushBottom, to: Shape.brushTop, Colours.sweeperBrush),
+                part(.round(ahead: Shape.brushAhead, across: across, radius: Shape.brushHubDiameter / 2),
+                     from: Shape.brushTop, to: Shape.brushHubTop, Colours.sweeperGraphite),
+            ]
+        }
+        let body = robotOutline(.sweeper, inset: 0).map {
+            part($0, from: Shape.bodyBottom, to: Shape.bodyTop, Colours.sweeperBody)
+        }
+        let bumper = part(.box(from: Shape.front, to: Shape.bumperFront, width: Shape.bumperWidth),
+                          from: Shape.bodyBottom, to: Shape.bumperTop, Colours.sweeperBlack)
+        let bars = Shape.barsAcross.map { across in
+            part(.box(from: Shape.bumperFront, to: Shape.barFront, across: across, width: Shape.barWidth),
+                 from: Shape.bodyBottom, to: Shape.bumperTop, Colours.sweeperBody)
+        }
+        let rear = OutlinePiece.rounded(from: Shape.back, to: Shape.housingFront, width: Shape.width,
+                                        corner: Shape.corner, roundsBack: true, roundsFront: false).map {
+            part($0, from: Shape.bodyTop, to: Shape.housingTop, housing)
+        }
+        let grille = part(.box(from: Shape.housingFront, to: Shape.grilleFront, width: Shape.grilleWidth),
+                          from: Shape.grilleBottom, to: Shape.grilleTop, Colours.sweeperGrille)
+        let beaconBase = part(.round(ahead: Shape.beaconAhead, radius: Shape.beaconBaseDiameter / 2),
+                              from: Shape.housingTop, to: Shape.beaconBaseTop, Colours.sweeperBlack)
+        let beacon = part(.round(ahead: Shape.beaconAhead, radius: Shape.beaconDiameter / 2),
+                          from: Shape.beaconBaseTop, to: Shape.beaconTop, Colours.sweeperBeacon)
+        let panel = part(.box(from: Shape.panelBack, to: Shape.panelFront, width: Shape.panelWidth),
+                         from: Shape.bodyTop, to: Shape.panelTop, Colours.sweeperGraphite)
+        let light = part(.box(from: Shape.lightBack, to: Shape.lightFront, width: Shape.lightWidth),
+                         from: Shape.panelTop, to: Shape.lightTop, Colours.glow, kind: .robotLight)
+        let wheels = [-1.0, 1].flatMap { side in
+            let axle = Shape.wheelBottom + Shape.wheelDiameter / 2
+            return [
+                part(.wheel(ahead: Shape.wheelAhead, across: side * Shape.wheelAcross,
+                            diameter: Shape.wheelDiameter, width: Shape.wheelWidth),
+                     from: Shape.wheelBottom, to: Shape.wheelBottom + Shape.wheelDiameter, Colours.sweeperWheel),
+                part(.wheel(ahead: Shape.wheelAhead, across: side * Shape.wheelHubAcross,
+                            diameter: Shape.wheelHubDiameter, width: Shape.wheelHubDepth),
+                     from: axle - Shape.wheelHubDiameter / 2, to: axle + Shape.wheelHubDiameter / 2,
+                     Colours.sweeperWheelHub),
+            ]
+        }
+
+        return brushes + body + [bumper] + bars + rear + [grille, beaconBase, beacon, panel, light] + wheels
+    }
+
     /// The solid standing on `piece` between two heights, with `piece` placed
     /// from `origin` and turned to `heading`.
     private static func placed(_ piece: OutlinePiece, _ kind: SceneSolid.Kind, at origin: HomePoint, heading: Double,
@@ -1384,7 +1463,7 @@ enum CameraScene {
                           size: ScenePoint(x: piece.length, y: top - bottom, z: piece.width), yaw: heading, colour: colour)
     }
 
-    /// One box or cylinder of an outline on the floor, the robot's or the
+    /// One box, cylinder or wheel of an outline on the floor, the robot's or the
     /// dock's, placed by how far its middle is ahead of the point the outline
     /// is measured from and to the right of it.
     private struct OutlinePiece {
@@ -1407,17 +1486,23 @@ enum CameraScene {
             OutlinePiece(shape: .cylinder, ahead: ahead, across: across, length: 2 * radius, width: 2 * radius)
         }
 
+        /// A wheel standing on its edge, which rolls the way the outline faces.
+        static func wheel(ahead: Double, across: Double, diameter: Double, width: Double) -> OutlinePiece {
+            OutlinePiece(shape: .wheel, ahead: ahead, across: across, length: diameter, width: width)
+        }
+
         /// The pieces that fill a rectangle reaching from `back` to `front`,
-        /// `width` across, with its front corners rounded to a radius of
-        /// `corner`, and its back ones too when `roundsBack` is set.
+        /// `width` across, with its corners rounded to a radius of `corner`:
+        /// its back ones when `roundsBack` is set and its front ones when
+        /// `roundsFront` is.
         static func rounded(from back: Double, to front: Double, width: Double, corner: Double,
-                            roundsBack: Bool) -> [OutlinePiece] {
+                            roundsBack: Bool, roundsFront: Bool = true) -> [OutlinePiece] {
             let side = width / 2 - corner
-            let fullFrom = roundsBack ? back + corner : back, fullTo = front - corner
+            let fullFrom = roundsBack ? back + corner : back, fullTo = roundsFront ? front - corner : front
             return [
                 .box(from: back, to: front, width: 2 * side),
                 .box(from: fullFrom, to: fullTo, width: width),
-            ] + (roundsBack ? [fullFrom, fullTo] : [fullTo]).flatMap { ahead in
+            ] + ((roundsBack ? [fullFrom] : []) + (roundsFront ? [fullTo] : [])).flatMap { ahead in
                 [-side, side].map { .round(ahead: ahead, across: $0, radius: corner) }
             }
         }
@@ -1425,7 +1510,8 @@ enum CameraScene {
 
     /// The boxes and cylinders that together fill the outline of `shape`,
     /// pulled in by `inset` on every side: the outlines `RobotTopArt` draws,
-    /// each as large as fits inside `HomeWorld.robotRadius`.
+    /// each as large as fits inside `HomeWorld.robotRadius`. The sweeper's is
+    /// its body alone, without the brushes and wheels that stand out past it.
     private static func robotOutline(_ shape: BodyShape, inset: Double) -> [OutlinePiece] {
         switch shape {
         case .round:
@@ -1454,6 +1540,10 @@ enum CameraScene {
             ] + [(-1.0, -1.0), (1, -1), (1, 1), (-1, 1)].map { ahead, across in
                 .round(ahead: ahead * straight, across: across * straight, radius: corner)
             }
+        case .sweeper:
+            return OutlinePiece.rounded(from: SweeperShape.back + inset, to: SweeperShape.front - inset,
+                                        width: SweeperShape.width - 2 * inset, corner: SweeperShape.corner - inset,
+                                        roundsBack: true)
         }
     }
 
@@ -1525,6 +1615,74 @@ enum DockShape {
     static let doorLineBottom = 37.0
     static let doorLineTop = 37.6
     static let doorLineFront = 14.2
+}
+
+/// The sweeper's sizes in home points: how far ahead of its middle each part
+/// reaches, less than 0 behind it, how far to each side of its middle and how
+/// wide it is, and how high. The Camera view builds its body from these, and
+/// `RobotTopArt` draws it from above by them.
+enum SweeperShape {
+    // The two brushes at the front, each with its hub.
+    static let brushAhead = 8.2
+    static let brushAcross = 7.9
+    static let brushDiameter = 9.2
+    static let brushBottom = 1.5
+    static let brushTop = 2.4
+    static let brushHubDiameter = 3.6
+    static let brushHubTop = 2.8
+
+    // The body.
+    static let back = -12.5
+    static let front = 9.0
+    static let width = 17.0
+    static let corner = 2.0
+    static let bodyBottom = 2.8
+    static let bodyTop = 11.0
+
+    // The bumper on the body's front, as low as the body, and the bars that
+    // stand out from it.
+    static let bumperFront = 10.6
+    static let bumperWidth = 15.0
+    static let bumperTop = 5.8
+    static let barsAcross = [-4.8, 0, 4.8]
+    static let barWidth = 1.8
+    static let barFront = 10.8
+
+    // The housing on the back of the body, as wide as it is, and its grille.
+    static let housingFront = -2.0
+    static let housingTop = 16.5
+    static let grilleFront = -1.7
+    static let grilleWidth = 13.0
+    static let grilleBottom = 12.0
+    static let grilleTop = 15.5
+
+    // The beacon on the housing.
+    static let beaconAhead = -7.5
+    static let beaconBaseDiameter = 4.0
+    static let beaconBaseTop = 17.2
+    static let beaconDiameter = 3.4
+    static let beaconTop = 19.6
+
+    // The panel on top of the body's front half, and the light on it.
+    static let panelBack = 3.0
+    static let panelFront = 8.8
+    static let panelWidth = 11.0
+    static let panelTop = 11.4
+    static let lightBack = 7.7
+    static let lightFront = 8.7
+    static let lightWidth = 8.0
+    static let lightTop = 11.8
+
+    // The two wheels against the body's sides, and the hub on the outside of
+    // each.
+    static let wheelAhead = -6.0
+    static let wheelAcross = 9.55
+    static let wheelDiameter = 8.6
+    static let wheelWidth = 2.1
+    static let wheelBottom = 1.5
+    static let wheelHubDiameter = 4.2
+    static let wheelHubDepth = 0.2
+    static var wheelHubAcross: Double { wheelAcross + (wheelWidth + wheelHubDepth) / 2 }
 }
 
 /// Where each part of the dock is in a picture of it from above, with the wall

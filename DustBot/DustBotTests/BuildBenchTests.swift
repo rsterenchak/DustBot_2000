@@ -5,6 +5,7 @@
 
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import DustBot
 
@@ -186,6 +187,45 @@ struct BuildBenchTests {
         bench.pickUp(wheel, at: start + 1)
         #expect(bench.drop(wheel, at: CGPoint(x: 520, y: 150), now: start + 2) == .returned)
         #expect(!bench.canChangeBody)
+    }
+}
+
+@MainActor
+struct PartOutlineTests {
+
+    @Test func noTwoOfTheSweepersOutlinesTouchAndAllAreInsideThePicture() {
+        let picture = CGRect(x: 0, y: 0, width: 300, height: 300)
+        let frames = RobotCatalog.sweeper.parts.map { part in
+            PartArt.outline(of: part.kind).boundingRect
+                .offsetBy(dx: part.outlinePosition.x, dy: part.outlinePosition.y)
+        }
+        #expect(frames.count == 6)
+        for (index, frame) in frames.enumerated() {
+            #expect(picture.contains(frame), "\(frame) leaves the picture")
+            // Boxes round the outlines that are apart keep the outlines apart.
+            for other in frames.dropFirst(index + 1) {
+                #expect(!frame.intersects(other), "\(frame) touches \(other)")
+            }
+        }
+    }
+
+    @Test func theBigBrushIsJaggedAllTheWayRound() {
+        let outline = PartArt.outline(of: .bigBrush)
+        #expect(abs(outline.boundingRect.width - 88) < 0.001 && abs(outline.boundingRect.height - 88) < 0.001)
+        // Just inside the tips there is brush and floor by turns.
+        let onBrush = (0..<360).map { degree -> Bool in
+            let angle = Double(degree) * .pi / 180
+            return outline.contains(CGPoint(x: cos(angle) * 42, y: sin(angle) * 42))
+        }
+        let edges = onBrush.indices.filter { onBrush[$0] != onBrush[($0 + 1) % onBrush.count] }.count
+        #expect(edges >= 24)
+    }
+
+    @Test func theHopperIsNarrowerAtTheFront() {
+        let outline = PartArt.outline(of: .hopper)
+        #expect(outline.boundingRect == CGRect(x: -54, y: -28, width: 108, height: 56))
+        #expect(outline.contains(CGPoint(x: 39, y: -27)) && !outline.contains(CGPoint(x: 42, y: -27)))
+        #expect(outline.contains(CGPoint(x: 52, y: 27)))
     }
 }
 

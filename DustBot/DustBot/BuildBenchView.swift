@@ -339,6 +339,10 @@ private enum RobotArt {
             bounds = CGRect(x: 22, y: 22, width: 256, height: 256)
             body = Path(roundedRect: bounds, cornerRadius: 58)
             casterY = 52
+        case .sweeper:
+            body = RobotTopArt.sweeperBody(inset: 0)
+            bounds = body.boundingRect
+            casterY = 92
         }
 
         context.fill(body, with: .radialGradient(
@@ -374,7 +378,7 @@ private enum RobotArt {
 
 /// Draws each kind of part and its dashed outline, centred on the origin, in
 /// the units of the 300 × 300 bench picture.
-private enum PartArt {
+enum PartArt {
     /// The box a part's picture fills.
     static func size(of kind: PartKind) -> CGSize {
         switch kind {
@@ -384,6 +388,8 @@ private enum PartArt {
         case .rollerBrush: CGSize(width: 136, height: 44)
         case .mopPlate: CGSize(width: 160, height: 48)
         case .dustbin: CGSize(width: 124, height: 60)
+        case .bigBrush: CGSize(width: 88, height: 88)
+        case .hopper: CGSize(width: 108, height: 56)
         }
     }
 
@@ -395,6 +401,32 @@ private enum PartArt {
         case .rollerBrush: roundedRect(-62, -21, 124, 42, 21)
         case .mopPlate: roundedRect(-80, -24, 160, 48, 17)
         case .dustbin: roundedRect(-62, -30, 124, 60, 13)
+        case .bigBrush: bristles
+        case .hopper: hopper(front: 80, back: 108, depth: 56)
+        }
+    }
+
+    /// The jagged edge of a big brush, 88 across from tip to tip.
+    private static var bristles: Path {
+        let tipCount = 16
+        return Path { path in
+            path.addLines((0..<2 * tipCount).map { index in
+                let angle = CGFloat(index) * .pi / CGFloat(tipCount)
+                let radius: CGFloat = index.isMultiple(of: 2) ? 44 : 37
+                return CGPoint(x: cos(angle) * radius, y: sin(angle) * radius)
+            })
+            path.closeSubpath()
+        }
+    }
+
+    /// A box from above, `front` wide at the front and `back` wide at the back.
+    private static func hopper(front: CGFloat, back: CGFloat, depth: CGFloat) -> Path {
+        Path { path in
+            path.addLines([
+                CGPoint(x: -front / 2, y: -depth / 2), CGPoint(x: front / 2, y: -depth / 2),
+                CGPoint(x: back / 2, y: depth / 2), CGPoint(x: -back / 2, y: depth / 2),
+            ])
+            path.closeSubpath()
         }
     }
 
@@ -462,6 +494,23 @@ private enum PartArt {
                 context.fill(circle(x: dust.0, y: dust.1, r: dust.2), with: .color(Color(hex: 0x5B4634)))
             }
             context.fill(roundedRect(-18, 13, 36, 8, 4), with: .color(.accentTeal))
+        case .bigBrush:
+            context.fill(bristles, with: .color(Color(hex: CameraScene.sweeperBrushHex)))
+            for index in 0..<16 {
+                // From the hub out to the dip between two tips.
+                let angle = (CGFloat(index) + 0.5) * .pi / 8
+                context.stroke(line(cos(angle) * 16, sin(angle) * 16, cos(angle) * 36, sin(angle) * 36),
+                               with: .color(Color(hex: 0xB85A20)), lineWidth: 2)
+            }
+            context.fill(circle(x: 0, y: 0, r: 17), with: .color(Color(hex: CameraScene.sweeperGraphiteHex)))
+            context.fill(circle(x: 0, y: 0, r: 6), with: .color(Color(hex: 0x5A6068)))
+        case .hopper:
+            // Drawn in by half its edge, so the edge ends where the box does.
+            let box = hopper(front: 76, back: 104, depth: 52)
+            context.fill(box, with: .color(Color(hex: CameraScene.sweeperGraphiteHex)))
+            context.fill(hopper(front: 60, back: 80, depth: 32), with: .color(Color(hex: 0x14171A)))
+            context.stroke(box, with: .color(Color(hex: CameraScene.sweeperBodyHex)),
+                           style: StrokeStyle(lineWidth: 4, lineJoin: .round))
         }
     }
 

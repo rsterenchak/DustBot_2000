@@ -479,10 +479,15 @@ enum DockTopArt {
 
 /// Draws the robot seen from above, right way up, in a 300 × 300 picture with
 /// its front at the top: a graphite base, a top shell in the robot's colour,
-/// a bumper across the front and a round sensor turret. Home again draws the
-/// robot on its dock, and a robot it reveals, with this too.
+/// a bumper across the front and a round sensor turret. The sweeper has parts of
+/// its own instead. Home again draws the robot on its dock, and a robot it
+/// reveals, with this too.
 enum RobotTopArt {
     static func draw(_ shape: BodyShape, colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
+        guard shape != .sweeper else {
+            drawSweeper(colour: colour, glowing: glowing, in: context)
+            return
+        }
         let base = outline(shape, inset: 0)
         context.fill(base, with: .linearGradient(
             Gradient(colors: [Color(hex: 0x3A3F46), Color(hex: 0x17191D)]),
@@ -515,9 +520,12 @@ enum RobotTopArt {
         context.fill(circle(x: 150, y: 112, r: 12), with: .color(Color(hex: 0x1E2227)))
         context.fill(
             Path(roundedRect: CGRect(x: 132, y: 214, width: 36, height: 10), cornerRadius: 5),
-            with: .color(glowing ? .accentTeal : Color(hex: 0x8B929B))
+            with: .color(lightColour(glowing: glowing))
         )
     }
+
+    /// The robot's light: teal while it is awake and grey until then.
+    private static func lightColour(glowing: Bool) -> Color { glowing ? .accentTeal : Color(hex: 0x8B929B) }
 
     /// The body's outline from above, pulled in by `inset` on every side, or
     /// pushed out by a negative one.
@@ -541,7 +549,112 @@ enum RobotTopArt {
         case .compact:
             return Path(roundedRect: CGRect(x: 22, y: 22, width: 256, height: 256).insetBy(dx: inset, dy: inset),
                         cornerRadius: 58 - inset)
+        case .sweeper:
+            // One strip through the body from wheel to wheel, so the wheels
+            // stay joined to it however far it is pulled in.
+            let wheels = strip(from: Sweeper.wheelAhead - Sweeper.wheelDiameter / 2,
+                               to: Sweeper.wheelAhead + Sweeper.wheelDiameter / 2,
+                               width: 2 * Sweeper.wheelAcross + Sweeper.wheelWidth)
+            return [-1.0, 1].reduce(sweeperBody(inset: inset).union(Path(wheels.insetBy(dx: inset, dy: inset)))) {
+                $0.union(disc(ahead: Sweeper.brushAhead, across: $1 * Sweeper.brushAcross,
+                              diameter: Sweeper.brushDiameter, inset: inset))
+            }
         }
+    }
+
+    // MARK: The sweeper
+
+    private typealias Sweeper = SweeperShape
+
+    /// How many points of the picture one home point of the sweeper takes. Its
+    /// middle is the picture's middle.
+    private static let sweeperScale = 9.16
+
+    /// The sweeper's body alone, pulled in by `inset` on every side. Turned
+    /// over on the Build bench it has the same outline.
+    static func sweeperBody(inset: CGFloat) -> Path {
+        Path(roundedRect: strip(from: Sweeper.back, to: Sweeper.front, width: Sweeper.width).insetBy(dx: inset, dy: inset),
+             cornerRadius: Sweeper.corner * sweeperScale - inset)
+    }
+
+    /// The sweeper's parts from the lowest to the highest, where `SweeperShape`
+    /// puts them in the Camera view's 3D body too.
+    private static func drawSweeper(colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
+        func fill(_ path: Path, _ hex: UInt32) {
+            context.fill(path, with: .color(Color(hex: hex)))
+        }
+        func edge(_ path: Path) {
+            context.stroke(path, with: .color(.black.opacity(0.18)), lineWidth: 2)
+        }
+
+        for side in [-1.0, 1] {
+            let across = side * Sweeper.brushAcross
+            let brush = disc(ahead: Sweeper.brushAhead, across: across, diameter: Sweeper.brushDiameter)
+            fill(brush, CameraScene.sweeperBrushHex)
+            edge(brush)
+            fill(disc(ahead: Sweeper.brushAhead, across: across, diameter: Sweeper.brushHubDiameter),
+                 CameraScene.sweeperGraphiteHex)
+        }
+
+        fill(Path(strip(from: Sweeper.front, to: Sweeper.bumperFront, width: Sweeper.bumperWidth)),
+             CameraScene.sweeperBlackHex)
+        for across in Sweeper.barsAcross {
+            fill(Path(strip(from: Sweeper.bumperFront, to: Sweeper.barFront, across: across, width: Sweeper.barWidth)),
+                 CameraScene.sweeperBodyHex)
+        }
+
+        for side in [-1.0, 1] {
+            fill(Path(strip(from: Sweeper.wheelAhead - Sweeper.wheelDiameter / 2,
+                            to: Sweeper.wheelAhead + Sweeper.wheelDiameter / 2,
+                            across: side * Sweeper.wheelAcross, width: Sweeper.wheelWidth)),
+                 CameraScene.sweeperWheelHex)
+            fill(Path(strip(from: Sweeper.wheelAhead - Sweeper.wheelHubDiameter / 2,
+                            to: Sweeper.wheelAhead + Sweeper.wheelHubDiameter / 2,
+                            across: side * Sweeper.wheelHubAcross, width: Sweeper.wheelHubDepth)),
+                 CameraScene.sweeperWheelHubHex)
+        }
+
+        let body = sweeperBody(inset: 0)
+        fill(body, CameraScene.sweeperBodyHex)
+        edge(body)
+
+        fill(Path(strip(from: Sweeper.panelBack, to: Sweeper.panelFront, width: Sweeper.panelWidth)),
+             CameraScene.sweeperGraphiteHex)
+        context.fill(Path(strip(from: Sweeper.lightBack, to: Sweeper.lightFront, width: Sweeper.lightWidth)),
+                     with: .color(lightColour(glowing: glowing)))
+
+        fill(Path(strip(from: Sweeper.housingFront, to: Sweeper.grilleFront, width: Sweeper.grilleWidth)),
+             CameraScene.sweeperGrilleHex)
+        let housingFrame = strip(from: Sweeper.back, to: Sweeper.housingFront, width: Sweeper.width)
+        let corner = Sweeper.corner * sweeperScale
+        let housing = Path(roundedRect: housingFrame, cornerRadii: RectangleCornerRadii(
+            topLeading: 0, bottomLeading: corner, bottomTrailing: corner, topTrailing: 0
+        ))
+        let tint = colour.shell
+        context.fill(housing, with: .radialGradient(
+            Gradient(colors: [tint.light, tint.dark]),
+            center: CGPoint(x: housingFrame.minX + 0.38 * housingFrame.width, y: housingFrame.minY + 0.32 * housingFrame.height),
+            startRadius: 0,
+            endRadius: housingFrame.width
+        ))
+        edge(housing)
+
+        fill(disc(ahead: Sweeper.beaconAhead, diameter: Sweeper.beaconBaseDiameter), CameraScene.sweeperBlackHex)
+        fill(disc(ahead: Sweeper.beaconAhead, diameter: Sweeper.beaconDiameter), CameraScene.sweeperBeaconHex)
+    }
+
+    /// The picture's rectangle for a part of the sweeper reaching from `back`
+    /// to `front` ahead of its middle, `width` wide and `across` to its right,
+    /// all in home points.
+    private static func strip(from back: Double, to front: Double, across: Double = 0, width: Double) -> CGRect {
+        CGRect(x: 150 + (across - width / 2) * sweeperScale, y: 150 - front * sweeperScale,
+               width: width * sweeperScale, height: (front - back) * sweeperScale)
+    }
+
+    /// The picture's circle for a round part of the sweeper, placed the same
+    /// way and pulled in by `inset`.
+    private static func disc(ahead: Double, across: Double = 0, diameter: Double, inset: CGFloat = 0) -> Path {
+        circle(x: 150 + across * sweeperScale, y: 150 - ahead * sweeperScale, r: diameter / 2 * sweeperScale - inset)
     }
 
     private static func circle(x: CGFloat, y: CGFloat, r: CGFloat) -> Path {

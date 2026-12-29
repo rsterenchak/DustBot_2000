@@ -14,4 +14,8 @@ struct RobotCatalogTests {
         #expect(RobotCatalog.squareFront.mops)
         #expect(!RobotCatalog.compact.mops)
     }
+
+    @Test func theSweeperDoesNotMop() {
+        #expect(!RobotCatalog.sweeper.mops)
+    }
 }
