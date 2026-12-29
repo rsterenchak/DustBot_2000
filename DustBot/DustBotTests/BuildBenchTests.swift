@@ -193,7 +193,8 @@ struct BuildBenchTests {
 @MainActor
 struct PartOutlineTests {
 
-    @Test(arguments: [(RobotCatalog.sweeper.id, 6), (RobotCatalog.slim.id, 6), (RobotCatalog.scrubber.id, 5)])
+    @Test(arguments: [(RobotCatalog.sweeper.id, 6), (RobotCatalog.slim.id, 6), (RobotCatalog.scrubber.id, 5),
+                      (RobotCatalog.drumVac.id, 5)])
     func noTwoOutlinesTouchAndAllAreInsideThePicture(id: Int, partCount: Int) throws {
         let picture = CGRect(x: 0, y: 0, width: 300, height: 300)
         let frames = try #require(RobotCatalog.model(id: id)).parts.map { part in
@@ -284,6 +285,43 @@ struct PartOutlineTests {
         for side: CGFloat in [-1, 1] {
             #expect(outline.contains(CGPoint(x: side * 85, y: -7)) && !outline.contains(CGPoint(x: side * 85, y: 11)))
         }
+    }
+
+    @Test func theNozzleIsWideAtTheFrontAndNarrowsToANeckBehind() {
+        let outline = PartArt.outline(of: .nozzle)
+        #expect(isSame(outline.boundingRect, CGRect(x: -78, y: -18, width: 156, height: 36)))
+        for side: CGFloat in [-1, 1] {
+            #expect(outline.contains(CGPoint(x: side * 77, y: -17)) && !outline.contains(CGPoint(x: side * 77, y: 4)))
+            #expect(outline.contains(CGPoint(x: side * 19, y: 17)) && !outline.contains(CGPoint(x: side * 21, y: 17)))
+        }
+    }
+
+    @Test func theHoseBendsOneWayAndThenTheOther() {
+        let outline = PartArt.outline(of: .hose)
+        #expect(isSame(outline.boundingRect, CGRect(x: -56, y: -19, width: 112, height: 38)))
+        // The middle of its left half is 9 toward the front, and of its right
+        // half 9 toward the back.
+        for side: CGFloat in [-1, 1] {
+            #expect(outline.contains(CGPoint(x: side * 23, y: side * 18)) && outline.contains(CGPoint(x: side * 23, y: 0)))
+            #expect(!outline.contains(CGPoint(x: side * 23, y: side * -2)))
+            #expect(outline.contains(CGPoint(x: side * 55, y: 0)))
+        }
+        #expect(outline.contains(.zero))
+        var pieces = 0
+        outline.forEach { if case .move = $0 { pieces += 1 } }
+        #expect(pieces == 1)
+    }
+
+    @Test func theFilterIsWavyAllTheWayRound() {
+        let outline = PartArt.outline(of: .filter)
+        #expect(isSame(outline.boundingRect, CGRect(x: -38, y: -38, width: 76, height: 76)))
+        // Half way up the waves there is filter and floor by turns.
+        let onFilter = (0..<720).map { step -> Bool in
+            let angle = (Double(step) + 0.5) * .pi / 360
+            return outline.contains(CGPoint(x: cos(angle) * 36, y: sin(angle) * 36))
+        }
+        let edges = onFilter.indices.filter { onFilter[$0] != onFilter[($0 + 1) % onFilter.count] }.count
+        #expect(edges >= 24)
     }
 }
 

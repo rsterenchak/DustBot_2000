@@ -535,6 +535,19 @@ enum CameraScene {
     static let scrubberWaterHex: UInt32 = 0x8FD0EE
     static let scrubberWheelHex: UInt32 = 0x23262A
     static let scrubberWheelHubHex: UInt32 = 0xA9B0B8
+    /// The green of the drum vacuum's drum as 0xRRGGBB, then the near-black of
+    /// the rings round it, the graphite of its motor cap and its nozzle, the grey
+    /// plate on the nozzle, its hose, the pale clips that hold its lid, and its
+    /// wheels and their hubs, in every view. Its lid is in the robot's picked
+    /// colour, and its light is the accent teal.
+    static let drumVacBodyHex: UInt32 = 0x3F8F63
+    static let drumVacBlackHex: UInt32 = 0x1E2227
+    static let drumVacGraphiteHex: UInt32 = 0x2A2F36
+    static let drumVacPlateHex: UInt32 = 0x8D959E
+    static let drumVacHoseHex: UInt32 = 0x4B525B
+    static let drumVacClipHex: UInt32 = 0xC9CED5
+    static let drumVacWheelHex: UInt32 = 0x23262A
+    static let drumVacWheelHubHex: UInt32 = 0xA9B0B8
     /// The grey line round the dock's tower and round the Map view's robot when
     /// they are drawn from above, as 0xRRGGBB, so white shows on a pale floor.
     static let fromAboveOutlineHex: UInt32 = 0x9AA5B1
@@ -648,6 +661,14 @@ enum CameraScene {
         static let scrubberWater = SceneColour(hex: scrubberWaterHex)
         static let scrubberWheel = SceneColour(hex: scrubberWheelHex)
         static let scrubberWheelHub = SceneColour(hex: scrubberWheelHubHex)
+        static let drumVacBody = SceneColour(hex: drumVacBodyHex)
+        static let drumVacBlack = SceneColour(hex: drumVacBlackHex)
+        static let drumVacGraphite = SceneColour(hex: drumVacGraphiteHex)
+        static let drumVacPlate = SceneColour(hex: drumVacPlateHex)
+        static let drumVacHose = SceneColour(hex: drumVacHoseHex)
+        static let drumVacClip = SceneColour(hex: drumVacClipHex)
+        static let drumVacWheel = SceneColour(hex: drumVacWheelHex)
+        static let drumVacWheelHub = SceneColour(hex: drumVacWheelHubHex)
     }
 
     // MARK: - The home
@@ -1411,7 +1432,8 @@ enum CameraScene {
     /// base in the outline of `shape`, a shell in `colour` set in a little
     /// from its edge, a raised round sensor, and a teal light in a dark strip
     /// at the front. The sweeper is built from `SweeperShape` instead, the slim
-    /// robot from `SlimShape` and the scrubber from `ScrubberShape`.
+    /// robot from `SlimShape`, the scrubber from `ScrubberShape` and the drum
+    /// vacuum from `DrumVacShape`.
     static func robot(_ shape: BodyShape, colour: RobotColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
         func part(_ kind: SceneSolid.Kind, _ piece: OutlinePiece, from bottom: Double, to top: Double,
                   _ colour: SceneColour) -> SceneSolid {
@@ -1423,6 +1445,7 @@ enum CameraScene {
         case .sweeper: return sweeper(housing: shell, at: robot, heading: heading)
         case .slim: return slim(shell: shell, lid: SceneColour(hex: colour.shellHex.dark), at: robot, heading: heading)
         case .scrubber: return scrubber(tank: shell, at: robot, heading: heading)
+        case .drumVac: return drumVac(lid: shell, at: robot, heading: heading)
         }
         let sensor = OutlinePiece.round(ahead: 0.5, radius: 4.2)
         let strip = OutlinePiece.box(ahead: 9.2, length: 2.6, width: 8)
@@ -1580,6 +1603,56 @@ enum CameraScene {
             + [cap, panel, light, sensor, windows, water] + wheels
     }
 
+    /// The drum vacuum standing at `robot` and facing `heading`, with its lid in
+    /// the colour `lidColour` and every other part in its own.
+    private static func drumVac(lid lidColour: SceneColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
+        typealias Shape = DrumVacShape
+        func part(_ piece: OutlinePiece, from bottom: Double, to top: Double, _ colour: SceneColour,
+                  kind: SceneSolid.Kind = .robotBody) -> SceneSolid {
+            placed(piece, kind, at: robot, heading: heading, from: bottom, to: top, colour)
+        }
+
+        let ring = OutlinePiece.round(ahead: 0, radius: Shape.ringDiameter / 2)
+        let lowerRing = part(ring, from: Shape.lowerRingBottom, to: Shape.lowerRingTop, Colours.drumVacBlack)
+        let drum = robotOutline(.drumVac, inset: 0).map {
+            part($0, from: Shape.lowerRingTop, to: Shape.drumTop, Colours.drumVacBody)
+        }
+        let upperRing = part(ring, from: Shape.drumTop, to: Shape.upperRingTop, Colours.drumVacBlack)
+        let lid = part(.round(ahead: 0, radius: Shape.lidDiameter / 2),
+                       from: Shape.upperRingTop, to: Shape.lidTop, lidColour)
+        let cap = part(.round(ahead: Shape.capAhead, radius: Shape.capDiameter / 2),
+                       from: Shape.lidTop, to: Shape.capTop, Colours.drumVacGraphite)
+        let light = part(.box(from: Shape.lightBack, to: Shape.lightFront, width: Shape.lightWidth),
+                         from: Shape.lidTop, to: Shape.lightTop, Colours.glow, kind: .robotLight)
+        let nozzle = part(.box(from: Shape.nozzleBack, to: Shape.nozzleFront, width: Shape.nozzleWidth),
+                          from: Shape.nozzleBottom, to: Shape.nozzleTop, Colours.drumVacGraphite)
+        let plate = part(.box(from: Shape.plateBack, to: Shape.plateFront, width: Shape.plateWidth),
+                         from: Shape.nozzleTop, to: Shape.plateTop, Colours.drumVacPlate)
+        let hose = Shape.hoseBalls.map { ball in
+            part(.ball(ahead: ball.ahead, across: ball.across, diameter: Shape.hoseDiameter),
+                 from: ball.height - Shape.hoseDiameter / 2, to: ball.height + Shape.hoseDiameter / 2,
+                 Colours.drumVacHose)
+        }
+        let clips = [-1.0, 1].map { side in
+            part(.box(from: Shape.clipBack, to: Shape.clipFront, across: side * Shape.clipAcross, width: Shape.clipWidth),
+                 from: Shape.clipBottom, to: Shape.clipTop, Colours.drumVacClip)
+        }
+        let wheels = [-1.0, 1].flatMap { side in
+            let axle = Shape.wheelBottom + Shape.wheelDiameter / 2
+            return [
+                part(.wheel(ahead: Shape.wheelAhead, across: side * Shape.wheelAcross,
+                            diameter: Shape.wheelDiameter, width: Shape.wheelWidth),
+                     from: Shape.wheelBottom, to: Shape.wheelBottom + Shape.wheelDiameter, Colours.drumVacWheel),
+                part(.wheel(ahead: Shape.wheelAhead, across: side * Shape.wheelHubAcross,
+                            diameter: Shape.wheelHubDiameter, width: Shape.wheelHubDepth),
+                     from: axle - Shape.wheelHubDiameter / 2, to: axle + Shape.wheelHubDiameter / 2,
+                     Colours.drumVacWheelHub),
+            ]
+        }
+
+        return [lowerRing] + drum + [upperRing, lid, cap, light, nozzle, plate] + hose + clips + wheels
+    }
+
     /// The solid standing on `piece` between two heights, with `piece` placed
     /// from `origin` and turned to `heading`.
     private static func placed(_ piece: OutlinePiece, _ kind: SceneSolid.Kind, at origin: HomePoint, heading: Double,
@@ -1589,8 +1662,8 @@ enum CameraScene {
                           size: ScenePoint(x: piece.length, y: top - bottom, z: piece.width), yaw: heading, colour: colour)
     }
 
-    /// One box, cylinder or wheel of an outline on the floor, the robot's or the
-    /// dock's, placed by how far its middle is ahead of the point the outline
+    /// One box, cylinder, ball or wheel of an outline on the floor, the robot's or
+    /// the dock's, placed by how far its middle is ahead of the point the outline
     /// is measured from and to the right of it.
     private struct OutlinePiece {
         let shape: SceneSolid.Shape
@@ -1610,6 +1683,10 @@ enum CameraScene {
 
         static func round(ahead: Double, across: Double = 0, radius: Double) -> OutlinePiece {
             OutlinePiece(shape: .cylinder, ahead: ahead, across: across, length: 2 * radius, width: 2 * radius)
+        }
+
+        static func ball(ahead: Double, across: Double, diameter: Double) -> OutlinePiece {
+            OutlinePiece(shape: .sphere, ahead: ahead, across: across, length: diameter, width: diameter)
         }
 
         /// A wheel standing on its edge, which rolls the way the outline faces.
@@ -1637,8 +1714,9 @@ enum CameraScene {
     /// The boxes and cylinders that together fill the outline of `shape`,
     /// pulled in by `inset` on every side: the outlines `RobotTopArt` draws,
     /// each as large as fits inside `HomeWorld.robotRadius`. The sweeper's is
-    /// its body alone, without the brushes and wheels that stand out past it, and
-    /// the scrubber's is its body without its pad, squeegee and wheels.
+    /// its body alone, without the brushes and wheels that stand out past it, the
+    /// scrubber's is its body without its pad, squeegee and wheels, and the drum
+    /// vacuum's is its drum alone.
     private static func robotOutline(_ shape: BodyShape, inset: Double) -> [OutlinePiece] {
         switch shape {
         case .round:
@@ -1679,6 +1757,8 @@ enum CameraScene {
             return OutlinePiece.rounded(from: ScrubberShape.back + inset, to: ScrubberShape.front - inset,
                                         width: ScrubberShape.width - 2 * inset, corner: ScrubberShape.corner - inset,
                                         roundsBack: true)
+        case .drumVac:
+            return [.round(ahead: 0, radius: DrumVacShape.drumDiameter / 2 - inset)]
         }
     }
 
@@ -1945,6 +2025,72 @@ enum ScrubberShape {
     static let wheelWidth = 2.2
     static let wheelBottom = 1.5
     static let wheelHubDiameter = 3.6
+    static let wheelHubDepth = 0.2
+    static var wheelHubAcross: Double { wheelAcross + (wheelWidth + wheelHubDepth) / 2 }
+}
+
+/// The drum vacuum's sizes in home points, measured the way `SweeperShape`'s
+/// are, with every part centred across unless it says how far to the side it is.
+/// The Camera view builds its body from these, and `RobotTopArt` draws it from
+/// above by them.
+enum DrumVacShape {
+    // The drum on the robot's middle, standing on one ring and under another.
+    static let ringDiameter = 19.8
+    static let lowerRingBottom = 2.5
+    static let lowerRingTop = 4.5
+    static let drumDiameter = 19.0
+    static let drumTop = 13.2
+    static let upperRingTop = 14.2
+
+    // The lid on the upper ring, and the motor cap on it, higher than
+    // everything else.
+    static let lidDiameter = 18.4
+    static let lidTop = 16.6
+    static let capAhead = -1.0
+    static let capDiameter = 9.0
+    static let capTop = 18.6
+
+    // The light, on the front of the lid.
+    static let lightBack = 7.7
+    static let lightFront = 8.7
+    static let lightWidth = 4.0
+    static let lightTop = 17.0
+
+    // The nozzle in front of the drum, and the plate on it.
+    static let nozzleBack = 9.4
+    static let nozzleFront = 13.5
+    static let nozzleWidth = 17.0
+    static let nozzleBottom = 1.5
+    static let nozzleTop = 4.2
+    static let plateBack = 10.2
+    static let plateFront = 12.8
+    static let plateWidth = 15.0
+    static let plateTop = 4.6
+
+    /// The hose, as balls that overlap so it looks ribbed: how far ahead and to
+    /// the right the middle of each is, and how high, from the drum down to the
+    /// nozzle.
+    static let hoseBalls: [(ahead: Double, across: Double, height: Double)] = [
+        (9.7, 2.4, 10.8), (11.4, 2.2, 10.4), (12.4, 1.7, 8.8), (12.6, 1, 7), (12.3, 0.4, 5.6),
+    ]
+    static let hoseDiameter = 3.4
+
+    // The clip that holds the lid to the drum on each side.
+    static let clipBack = -1.5
+    static let clipFront = 1.5
+    static let clipAcross = 9.5
+    static let clipWidth = 1.4
+    static let clipBottom = 11.4
+    static let clipTop = 15.2
+
+    // The two big wheels at the drum's sides, and the hub on the outside of
+    // each.
+    static let wheelAhead = -6.5
+    static let wheelAcross = 9.8
+    static let wheelDiameter = 10.0
+    static let wheelWidth = 2.4
+    static let wheelBottom = 1.5
+    static let wheelHubDiameter = 5.0
     static let wheelHubDepth = 0.2
     static var wheelHubAcross: Double { wheelAcross + (wheelWidth + wheelHubDepth) / 2 }
 }
