@@ -200,6 +200,7 @@ struct ParcelReveal: Equatable {
             case .round: "Round robot"
             case .squareFront: "Square robot"
             case .compact: "Compact robot"
+            case .sweeper: "Sweeper"
             case nil: "Robot"
             }
         case .sticker(let sticker):

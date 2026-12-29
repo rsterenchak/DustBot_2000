@@ -13,6 +13,8 @@ enum BodyShape: String, Codable, CaseIterable {
     case squareFront
     /// A small rounded square.
     case compact
+    /// A boxy floor sweeper, with brushes and wheels standing out past its body.
+    case sweeper
 }
 
 /// The kinds of loose part the player fits onto a robot.
@@ -25,6 +27,8 @@ enum PartKind: String, Codable, CaseIterable {
     case mopPlate
     case wheel
     case dustbin
+    case bigBrush
+    case hopper
 
     /// What the game says aloud when a part of this kind snaps into place.
     var spokenName: String {
@@ -35,6 +39,8 @@ enum PartKind: String, Codable, CaseIterable {
         case .mopPlate: "Mop plate"
         case .wheel: "Wheel"
         case .dustbin: "Dustbin"
+        case .bigBrush: "Big brush"
+        case .hopper: "Hopper"
         }
     }
 }
@@ -58,7 +64,7 @@ struct RobotPart: Equatable, Hashable {
 
 /// A robot the player can build, with every part it needs.
 struct RobotModel: Identifiable, Equatable {
-    /// The model's number: 1, 2 or 3.
+    /// The model's number, counting from 1.
     let id: Int
     let bodyShape: BodyShape
     let parts: [RobotPart]
@@ -114,7 +120,22 @@ enum RobotCatalog {
         ]
     )
 
-    static let models: [RobotModel] = [round, squareFront, compact]
+    /// An industrial floor sweeper, with two big brushes, one roller brush, a
+    /// hopper and two wheels. It has no mop.
+    static let sweeper = RobotModel(
+        id: 4,
+        bodyShape: .sweeper,
+        parts: [
+            RobotPart(.bigBrush, x: 76, y: 76),
+            RobotPart(.bigBrush, x: 224, y: 76),
+            RobotPart(.rollerBrush, x: 150, y: 150),
+            RobotPart(.hopper, x: 150, y: 220),
+            RobotPart(.wheel, x: 68, y: 214),
+            RobotPart(.wheel, x: 232, y: 214),
+        ]
+    )
+
+    static let models: [RobotModel] = [round, squareFront, compact, sweeper]
 
     /// The model with this number, or nil if there is none.
     static func model(id: Int) -> RobotModel? {

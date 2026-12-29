@@ -5,6 +5,7 @@
 
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import DustBot
 
@@ -1110,6 +1111,61 @@ struct RobotBodyTests {
         for corner in wheel.floorCorners {
             #expect(abs(abs((corner - spot).dot(ahead)) - 4) < 1e-9)
             #expect(abs(abs((corner - spot).dot(right)) - 1.5) < 1e-9)
+        }
+    }
+
+    // MARK: The sweeper
+
+    @Test func theSweeperStandsClearOfTheFloorAndIsMadeOfFewParts() {
+        let solids = CameraScene.robot(.sweeper, colour: .teal, at: spot, heading: 0)
+        #expect(solids.count <= 30)
+        #expect(solids.allSatisfy { $0.bottom >= 1.5 - 1e-9 && $0.top <= 20 })
+    }
+
+    @Test(arguments: RobotColour.allCases)
+    func onlyTheSweepersHousingIsInThePickedColour(colour: RobotColour) {
+        let solids = CameraScene.robot(.sweeper, colour: colour, at: spot, heading: 0)
+        func between(_ bottom: Double, _ top: Double) -> [SceneSolid] {
+            solids.filter { abs($0.bottom - bottom) < 1e-9 && abs($0.top - top) < 1e-9 }
+        }
+        let picked = SceneColour(hex: colour.shellHex.light)
+        let housing = between(11, 16.5), body = between(2.8, 11)
+        #expect(!housing.isEmpty && !body.isEmpty)
+        #expect(housing.allSatisfy { $0.colour == picked })
+        #expect(solids.filter { $0.colour == picked }.count == housing.count)
+        #expect(body.allSatisfy { $0.colour == SceneColour(hex: 0xF2B61F) })
+    }
+
+    @Test func theSweepersWheelsStandAtItsSidesWithTheirHubsOutermost() {
+        let solids = CameraScene.robot(.sweeper, colour: .teal, at: .zero, heading: 0)
+        let wheels = solids.filter { $0.shape == .wheel }
+        #expect(wheels.count == 4)
+        let sides = solids.filter { $0.shape == .box }.flatMap(\.floorCorners).map { abs($0.y) }.max() ?? 0
+        #expect(wheels.allSatisfy { abs($0.centre.z) - $0.size.z / 2 >= sides - 1e-9 })
+        #expect(wheels.allSatisfy { abs($0.size.x - $0.size.y) < 1e-9 && abs($0.centre.y - 5.8) < 1e-9 })
+        let widest = wheels.max { abs($0.centre.z) + $0.size.z / 2 < abs($1.centre.z) + $1.size.z / 2 }
+        #expect(widest?.colour == SceneColour(hex: 0xA9B0B8))
+    }
+
+    /// The Shelf's dashed outline, the body itself and the ring of a picked
+    /// robot.
+    @Test(arguments: [4, 0, -10] as [CGFloat])
+    func fromAboveTheSweeperHasOneEdgeRoundItsBodyBrushesAndWheels(inset: CGFloat) {
+        let outline = RobotTopArt.outline(.sweeper, inset: inset)
+        var pieces = 0
+        outline.forEach { if case .move = $0 { pieces += 1 } }
+        #expect(pieces == 1)
+
+        // Where the parts reach in home points, at 9.16 to a home point.
+        let edge = outline.boundingRect
+        #expect(abs(edge.minX - (150 - 12.5 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxX - (150 + 12.5 * 9.16 - inset)) < 0.1)
+        #expect(abs(edge.minY - (150 - 12.8 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxY - (150 + 12.5 * 9.16 - inset)) < 0.1)
+        for side in [-1.0, 1] {
+            // A brush, and a wheel's far edge.
+            #expect(outline.contains(CGPoint(x: 150 + side * 7.9 * 9.16, y: 150 - 8.2 * 9.16)))
+            #expect(outline.contains(CGPoint(x: 150 + side * (10.5 * 9.16 - inset), y: 150 + 6 * 9.16)))
         }
     }
 
