@@ -343,6 +343,10 @@ private enum RobotArt {
             body = RobotTopArt.sweeperBody(inset: 0)
             bounds = body.boundingRect
             casterY = 92
+        case .slim:
+            body = RobotTopArt.outline(.slim, inset: 0)
+            bounds = body.boundingRect
+            casterY = 88
         }
 
         context.fill(body, with: .radialGradient(
@@ -379,7 +383,7 @@ private enum RobotArt {
 /// Draws each kind of part and its dashed outline, centred on the origin, in
 /// the units of the 300 × 300 bench picture.
 enum PartArt {
-    /// The box a part's picture fills.
+    /// The box a part's picture fills, with the part's middle in its middle.
     static func size(of kind: PartKind) -> CGSize {
         switch kind {
         case .wheel: CGSize(width: 48, height: 92)
@@ -390,6 +394,8 @@ enum PartArt {
         case .dustbin: CGSize(width: 124, height: 60)
         case .bigBrush: CGSize(width: 88, height: 88)
         case .hopper: CGSize(width: 108, height: 56)
+        case .camera: CGSize(width: 96, height: 32)
+        case .battery: CGSize(width: 92, height: 68)
         }
     }
 
@@ -403,6 +409,8 @@ enum PartArt {
         case .dustbin: roundedRect(-62, -30, 124, 60, 13)
         case .bigBrush: bristles
         case .hopper: hopper(front: 80, back: 108, depth: 56)
+        case .camera: cameraBar(inset: 0).union(cameraLens)
+        case .battery: battery(inset: 0)
         }
     }
 
@@ -428,6 +436,21 @@ enum PartArt {
             ])
             path.closeSubpath()
         }
+    }
+
+    /// The camera's bar with its round ends, pulled in by `inset` on every side.
+    private static func cameraBar(inset: CGFloat) -> Path {
+        roundedRect(-48 + inset, -12 + inset, 96 - 2 * inset, 24 - 2 * inset, 12 - inset)
+    }
+
+    /// The camera's round lens, which stands out past the bar's long sides.
+    private static var cameraLens: Path { circle(x: 0, y: 0, r: 16) }
+
+    /// The battery's block with the tab at its front, pulled in by `inset` on
+    /// every side. The tab reaches down into the block so the two join.
+    private static func battery(inset: CGFloat) -> Path {
+        roundedRect(-46 + inset, -24 + inset, 92 - 2 * inset, 54 - 2 * inset, 8 - inset)
+            .union(roundedRect(-14 + inset, -34 + inset, 28 - 2 * inset, 24, 4 - inset))
     }
 
     static func drawOutline(_ kind: PartKind, glowing: Bool, in context: GraphicsContext) {
@@ -511,6 +534,18 @@ enum PartArt {
             context.fill(hopper(front: 60, back: 80, depth: 32), with: .color(Color(hex: 0x14171A)))
             context.stroke(box, with: .color(Color(hex: CameraScene.sweeperBodyHex)),
                            style: StrokeStyle(lineWidth: 4, lineJoin: .round))
+        case .camera:
+            // A paler edge keeps the dark bar apart from the dark body.
+            context.fill(cameraBar(inset: 0), with: .color(Color(hex: 0x5A6068)))
+            context.fill(cameraBar(inset: 2), with: .color(Color(hex: CameraScene.slimCameraHex)))
+            context.fill(cameraLens, with: .color(Color(hex: CameraScene.slimLensHex)))
+            context.fill(circle(x: 0, y: 0, r: 7), with: .color(Color(hex: CameraScene.slimCameraHex)))
+        case .battery:
+            context.fill(battery(inset: 0), with: .color(Color(hex: 0x5A6068)))
+            context.fill(battery(inset: 2), with: .color(Color(hex: CameraScene.slimBaseHex)))
+            for x: CGFloat in [-9, 3] {
+                context.fill(roundedRect(x, -31, 6, 7, 1.5), with: .color(Color(hex: CameraScene.dockContactHex)))
+            }
         }
     }
 

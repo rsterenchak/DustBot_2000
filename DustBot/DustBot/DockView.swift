@@ -479,13 +479,19 @@ enum DockTopArt {
 
 /// Draws the robot seen from above, right way up, in a 300 × 300 picture with
 /// its front at the top: a graphite base, a top shell in the robot's colour,
-/// a bumper across the front and a round sensor turret. The sweeper has parts of
-/// its own instead. Home again draws the robot on its dock, and a robot it
-/// reveals, with this too.
+/// a bumper across the front and a round sensor turret. The sweeper and the slim
+/// robot have parts of their own instead. Home again draws the robot on its
+/// dock, and a robot it reveals, with this too.
 enum RobotTopArt {
     static func draw(_ shape: BodyShape, colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
-        guard shape != .sweeper else {
+        switch shape {
+        case .round, .squareFront, .compact:
+            break
+        case .sweeper:
             drawSweeper(colour: colour, glowing: glowing, in: context)
+            return
+        case .slim:
+            drawSlim(colour: colour, glowing: glowing, in: context)
             return
         }
         let base = outline(shape, inset: 0)
@@ -559,22 +565,25 @@ enum RobotTopArt {
                 $0.union(disc(ahead: Sweeper.brushAhead, across: $1 * Sweeper.brushAcross,
                               diameter: Sweeper.brushDiameter, inset: inset))
             }
+        case .slim:
+            return Path(roundedRect: strip(from: Slim.back, to: Slim.front, width: Slim.width).insetBy(dx: inset, dy: inset),
+                        cornerRadius: Slim.corner * homePointScale - inset)
         }
     }
+
+    /// How many points of the picture one home point takes in the sweeper and
+    /// the slim robot. Their middle is the picture's middle.
+    private static let homePointScale = 9.16
 
     // MARK: The sweeper
 
     private typealias Sweeper = SweeperShape
 
-    /// How many points of the picture one home point of the sweeper takes. Its
-    /// middle is the picture's middle.
-    private static let sweeperScale = 9.16
-
     /// The sweeper's body alone, pulled in by `inset` on every side. Turned
     /// over on the Build bench it has the same outline.
     static func sweeperBody(inset: CGFloat) -> Path {
         Path(roundedRect: strip(from: Sweeper.back, to: Sweeper.front, width: Sweeper.width).insetBy(dx: inset, dy: inset),
-             cornerRadius: Sweeper.corner * sweeperScale - inset)
+             cornerRadius: Sweeper.corner * homePointScale - inset)
     }
 
     /// The sweeper's parts from the lowest to the highest, where `SweeperShape`
@@ -626,7 +635,7 @@ enum RobotTopArt {
         fill(Path(strip(from: Sweeper.housingFront, to: Sweeper.grilleFront, width: Sweeper.grilleWidth)),
              CameraScene.sweeperGrilleHex)
         let housingFrame = strip(from: Sweeper.back, to: Sweeper.housingFront, width: Sweeper.width)
-        let corner = Sweeper.corner * sweeperScale
+        let corner = Sweeper.corner * homePointScale
         let housing = Path(roundedRect: housingFrame, cornerRadii: RectangleCornerRadii(
             topLeading: 0, bottomLeading: corner, bottomTrailing: corner, topTrailing: 0
         ))
@@ -643,18 +652,59 @@ enum RobotTopArt {
         fill(disc(ahead: Sweeper.beaconAhead, diameter: Sweeper.beaconDiameter), CameraScene.sweeperBeaconHex)
     }
 
-    /// The picture's rectangle for a part of the sweeper reaching from `back`
+    // MARK: The slim robot
+
+    private typealias Slim = SlimShape
+
+    /// The slim robot's parts where `SlimShape` puts them in the Camera view's
+    /// 3D body too. The base is left out, as the shell on it hides all of it.
+    private static func drawSlim(colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
+        func fill(_ path: Path, _ colour: Color) {
+            context.fill(path, with: .color(colour))
+        }
+        func edge(_ path: Path) {
+            context.stroke(path, with: .color(.black.opacity(0.18)), lineWidth: 2)
+        }
+
+        let tint = colour.shell
+        let shell = outline(.slim, inset: 0)
+        fill(shell, tint.light)
+        edge(shell)
+
+        let lid = Path(roundedRect: strip(from: Slim.lidBack, to: Slim.lidFront, width: Slim.lidWidth),
+                       cornerRadius: Slim.lidCorner * homePointScale)
+        fill(lid, tint.dark)
+        edge(lid)
+
+        // Drawn over the shell's edge, though it is lower, so all of its depth
+        // shows as a dark line.
+        fill(Path(strip(from: Slim.cameraBack, to: Slim.cameraFront, width: Slim.cameraWidth)),
+             Color(hex: CameraScene.slimCameraHex))
+        fill(Path(strip(from: Slim.cameraFront, to: Slim.lensFront, width: Slim.lensWidth)),
+             Color(hex: CameraScene.slimLensHex))
+
+        fill(Path(strip(from: Slim.lightBack, to: Slim.lightFront, width: Slim.lightWidth)),
+             lightColour(glowing: glowing))
+
+        let button = disc(ahead: Slim.buttonAhead, diameter: Slim.buttonDiameter)
+        fill(button, Color(hex: CameraScene.slimButtonHex))
+        edge(button)
+    }
+
+    // MARK: Home points
+
+    /// The picture's rectangle for a part of a robot reaching from `back`
     /// to `front` ahead of its middle, `width` wide and `across` to its right,
     /// all in home points.
     private static func strip(from back: Double, to front: Double, across: Double = 0, width: Double) -> CGRect {
-        CGRect(x: 150 + (across - width / 2) * sweeperScale, y: 150 - front * sweeperScale,
-               width: width * sweeperScale, height: (front - back) * sweeperScale)
+        CGRect(x: 150 + (across - width / 2) * homePointScale, y: 150 - front * homePointScale,
+               width: width * homePointScale, height: (front - back) * homePointScale)
     }
 
-    /// The picture's circle for a round part of the sweeper, placed the same
+    /// The picture's circle for a round part of a robot, placed the same
     /// way and pulled in by `inset`.
     private static func disc(ahead: Double, across: Double = 0, diameter: Double, inset: CGFloat = 0) -> Path {
-        circle(x: 150 + across * sweeperScale, y: 150 - ahead * sweeperScale, r: diameter / 2 * sweeperScale - inset)
+        circle(x: 150 + across * homePointScale, y: 150 - ahead * homePointScale, r: diameter / 2 * homePointScale - inset)
     }
 
     private static func circle(x: CGFloat, y: CGFloat, r: CGFloat) -> Path {

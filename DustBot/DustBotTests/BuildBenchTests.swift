@@ -193,9 +193,10 @@ struct BuildBenchTests {
 @MainActor
 struct PartOutlineTests {
 
-    @Test func noTwoOfTheSweepersOutlinesTouchAndAllAreInsideThePicture() {
+    @Test(arguments: [RobotCatalog.sweeper.id, RobotCatalog.slim.id])
+    func noTwoOutlinesTouchAndAllAreInsideThePicture(id: Int) throws {
         let picture = CGRect(x: 0, y: 0, width: 300, height: 300)
-        let frames = RobotCatalog.sweeper.parts.map { part in
+        let frames = try #require(RobotCatalog.model(id: id)).parts.map { part in
             PartArt.outline(of: part.kind).boundingRect
                 .offsetBy(dx: part.outlinePosition.x, dy: part.outlinePosition.y)
         }
@@ -226,6 +227,35 @@ struct PartOutlineTests {
         #expect(outline.boundingRect == CGRect(x: -54, y: -28, width: 108, height: 56))
         #expect(outline.contains(CGPoint(x: 39, y: -27)) && !outline.contains(CGPoint(x: 42, y: -27)))
         #expect(outline.contains(CGPoint(x: 52, y: 27)))
+    }
+
+    /// Whether `frame` is where `expected` is, but for rounding.
+    private func isSame(_ frame: CGRect, _ expected: CGRect) -> Bool {
+        abs(frame.minX - expected.minX) < 0.01 && abs(frame.maxX - expected.maxX) < 0.01
+            && abs(frame.minY - expected.minY) < 0.01 && abs(frame.maxY - expected.maxY) < 0.01
+    }
+
+    @Test func theCameraIsABarWithRoundEndsAndALensStandingOutInItsMiddle() {
+        let outline = PartArt.outline(of: .camera)
+        #expect(isSame(outline.boundingRect, CGRect(x: -48, y: -16, width: 96, height: 32)))
+        for side: CGFloat in [-1, 1] {
+            #expect(outline.contains(CGPoint(x: 0, y: side * 15)) && !outline.contains(CGPoint(x: 16, y: side * 15)))
+            #expect(outline.contains(CGPoint(x: side * 47, y: 0)) && !outline.contains(CGPoint(x: side * 46, y: 10)))
+        }
+    }
+
+    @Test func theBatteryIsABlockWithATabAtTheFront() {
+        let outline = PartArt.outline(of: .battery)
+        #expect(isSame(outline.boundingRect, CGRect(x: -46, y: -34, width: 92, height: 64)))
+        #expect(outline.contains(CGPoint(x: 0, y: -33)))
+        for side: CGFloat in [-1, 1] {
+            #expect(outline.contains(CGPoint(x: side * 13, y: -26)) && !outline.contains(CGPoint(x: side * 15, y: -26)))
+            #expect(outline.contains(CGPoint(x: side * 45, y: 0)))
+        }
+        // The tab and the block are one edge.
+        var pieces = 0
+        outline.forEach { if case .move = $0 { pieces += 1 } }
+        #expect(pieces == 1)
     }
 }
 

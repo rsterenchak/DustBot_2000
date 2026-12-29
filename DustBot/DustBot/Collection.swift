@@ -223,7 +223,7 @@ final class PlayerCollection {
         .room(.livingRoom), .colour(.charcoal), .model(RobotCatalog.round.id),
         .room(.kitchen), .colour(.white), .room(.bedroom), .model(RobotCatalog.squareFront.id),
         .room(.loadingBay), .colour(.teal), .model(RobotCatalog.compact.id),
-        .colour(.sand), .model(RobotCatalog.sweeper.id), .colour(.red), .colour(.blue),
+        .colour(.sand), .model(RobotCatalog.sweeper.id), .colour(.red), .model(RobotCatalog.slim.id), .colour(.blue),
         .room(.aisles), .room(.racking), .room(.carBay), .room(.workshop), .room(.storage),
     ]
 
