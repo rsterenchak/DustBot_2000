@@ -22,4 +22,8 @@ struct RobotCatalogTests {
     @Test func theSlimRobotDoesNotMop() {
         #expect(!RobotCatalog.slim.mops)
     }
+
+    @Test func theScrubberMops() {
+        #expect(RobotCatalog.scrubber.mops)
+    }
 }

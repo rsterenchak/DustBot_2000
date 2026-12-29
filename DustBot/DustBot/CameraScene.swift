@@ -521,6 +521,20 @@ enum CameraScene {
     static let slimCameraHex: UInt32 = 0x1E2227
     static let slimLensHex: UInt32 = 0x5F7F9C
     static let slimButtonHex: UInt32 = 0xC58A5A
+    /// The blue of the scrubber's body and its filler cap as 0xRRGGBB, then its
+    /// pale pad, the graphite of the disc that drives it, the near-black of its
+    /// rubber, seam, panel and sensor, the grey bar of its squeegee, its windows
+    /// and the water in them, and its wheels and their hubs, in every view. Its
+    /// tank is in the robot's picked colour, and its light is the accent teal.
+    static let scrubberBodyHex: UInt32 = 0x2F74C0
+    static let scrubberPadHex: UInt32 = 0xDFE4EA
+    static let scrubberGraphiteHex: UInt32 = 0x2A2F36
+    static let scrubberBlackHex: UInt32 = 0x1E2227
+    static let scrubberSqueegeeHex: UInt32 = 0x8D959E
+    static let scrubberWindowHex: UInt32 = 0x1D4F8A
+    static let scrubberWaterHex: UInt32 = 0x8FD0EE
+    static let scrubberWheelHex: UInt32 = 0x23262A
+    static let scrubberWheelHubHex: UInt32 = 0xA9B0B8
     /// The grey line round the dock's tower and round the Map view's robot when
     /// they are drawn from above, as 0xRRGGBB, so white shows on a pale floor.
     static let fromAboveOutlineHex: UInt32 = 0x9AA5B1
@@ -625,6 +639,15 @@ enum CameraScene {
         static let slimCamera = SceneColour(hex: slimCameraHex)
         static let slimLens = SceneColour(hex: slimLensHex)
         static let slimButton = SceneColour(hex: slimButtonHex)
+        static let scrubberBody = SceneColour(hex: scrubberBodyHex)
+        static let scrubberPad = SceneColour(hex: scrubberPadHex)
+        static let scrubberGraphite = SceneColour(hex: scrubberGraphiteHex)
+        static let scrubberBlack = SceneColour(hex: scrubberBlackHex)
+        static let scrubberSqueegee = SceneColour(hex: scrubberSqueegeeHex)
+        static let scrubberWindow = SceneColour(hex: scrubberWindowHex)
+        static let scrubberWater = SceneColour(hex: scrubberWaterHex)
+        static let scrubberWheel = SceneColour(hex: scrubberWheelHex)
+        static let scrubberWheelHub = SceneColour(hex: scrubberWheelHubHex)
     }
 
     // MARK: - The home
@@ -1387,8 +1410,8 @@ enum CameraScene {
     /// The robot itself, standing at `robot` and facing `heading`: a graphite
     /// base in the outline of `shape`, a shell in `colour` set in a little
     /// from its edge, a raised round sensor, and a teal light in a dark strip
-    /// at the front. The sweeper is built from `SweeperShape` instead, and the
-    /// slim robot from `SlimShape`.
+    /// at the front. The sweeper is built from `SweeperShape` instead, the slim
+    /// robot from `SlimShape` and the scrubber from `ScrubberShape`.
     static func robot(_ shape: BodyShape, colour: RobotColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
         func part(_ kind: SceneSolid.Kind, _ piece: OutlinePiece, from bottom: Double, to top: Double,
                   _ colour: SceneColour) -> SceneSolid {
@@ -1399,6 +1422,7 @@ enum CameraScene {
         case .round, .squareFront, .compact: break
         case .sweeper: return sweeper(housing: shell, at: robot, heading: heading)
         case .slim: return slim(shell: shell, lid: SceneColour(hex: colour.shellHex.dark), at: robot, heading: heading)
+        case .scrubber: return scrubber(tank: shell, at: robot, heading: heading)
         }
         let sensor = OutlinePiece.round(ahead: 0.5, radius: 4.2)
         let strip = OutlinePiece.box(ahead: 9.2, length: 2.6, width: 8)
@@ -1500,6 +1524,62 @@ enum CameraScene {
         return base + shell + lid + [camera, lens, light, button]
     }
 
+    /// The scrubber standing at `robot` and facing `heading`, with its water
+    /// tank in the colour `tankColour` and every other part in its own.
+    private static func scrubber(tank tankColour: SceneColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
+        typealias Shape = ScrubberShape
+        func part(_ piece: OutlinePiece, from bottom: Double, to top: Double, _ colour: SceneColour,
+                  kind: SceneSolid.Kind = .robotBody) -> SceneSolid {
+            placed(piece, kind, at: robot, heading: heading, from: bottom, to: top, colour)
+        }
+
+        let pad = part(.round(ahead: Shape.padAhead, radius: Shape.padDiameter / 2),
+                       from: Shape.padBottom, to: Shape.padTop, Colours.scrubberPad)
+        let padDrive = part(.round(ahead: Shape.padAhead, radius: Shape.padDriveDiameter / 2),
+                            from: Shape.padTop, to: Shape.padDriveTop, Colours.scrubberGraphite)
+        let rubber = part(.box(from: Shape.rubberBack, to: Shape.squeegeeFront, width: Shape.rubberWidth),
+                          from: Shape.rubberBottom, to: Shape.rubberTop, Colours.scrubberBlack)
+        let squeegee = part(.box(from: Shape.squeegeeBack, to: Shape.squeegeeFront, width: Shape.squeegeeWidth),
+                            from: Shape.rubberTop, to: Shape.squeegeeTop, Colours.scrubberSqueegee)
+
+        let outline = robotOutline(.scrubber, inset: 0)
+        let body = outline.map { part($0, from: Shape.bodyBottom, to: Shape.bodyTop, Colours.scrubberBody) }
+        let seam = Shape.seamInsets.map { inset in
+            part(.box(from: Shape.back + inset.ends, to: Shape.front - inset.ends, width: Shape.width - 2 * inset.sides),
+                 from: Shape.bodyTop, to: Shape.seamTop, Colours.scrubberBlack)
+        }
+        let tank = outline.map { part($0, from: Shape.seamTop, to: Shape.tankTop, tankColour) }
+        let cap = part(.round(ahead: Shape.capAhead, radius: Shape.capDiameter / 2),
+                       from: Shape.tankTop, to: Shape.capTop, Colours.scrubberBody)
+        let panel = part(.box(from: Shape.panelBack, to: Shape.panelFront, width: Shape.panelWidth),
+                         from: Shape.tankTop, to: Shape.panelTop, Colours.scrubberBlack)
+        let light = part(.box(from: Shape.lightBack, to: Shape.lightFront, width: Shape.lightWidth),
+                         from: Shape.panelTop, to: Shape.lightTop, Colours.glow, kind: .robotLight)
+        let sensor = part(.box(from: Shape.front, to: Shape.sensorFront, width: Shape.sensorWidth),
+                          from: Shape.sensorBottom, to: Shape.sensorTop, Colours.scrubberBlack)
+        // Each of these reaches right through the body and shows at both sides
+        // of it, as the window and as its water.
+        let windows = part(.box(from: Shape.windowBack, to: Shape.windowFront, width: Shape.windowWidth),
+                           from: Shape.windowBottom, to: Shape.windowTop, Colours.scrubberWindow)
+        let water = part(.box(from: Shape.waterBack, to: Shape.waterFront, width: Shape.waterWidth),
+                         from: Shape.waterBottom, to: Shape.waterTop, Colours.scrubberWater)
+        let wheels = [-1.0, 1].flatMap { side in
+            let axle = Shape.wheelBottom + Shape.wheelDiameter / 2
+            return [
+                part(.wheel(ahead: Shape.wheelAhead, across: side * Shape.wheelAcross,
+                            diameter: Shape.wheelDiameter, width: Shape.wheelWidth),
+                     from: Shape.wheelBottom, to: Shape.wheelBottom + Shape.wheelDiameter, Colours.scrubberWheel),
+                part(.wheel(ahead: Shape.wheelAhead, across: side * Shape.wheelHubAcross,
+                            diameter: Shape.wheelHubDiameter, width: Shape.wheelHubDepth),
+                     from: axle - Shape.wheelHubDiameter / 2, to: axle + Shape.wheelHubDiameter / 2,
+                     Colours.scrubberWheelHub),
+            ]
+        }
+
+        return [pad, padDrive, rubber, squeegee] + body + seam + tank
+            + [cap, panel, light, sensor, windows, water] + wheels
+    }
+
     /// The solid standing on `piece` between two heights, with `piece` placed
     /// from `origin` and turned to `heading`.
     private static func placed(_ piece: OutlinePiece, _ kind: SceneSolid.Kind, at origin: HomePoint, heading: Double,
@@ -1557,7 +1637,8 @@ enum CameraScene {
     /// The boxes and cylinders that together fill the outline of `shape`,
     /// pulled in by `inset` on every side: the outlines `RobotTopArt` draws,
     /// each as large as fits inside `HomeWorld.robotRadius`. The sweeper's is
-    /// its body alone, without the brushes and wheels that stand out past it.
+    /// its body alone, without the brushes and wheels that stand out past it, and
+    /// the scrubber's is its body without its pad, squeegee and wheels.
     private static func robotOutline(_ shape: BodyShape, inset: Double) -> [OutlinePiece] {
         switch shape {
         case .round:
@@ -1593,6 +1674,10 @@ enum CameraScene {
         case .slim:
             return OutlinePiece.rounded(from: SlimShape.back + inset, to: SlimShape.front - inset,
                                         width: SlimShape.width - 2 * inset, corner: SlimShape.corner - inset,
+                                        roundsBack: true)
+        case .scrubber:
+            return OutlinePiece.rounded(from: ScrubberShape.back + inset, to: ScrubberShape.front - inset,
+                                        width: ScrubberShape.width - 2 * inset, corner: ScrubberShape.corner - inset,
                                         roundsBack: true)
         }
     }
@@ -1777,6 +1862,91 @@ enum SlimShape {
     static let buttonAhead = -8.0
     static let buttonDiameter = 4.8
     static let buttonTop = 7.2
+}
+
+/// The scrubber's sizes in home points, measured the way `SweeperShape`'s are,
+/// with every part but the wheels centred across. The Camera view builds its
+/// body from these, and `RobotTopArt` draws it from above by them.
+enum ScrubberShape {
+    // The pad under the front, and the smaller disc on it that drives it.
+    static let padAhead = 6.6
+    static let padDiameter = 18.4
+    static let padBottom = 1.5
+    static let padTop = 2.2
+    static let padDriveDiameter = 17.2
+    static let padDriveTop = 4.6
+
+    // The squeegee behind the body: a rubber edge on the floor and the bar on
+    // it, level with each other at the front.
+    static let squeegeeFront = -11.4
+    static let rubberBack = -12.8
+    static let rubberWidth = 18.8
+    static let rubberBottom = 1.5
+    static let rubberTop = 2.7
+    static let squeegeeBack = -12.4
+    static let squeegeeWidth = 18.0
+    static let squeegeeTop = 3.6
+
+    // The body, the dark seam on it, and the water tank on that in the body's
+    // outline again.
+    static let back = -11.0
+    static let front = 9.0
+    static let width = 16.0
+    static let corner = 3.5
+    static let bodyBottom = 3.0
+    static let bodyTop = 11.5
+    static let seamTop = 12.0
+    static let tankTop = 17.4
+
+    /// How far in from the body's ends and sides each box of the seam is. The
+    /// seam is a slit so low that three boxes stepping round the corners show
+    /// as the body's outline set in by 0.5.
+    static let seamInsets: [(ends: Double, sides: Double)] = [(0.5, 1.9), (1.1, 1.1), (1.9, 0.5)]
+
+    // The filler cap on the tank, higher than everything else.
+    static let capAhead = -5.5
+    static let capDiameter = 6.4
+    static let capTop = 18.6
+
+    // The panel on the tank's front half, and the light on it.
+    static let panelBack = 2.2
+    static let panelFront = 8.8
+    static let panelWidth = 8.0
+    static let panelTop = 17.8
+    static let lightBack = 7.7
+    static let lightFront = 8.7
+    static let lightWidth = 6.0
+    static let lightTop = 18.2
+
+    // The sensor on the body's front.
+    static let sensorFront = 9.2
+    static let sensorWidth = 6.0
+    static let sensorBottom = 6.0
+    static let sensorTop = 9.0
+
+    // The window in each side of the body and the water in it, both as wide as
+    // from one side's to the other's.
+    static let windowBack = -2.2
+    static let windowFront = 5.2
+    static let windowWidth = 16.4
+    static let windowBottom = 5.2
+    static let windowTop = 10.6
+    static let waterBack = -1.7
+    static let waterFront = 4.7
+    static let waterWidth = 16.8
+    static let waterBottom = 5.7
+    static let waterTop = 9.0
+
+    // The two wheels against the body's sides, and the hub on the outside of
+    // each.
+    static let wheelAhead = -6.5
+    static let wheelAcross = 9.1
+    static let wheelDiameter = 7.4
+    static let wheelWidth = 2.2
+    static let wheelBottom = 1.5
+    static let wheelHubDiameter = 3.6
+    static let wheelHubDepth = 0.2
+    static var wheelHubAcross: Double { wheelAcross + (wheelWidth + wheelHubDepth) / 2 }
 }
 
 /// Where each part of the dock is in a picture of it from above, with the wall
