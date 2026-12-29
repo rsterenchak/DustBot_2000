@@ -839,7 +839,7 @@
   - Completed: 2026-12-29
   <!-- id: b2ac8be0-fc3c-4248-a0a2-ede47796283b -->
 
-- [ ] **[MEDIUM]** Add a slim home robot with a camera strip as a robot he can earn, build and drive
+- [x] **[MEDIUM]** Add a slim home robot with a camera strip as a robot he can earn, build and drive
   - Type: feature
   - Description: Add model 5, a modern home robot that is as flat as the sweeper is tall: a low rounded rectangle with no turret, a dark camera strip across its front and one copper button on top. It has its own parts on the Build bench and comes as a reward. It cleans and drives exactly as the others do, and has no mop. Build it the way the sweeper is built.
   - Body in the Camera view: sizes are in home points. "From … to …" is along the way the robot faces, measured from its middle, with minus behind it. Everything is centred across.
@@ -857,4 +857,5 @@
   - Out of scope: the other new robots, how any robot cleans or drives, any use of the camera strip in the game, sounds and vibrations, the round marker on the Map and the mini map, the bumper along the bottom of the Camera view, `project.md` and `CLAUDE.md`.
   - File: `DustBot/DustBot/RobotCatalog.swift`, `DustBot/DustBot/Collection.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBotTests/RobotCatalogTests.swift`, `DustBot/DustBotTests/CollectionTests.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-29
   <!-- id: 96704665-6b3e-45d1-9c87-77abfef44338 -->
