@@ -883,7 +883,7 @@
   - Completed: 2026-12-29
   <!-- id: facfb801-ebee-4c84-9ddb-3ee68ffd956e -->
 
-- [ ] **[MEDIUM]** Add a green drum vacuum for the garage as a robot he can earn, build and drive
+- [x] **[MEDIUM]** Add a green drum vacuum for the garage as a robot he can earn, build and drive
   - Type: feature
   - Description: Add model 7, a shop vacuum that drives itself: a round green drum on two big wheels, with a lid held by clips, and a ribbed hose that runs down to a wide nozzle in front. It has its own parts on the Build bench and comes as a reward. It cleans and drives exactly as the others do, and has no mop. Build it the way the sweeper is built.
   - Body in the Camera view: sizes are in home points. "From … to …" is along the way the robot faces, measured from its middle, with minus behind it. Everything is centred across unless it says otherwise.
@@ -902,4 +902,5 @@
   - Out of scope: how any robot cleans or drives, a hose that moves, sounds and vibrations, the round marker on the Map and the mini map, the bumper along the bottom of the Camera view, and `project.md`.
   - File: `DustBot/DustBot/RobotCatalog.swift`, `DustBot/DustBot/Collection.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/HomeAgainView.swift`, `CLAUDE.md`, `DustBot/DustBotTests/RobotCatalogTests.swift`, `DustBot/DustBotTests/CollectionTests.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-29
   <!-- id: cc7d0c7c-e2c2-4a7f-b004-c57bb615ed0f -->
