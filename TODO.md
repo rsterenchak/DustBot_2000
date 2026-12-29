@@ -860,7 +860,7 @@
   - Completed: 2026-12-29
   <!-- id: 96704665-6b3e-45d1-9c87-77abfef44338 -->
 
-- [ ] **[MEDIUM]** Add a warehouse floor scrubber that mops as a robot he can earn, build and drive
+- [x] **[MEDIUM]** Add a warehouse floor scrubber that mops as a robot he can earn, build and drive
   - Type: feature
   - Description: Add model 6, an industrial floor scrubber: a tall blue machine with a water tank on top, one big round scrubbing pad that shows at the front, a squeegee bar behind, and a window in each side that shows the water. It is the new robot that mops: it leaves the wet stripe and wipes up spills, the same way models 1 and 2 do. It has its own parts on the Build bench and comes as a reward. Build it the way the sweeper is built.
   - Body in the Camera view: sizes are in home points. "From … to …" is along the way the robot faces, measured from its middle, with minus behind it. Everything is centred across unless it says otherwise.
@@ -880,4 +880,5 @@
   - Out of scope: the drum vacuum, how the wet stripe looks or how long it lasts, how any robot drives, water that runs out, sounds and vibrations, the round marker on the Map and the mini map, the bumper along the bottom of the Camera view, `project.md` and `CLAUDE.md`.
   - File: `DustBot/DustBot/RobotCatalog.swift`, `DustBot/DustBot/Collection.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBotTests/RobotCatalogTests.swift`, `DustBot/DustBotTests/CollectionTests.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-29
   <!-- id: facfb801-ebee-4c84-9ddb-3ee68ffd956e -->
