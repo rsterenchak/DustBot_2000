@@ -316,7 +316,8 @@ private enum RobotArt {
     static func drawBody(_ shape: BodyShape, in context: GraphicsContext) {
         let body: Path
         let bounds: CGRect
-        let casterY: CGFloat
+        /// The middle of the front caster, or nil on a robot with none.
+        let casterY: CGFloat?
         switch shape {
         case .round:
             bounds = CGRect(x: 8, y: 8, width: 284, height: 284)
@@ -347,6 +348,13 @@ private enum RobotArt {
             body = RobotTopArt.outline(.slim, inset: 0)
             bounds = body.boundingRect
             casterY = 88
+        case .scrubber:
+            // The pad is where a caster would be. A short arm behind the body
+            // ends under the squeegee it holds.
+            let box = RobotTopArt.scrubberBody(inset: 0)
+            bounds = box.boundingRect
+            body = box.union(roundedRect(130, 230, 40, 42, 6))
+            casterY = nil
         }
 
         context.fill(body, with: .radialGradient(
@@ -370,7 +378,8 @@ private enum RobotArt {
             }
         }
 
-        // The front caster is built in on every model.
+        // The front caster is built in on every model but the scrubber.
+        guard let casterY else { return }
         context.fill(circle(x: 150, y: casterY, r: 13), with: .linearGradient(
             Gradient(colors: [Color(hex: 0xFCFCFD), Color(hex: 0xD6DAE0)]),
             startPoint: CGPoint(x: 150, y: casterY - 13),
@@ -396,6 +405,9 @@ enum PartArt {
         case .hopper: CGSize(width: 108, height: 56)
         case .camera: CGSize(width: 96, height: 32)
         case .battery: CGSize(width: 92, height: 68)
+        case .scrubPad: CGSize(width: 136, height: 136)
+        case .waterTank: CGSize(width: 92, height: 74)
+        case .squeegee: CGSize(width: 172, height: 50)
         }
     }
 
@@ -411,6 +423,9 @@ enum PartArt {
         case .hopper: hopper(front: 80, back: 108, depth: 56)
         case .camera: cameraBar(inset: 0).union(cameraLens)
         case .battery: battery(inset: 0)
+        case .scrubPad: circle(x: 0, y: 0, r: 68)
+        case .waterTank: waterTank.union(waterTankCap)
+        case .squeegee: squeegee(depth: 18)
         }
     }
 
@@ -451,6 +466,26 @@ enum PartArt {
     private static func battery(inset: CGFloat) -> Path {
         roundedRect(-46 + inset, -24 + inset, 92 - 2 * inset, 54 - 2 * inset, 8 - inset)
             .union(roundedRect(-14 + inset, -34 + inset, 28 - 2 * inset, 24, 4 - inset))
+    }
+
+    /// The water tank without its cap.
+    private static var waterTank: Path { roundedRect(-46, -25, 92, 50, 12) }
+
+    /// The tank's cap, which reaches back into the tank so the two join.
+    private static var waterTankCap: Path { roundedRect(14, -37, 24, 22, 4) }
+
+    /// The squeegee with its middle bowed 16 toward the back, reaching `depth`
+    /// back from its front edge: 18 with its rubber edge, and less without it.
+    private static func squeegee(depth: CGFloat) -> Path {
+        // A curve's middle goes half as far as its control point.
+        let front: CGFloat = -9, back = front + depth, pull: CGFloat = 32
+        return Path { path in
+            path.move(to: CGPoint(x: -86, y: front))
+            path.addQuadCurve(to: CGPoint(x: 86, y: front), control: CGPoint(x: 0, y: front + pull))
+            path.addLine(to: CGPoint(x: 86, y: back))
+            path.addQuadCurve(to: CGPoint(x: -86, y: back), control: CGPoint(x: 0, y: back + pull))
+            path.closeSubpath()
+        }
     }
 
     static func drawOutline(_ kind: PartKind, glowing: Bool, in context: GraphicsContext) {
@@ -546,6 +581,17 @@ enum PartArt {
             for x: CGFloat in [-9, 3] {
                 context.fill(roundedRect(x, -31, 6, 7, 1.5), with: .color(Color(hex: CameraScene.dockContactHex)))
             }
+        case .scrubPad:
+            context.fill(circle(x: 0, y: 0, r: 68), with: mop(in: CGRect(x: -68, y: -68, width: 136, height: 136)))
+            context.stroke(circle(x: 0, y: 0, r: 44), with: .color(Color(hex: CameraScene.scrubberBodyHex)), lineWidth: 9)
+        case .waterTank:
+            // The cap first, so only what stands out from the tank shows.
+            context.fill(waterTankCap, with: .color(Color(hex: CameraScene.scrubberBodyHex)))
+            context.fill(waterTank, with: .color(Color(hex: CameraScene.scrubberPadHex)))
+            context.fill(roundedRect(-41, -20, 82, 40, 8), with: .color(Color(hex: CameraScene.scrubberWaterHex)))
+        case .squeegee:
+            context.fill(squeegee(depth: 18), with: .color(Color(hex: CameraScene.scrubberBlackHex)))
+            context.fill(squeegee(depth: 12), with: .color(Color(hex: CameraScene.scrubberSqueegeeHex)))
         }
     }
 

@@ -1206,6 +1206,88 @@ struct RobotBodyTests {
         #expect(abs(edge.maxY - (150 + 14 * 9.16 - inset)) < 0.1)
     }
 
+    // MARK: The scrubber
+
+    @Test func theScrubberStandsClearOfTheFloorAndIsMadeOfFewParts() {
+        let solids = CameraScene.robot(.scrubber, colour: .teal, at: spot, heading: 0)
+        #expect(solids.count <= 30)
+        #expect(solids.allSatisfy { $0.bottom >= 1.5 - 1e-9 && $0.top <= 20 })
+    }
+
+    @Test(arguments: RobotColour.allCases)
+    func onlyTheScrubbersTankIsInThePickedColour(colour: RobotColour) {
+        let solids = CameraScene.robot(.scrubber, colour: colour, at: spot, heading: 0)
+        func between(_ bottom: Double, _ top: Double) -> [SceneSolid] {
+            solids.filter { abs($0.bottom - bottom) < 1e-9 && abs($0.top - top) < 1e-9 }
+        }
+        let picked = SceneColour(hex: colour.shellHex.light)
+        let tank = between(12, 17.4), body = between(3, 11.5)
+        #expect(!tank.isEmpty && !body.isEmpty)
+        #expect(tank.allSatisfy { $0.colour == picked })
+        #expect(solids.filter { $0.colour == picked }.count == tank.count)
+        #expect(body.allSatisfy { $0.colour == SceneColour(hex: 0x2F74C0) })
+    }
+
+    @Test func theScrubbersPadIsInFrontItsSqueegeeBehindAndItsWaterAtBothSides() throws {
+        let solids = CameraScene.robot(.scrubber, colour: .teal, at: .zero, heading: 0)
+        func ahead(_ solid: SceneSolid) -> ClosedRange<Double> {
+            (solid.centre.x - solid.size.x / 2)...(solid.centre.x + solid.size.x / 2)
+        }
+        let foremost = try #require(solids.max { ahead($0).upperBound < ahead($1).upperBound })
+        #expect(foremost.shape == .cylinder && foremost.colour == SceneColour(hex: 0xDFE4EA))
+        #expect(abs(ahead(foremost).upperBound - 15.8) < 1e-9)
+        let rearmost = try #require(solids.min { ahead($0).lowerBound < ahead($1).lowerBound })
+        #expect(rearmost.colour == SceneColour(hex: 0x1E2227) && abs(ahead(rearmost).lowerBound + 12.8) < 1e-9)
+
+        // Past the window, which is past the body.
+        for (hex, reach) in [(0x1D4F8A, 8.2), (0x8FD0EE, 8.4)] as [(UInt32, Double)] {
+            let across = solids.filter { $0.colour == SceneColour(hex: hex) }.flatMap(\.floorCorners).map(\.y)
+            #expect(abs((across.max() ?? 0) - reach) < 1e-9 && abs((across.min() ?? 0) + reach) < 1e-9)
+        }
+    }
+
+    /// The dark line under the tank follows the body's round corners: set in
+    /// all the way round, and nowhere by much more than it is along the sides.
+    @Test func theScrubbersSeamIsSetInFromItsBodyAllTheWayRound() {
+        let seam = CameraScene.robot(.scrubber, colour: .teal, at: .zero, heading: 0)
+            .filter { abs($0.bottom - 11.5) < 1e-9 && abs($0.top - 12) < 1e-9 }
+        func isCovered(_ ahead: Double, _ across: Double) -> Bool {
+            seam.contains { abs(ahead - $0.centre.x) <= $0.size.x / 2 && abs(across - $0.centre.z) <= $0.size.z / 2 }
+        }
+        #expect(!seam.isEmpty)
+        #expect(isCovered(8.49, 0) && !isCovered(8.51, 0) && isCovered(-10.49, 0) && !isCovered(-10.51, 0))
+        #expect(isCovered(0, 7.49) && !isCovered(0, 7.51))
+        for degree in 0...90 {
+            // Round the front corner, whose middle is 5.5 ahead and 4.5 across.
+            let angle = Double(degree) * .pi / 180
+            #expect(!isCovered(5.5 + 3.45 * cos(angle), 4.5 + 3.45 * sin(angle)))
+            #expect(isCovered(5.5 + 2.8 * cos(angle), 4.5 + 2.8 * sin(angle)))
+        }
+    }
+
+    /// The Shelf's dashed outline, the body itself and the ring of a picked
+    /// robot.
+    @Test(arguments: [4, 0, -10] as [CGFloat])
+    func fromAboveTheScrubberHasOneEdgeRoundItsBodyPadSqueegeeAndWheels(inset: CGFloat) {
+        let outline = RobotTopArt.outline(.scrubber, inset: inset)
+        var pieces = 0
+        outline.forEach { if case .move = $0 { pieces += 1 } }
+        #expect(pieces == 1)
+
+        // Where the parts reach in home points, at 9.16 to a home point.
+        let edge = outline.boundingRect
+        #expect(abs(edge.minX - (150 - 10.2 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxX - (150 + 10.2 * 9.16 - inset)) < 0.1)
+        #expect(abs(edge.minY - (150 - 15.8 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxY - (150 + 12.8 * 9.16 - inset)) < 0.1)
+        for side in [-1.0, 1] {
+            // An end of the squeegee, a side of the pad and a wheel.
+            #expect(outline.contains(CGPoint(x: 150 + side * 8.8 * 9.16, y: 150 + 12.1 * 9.16)))
+            #expect(outline.contains(CGPoint(x: 150 + side * 8.6 * 9.16, y: 150 - 6.6 * 9.16)))
+            #expect(outline.contains(CGPoint(x: 150 + side * 9.6 * 9.16, y: 150 + 6.5 * 9.16)))
+        }
+    }
+
     @Test func theBodyShowsOnTopOfTheDocksPadButNotInTheRobotsEye() {
         let plan = FloorPlan.standard
         let solids = CameraScene.robot(.round, colour: .teal, at: .zero, heading: 0)

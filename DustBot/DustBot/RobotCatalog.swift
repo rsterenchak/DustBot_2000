@@ -17,6 +17,9 @@ enum BodyShape: String, Codable, CaseIterable {
     case sweeper
     /// A long, low rounded rectangle with no turret.
     case slim
+    /// A tall floor scrubber with a water tank on top, its pad standing out in
+    /// front of its body and its squeegee behind.
+    case scrubber
 }
 
 /// The kinds of loose part the player fits onto a robot.
@@ -33,6 +36,9 @@ enum PartKind: String, Codable, CaseIterable {
     case hopper
     case camera
     case battery
+    case scrubPad
+    case waterTank
+    case squeegee
 
     /// What the game says aloud when a part of this kind snaps into place.
     var spokenName: String {
@@ -47,6 +53,9 @@ enum PartKind: String, Codable, CaseIterable {
         case .hopper: "Hopper"
         case .camera: "Camera"
         case .battery: "Battery"
+        case .scrubPad: "Scrubbing pad"
+        case .waterTank: "Water tank"
+        case .squeegee: "Squeegee"
         }
     }
 }
@@ -76,7 +85,7 @@ struct RobotModel: Identifiable, Equatable {
     let parts: [RobotPart]
 
     /// Whether the robot carries a mop, and so leaves the floor wet behind it.
-    var mops: Bool { parts.contains { $0.kind == .mopPad || $0.kind == .mopPlate } }
+    var mops: Bool { parts.contains { [.mopPad, .mopPlate, .scrubPad].contains($0.kind) } }
 }
 
 /// Every robot model in the game, in the order the player can earn them.
@@ -156,7 +165,21 @@ enum RobotCatalog {
         ]
     )
 
-    static let models: [RobotModel] = [round, squareFront, compact, sweeper, slim]
+    /// An industrial floor scrubber, with one big scrubbing pad, a water tank, a
+    /// squeegee and two wheels. The pad is its mop.
+    static let scrubber = RobotModel(
+        id: 6,
+        bodyShape: .scrubber,
+        parts: [
+            RobotPart(.scrubPad, x: 150, y: 92),
+            RobotPart(.waterTank, x: 150, y: 206),
+            RobotPart(.squeegee, x: 150, y: 256),
+            RobotPart(.wheel, x: 62, y: 206),
+            RobotPart(.wheel, x: 238, y: 206),
+        ]
+    )
+
+    static let models: [RobotModel] = [round, squareFront, compact, sweeper, slim, scrubber]
 
     /// The model with this number, or nil if there is none.
     static func model(id: Int) -> RobotModel? {

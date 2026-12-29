@@ -193,14 +193,14 @@ struct BuildBenchTests {
 @MainActor
 struct PartOutlineTests {
 
-    @Test(arguments: [RobotCatalog.sweeper.id, RobotCatalog.slim.id])
-    func noTwoOutlinesTouchAndAllAreInsideThePicture(id: Int) throws {
+    @Test(arguments: [(RobotCatalog.sweeper.id, 6), (RobotCatalog.slim.id, 6), (RobotCatalog.scrubber.id, 5)])
+    func noTwoOutlinesTouchAndAllAreInsideThePicture(id: Int, partCount: Int) throws {
         let picture = CGRect(x: 0, y: 0, width: 300, height: 300)
         let frames = try #require(RobotCatalog.model(id: id)).parts.map { part in
             PartArt.outline(of: part.kind).boundingRect
                 .offsetBy(dx: part.outlinePosition.x, dy: part.outlinePosition.y)
         }
-        #expect(frames.count == 6)
+        #expect(frames.count == partCount)
         for (index, frame) in frames.enumerated() {
             #expect(picture.contains(frame), "\(frame) leaves the picture")
             // Boxes round the outlines that are apart keep the outlines apart.
@@ -256,6 +256,34 @@ struct PartOutlineTests {
         var pieces = 0
         outline.forEach { if case .move = $0 { pieces += 1 } }
         #expect(pieces == 1)
+    }
+
+    @Test func theScrubbingPadIsRound() {
+        let outline = PartArt.outline(of: .scrubPad)
+        #expect(isSame(outline.boundingRect, CGRect(x: -68, y: -68, width: 136, height: 136)))
+        #expect(outline.contains(CGPoint(x: 47, y: 47)) && !outline.contains(CGPoint(x: 49, y: 49)))
+    }
+
+    @Test func theWaterTankIsABlockWithACapAtTheFrontRightOfItsMiddle() {
+        let outline = PartArt.outline(of: .waterTank)
+        #expect(isSame(outline.boundingRect, CGRect(x: -46, y: -37, width: 92, height: 62)))
+        #expect(outline.contains(CGPoint(x: 26, y: -36)) && !outline.contains(CGPoint(x: -26, y: -27)))
+        #expect(outline.contains(CGPoint(x: 15, y: -28)) && !outline.contains(CGPoint(x: 13, y: -28)))
+        #expect(outline.contains(CGPoint(x: 37, y: -28)) && !outline.contains(CGPoint(x: 39, y: -28)))
+        // The cap and the tank are one edge.
+        var pieces = 0
+        outline.forEach { if case .move = $0 { pieces += 1 } }
+        #expect(pieces == 1)
+    }
+
+    @Test func theSqueegeesMiddleIsBowedTowardTheBack() {
+        let outline = PartArt.outline(of: .squeegee)
+        #expect(isSame(outline.boundingRect, CGRect(x: -86, y: -9, width: 172, height: 34)))
+        #expect(outline.contains(CGPoint(x: 0, y: 8)) && outline.contains(CGPoint(x: 0, y: 24)))
+        #expect(!outline.contains(CGPoint(x: 0, y: 6)))
+        for side: CGFloat in [-1, 1] {
+            #expect(outline.contains(CGPoint(x: side * 85, y: -7)) && !outline.contains(CGPoint(x: side * 85, y: 11)))
+        }
     }
 }
 

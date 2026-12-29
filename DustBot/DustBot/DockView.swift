@@ -479,9 +479,9 @@ enum DockTopArt {
 
 /// Draws the robot seen from above, right way up, in a 300 × 300 picture with
 /// its front at the top: a graphite base, a top shell in the robot's colour,
-/// a bumper across the front and a round sensor turret. The sweeper and the slim
-/// robot have parts of their own instead. Home again draws the robot on its
-/// dock, and a robot it reveals, with this too.
+/// a bumper across the front and a round sensor turret. The sweeper, the slim
+/// robot and the scrubber have parts of their own instead. Home again draws the
+/// robot on its dock, and a robot it reveals, with this too.
 enum RobotTopArt {
     static func draw(_ shape: BodyShape, colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
         switch shape {
@@ -492,6 +492,9 @@ enum RobotTopArt {
             return
         case .slim:
             drawSlim(colour: colour, glowing: glowing, in: context)
+            return
+        case .scrubber:
+            drawScrubber(colour: colour, glowing: glowing, in: context)
             return
         }
         let base = outline(shape, inset: 0)
@@ -568,11 +571,23 @@ enum RobotTopArt {
         case .slim:
             return Path(roundedRect: strip(from: Slim.back, to: Slim.front, width: Slim.width).insetBy(dx: inset, dy: inset),
                         cornerRadius: Slim.corner * homePointScale - inset)
+        case .scrubber:
+            // The wheels are one strip, as the sweeper's are, and another
+            // strip joins the squeegee to the body across the gap between them.
+            let wheels = strip(from: Scrubber.wheelAhead - Scrubber.wheelDiameter / 2,
+                               to: Scrubber.wheelAhead + Scrubber.wheelDiameter / 2,
+                               width: 2 * Scrubber.wheelAcross + Scrubber.wheelWidth)
+            let squeegee = strip(from: Scrubber.rubberBack, to: Scrubber.squeegeeFront, width: Scrubber.rubberWidth)
+            let join = strip(from: Scrubber.squeegeeBack, to: 0, width: Scrubber.width / 2)
+            let pad = disc(ahead: Scrubber.padAhead, diameter: Scrubber.padDiameter, inset: inset)
+            return [wheels, join, squeegee].reduce(scrubberBody(inset: inset).union(pad)) {
+                $0.union(Path($1.insetBy(dx: inset, dy: inset)))
+            }
         }
     }
 
-    /// How many points of the picture one home point takes in the sweeper and
-    /// the slim robot. Their middle is the picture's middle.
+    /// How many points of the picture one home point takes in the sweeper, the
+    /// slim robot and the scrubber. Their middle is the picture's middle.
     private static let homePointScale = 9.16
 
     // MARK: The sweeper
@@ -689,6 +704,77 @@ enum RobotTopArt {
         let button = disc(ahead: Slim.buttonAhead, diameter: Slim.buttonDiameter)
         fill(button, Color(hex: CameraScene.slimButtonHex))
         edge(button)
+    }
+
+    // MARK: The scrubber
+
+    private typealias Scrubber = ScrubberShape
+
+    /// The scrubber's body alone, pulled in by `inset` on every side. Its tank
+    /// has the same outline, and so has the body turned over on the Build bench.
+    static func scrubberBody(inset: CGFloat) -> Path {
+        Path(roundedRect: strip(from: Scrubber.back, to: Scrubber.front, width: Scrubber.width).insetBy(dx: inset, dy: inset),
+             cornerRadius: Scrubber.corner * homePointScale - inset)
+    }
+
+    /// The scrubber's parts from the lowest to the highest, where
+    /// `ScrubberShape` puts them in the Camera view's 3D body too. The body and
+    /// its seam are left out, as the tank on them hides all of both.
+    private static func drawScrubber(colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
+        func fill(_ path: Path, _ hex: UInt32) {
+            context.fill(path, with: .color(Color(hex: hex)))
+        }
+        func edge(_ path: Path) {
+            context.stroke(path, with: .color(.black.opacity(0.18)), lineWidth: 2)
+        }
+
+        let pad = disc(ahead: Scrubber.padAhead, diameter: Scrubber.padDiameter)
+        fill(pad, CameraScene.scrubberPadHex)
+        edge(pad)
+        fill(disc(ahead: Scrubber.padAhead, diameter: Scrubber.padDriveDiameter), CameraScene.scrubberGraphiteHex)
+
+        fill(Path(strip(from: Scrubber.rubberBack, to: Scrubber.squeegeeFront, width: Scrubber.rubberWidth)),
+             CameraScene.scrubberBlackHex)
+        fill(Path(strip(from: Scrubber.squeegeeBack, to: Scrubber.squeegeeFront, width: Scrubber.squeegeeWidth)),
+             CameraScene.scrubberSqueegeeHex)
+
+        for side in [-1.0, 1] {
+            fill(Path(strip(from: Scrubber.wheelAhead - Scrubber.wheelDiameter / 2,
+                            to: Scrubber.wheelAhead + Scrubber.wheelDiameter / 2,
+                            across: side * Scrubber.wheelAcross, width: Scrubber.wheelWidth)),
+                 CameraScene.scrubberWheelHex)
+            fill(Path(strip(from: Scrubber.wheelAhead - Scrubber.wheelHubDiameter / 2,
+                            to: Scrubber.wheelAhead + Scrubber.wheelHubDiameter / 2,
+                            across: side * Scrubber.wheelHubAcross, width: Scrubber.wheelHubDepth)),
+                 CameraScene.scrubberWheelHubHex)
+        }
+
+        // Only what stands out from the body shows past the tank.
+        fill(Path(strip(from: Scrubber.front, to: Scrubber.sensorFront, width: Scrubber.sensorWidth)),
+             CameraScene.scrubberBlackHex)
+        fill(Path(strip(from: Scrubber.windowBack, to: Scrubber.windowFront, width: Scrubber.windowWidth)),
+             CameraScene.scrubberWindowHex)
+        fill(Path(strip(from: Scrubber.waterBack, to: Scrubber.waterFront, width: Scrubber.waterWidth)),
+             CameraScene.scrubberWaterHex)
+
+        let tank = scrubberBody(inset: 0)
+        let tankFrame = tank.boundingRect
+        let tint = colour.shell
+        context.fill(tank, with: .radialGradient(
+            Gradient(colors: [tint.light, tint.dark]),
+            center: CGPoint(x: tankFrame.minX + 0.38 * tankFrame.width, y: tankFrame.minY + 0.32 * tankFrame.height),
+            startRadius: 0,
+            endRadius: tankFrame.height
+        ))
+        edge(tank)
+
+        let cap = disc(ahead: Scrubber.capAhead, diameter: Scrubber.capDiameter)
+        fill(cap, CameraScene.scrubberBodyHex)
+        edge(cap)
+        fill(Path(strip(from: Scrubber.panelBack, to: Scrubber.panelFront, width: Scrubber.panelWidth)),
+             CameraScene.scrubberBlackHex)
+        context.fill(Path(strip(from: Scrubber.lightBack, to: Scrubber.lightFront, width: Scrubber.lightWidth)),
+                     with: .color(lightColour(glowing: glowing)))
     }
 
     // MARK: Home points
