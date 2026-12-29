@@ -131,6 +131,8 @@ private final class CameraStage {
     private var film = AutoCleanFilm()
     /// The robot's own body, hidden while the view is from its eye.
     private let robotBody = Entity()
+    /// How high above the floor the highest point of the robot's body is.
+    private var robotTop = 0.0
     private var lastFrame: Date?
 
     /// A solid's colour and whether it shines.
@@ -167,9 +169,11 @@ private final class CameraStage {
         dockGlow = glow
         // Built facing along the map's x on the origin; `update` moves and
         // turns the whole of it.
-        for solid in CameraScene.robot(model.bodyShape, colour: colour, at: .zero, heading: 0) {
+        let body = CameraScene.robot(model.bodyShape, colour: colour, at: .zero, heading: 0)
+        for solid in body {
             robotBody.addChild(entity(for: solid))
         }
+        robotTop = body.map(\.top).max() ?? 0
         robotBody.isEnabled = false
         root.addChild(robotBody)
         addLights(centre: ScenePoint(plan.size * 0.5, height: 0))
@@ -186,7 +190,7 @@ private final class CameraStage {
     /// has it once that has been running for `autoCleanTime`, nil while it is
     /// off. Turns the view and the robot's body toward the robot's heading and
     /// glides the view for the time since the last frame, puts the robot's body in the picture unless
-    /// the view is from its eye, sets the width of
+    /// the view is from its eye or still inside a tall body, sets the width of
     /// view for the screen's shape, lays any of `messes` not on the floor yet, moves
     /// the crumbs in flight into the robot and shrinks a cleaned spill,
     /// removes those that are gone, shines the floor at each of `wetPatches`,
@@ -207,6 +211,7 @@ private final class CameraStage {
         let pose = film.pose(robot: robot, heading: motion.viewHeading, back: motion.followBack, in: plan)
 
         robotBody.isEnabled = film.isRobotShowing
+            && CameraScene.isBodyShown(reachingTo: robotTop, cameraHeight: pose.position.y)
         robotBody.position = Self.vector(ScenePoint(robot, height: 0))
         robotBody.orientation = Self.turn(motion.bodyHeading)
 
@@ -313,7 +318,7 @@ private final class CameraStage {
         switch solid.shape {
         case .box: mesh = box
         case .sphere: mesh = sphere
-        case .cylinder: mesh = cylinder
+        case .cylinder, .wheel: mesh = cylinder
         }
         let isGlow = solid.kind == .parcelGlow || solid.kind == .dockGlow || solid.kind == .trailDot
         let isGlossy = solid.kind == .spill || solid.kind == .wheelPrint
@@ -330,8 +335,15 @@ private final class CameraStage {
         }
         let model = ModelEntity(mesh: mesh, materials: [surface])
         model.position = Self.vector(solid.centre)
-        model.scale = Self.vector(solid.size)
-        model.orientation = Self.turn(solid.yaw)
+        if solid.shape == .wheel {
+            // The mesh stands upright, so its height is the wheel's width, and
+            // a quarter turn about its own x lays that along the solid's z.
+            model.scale = Self.vector(ScenePoint(x: solid.size.x, y: solid.size.z, z: solid.size.y))
+            model.orientation = Self.turn(solid.yaw) * simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+        } else {
+            model.scale = Self.vector(solid.size)
+            model.orientation = Self.turn(solid.yaw)
+        }
         return model
     }
 

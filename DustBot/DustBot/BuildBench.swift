@@ -150,18 +150,20 @@ struct BenchChoices: Equatable {
 ///
 /// With no choices the mat and the tray sit exactly where they always have.
 /// With a column, the tray stays put and the mat gives up only the room the
-/// column needs. Every choice gives a touch area of at least `minimumTouch`
-/// points.
+/// column needs. Robots too many for one column stand in two, side by side.
+/// Every choice gives a touch area of at least `minimumTouch` points.
 struct BenchLayout: Equatable {
     static let minimumTouch: CGFloat = 44
     /// The space around the edge of the screen and between the mat and tray.
     static let padding: CGFloat = 24
-    /// The space between neighbouring choices.
+    /// The space between neighbouring choices, down a column and between two.
     static let choiceSpacing: CGFloat = 12
-    /// The space between the column and the mat.
+    /// The space between the columns and the mat.
     static let columnGap: CGFloat = 16
     /// The widest a choice's card grows.
     static let largestChoice: CGFloat = 64
+    /// The widest a choice's card grows with two columns.
+    static let largestChoiceInTwoColumns: CGFloat = 52
     /// The width of the robot picture the parts' positions are given in.
     static let benchSize: CGFloat = 300
     /// The mat is 342 points across around a 300-point robot.
@@ -172,7 +174,7 @@ struct BenchLayout: Equatable {
     let matFrame: CGRect
     /// The area the tray stands in, centred on the screen's height.
     let trayFrame: CGRect
-    /// The touch area of each choice, top to bottom.
+    /// The touch area of each choice, top to bottom, the left column first.
     let choiceFrames: [CGRect]
 
     init(size: CGSize, choiceCount: Int) {
@@ -192,16 +194,24 @@ struct BenchLayout: Equatable {
 
         var choices: [CGRect] = []
         if choiceCount > 0 {
-            let count = CGFloat(choiceCount)
-            let fit = (innerHeight - (count - 1) * Self.choiceSpacing) / count
-            let side = min(Self.largestChoice, max(Self.minimumTouch, fit))
-            let columnHeight = count * side + (count - 1) * Self.choiceSpacing
+            /// The largest card that lets `count` of them fit in one column.
+            func fit(_ count: Int) -> CGFloat {
+                (innerHeight - CGFloat(count - 1) * Self.choiceSpacing) / CGFloat(count)
+            }
+            let isOneColumn = choiceCount == 1 || fit(choiceCount) >= Self.minimumTouch
+            // The left column takes the extra one of an odd number.
+            let rows = isOneColumn ? choiceCount : (choiceCount + 1) / 2
+            let largest = isOneColumn ? Self.largestChoice : Self.largestChoiceInTwoColumns
+            let side = min(largest, max(Self.minimumTouch, fit(rows)))
+            let step = side + Self.choiceSpacing
+            let columnHeight = CGFloat(rows) * side + CGFloat(rows - 1) * Self.choiceSpacing
             let top = (height - columnHeight) / 2
             choices = (0..<choiceCount).map { index in
-                CGRect(x: padding, y: top + CGFloat(index) * (side + Self.choiceSpacing), width: side, height: side)
+                CGRect(x: padding + CGFloat(index / rows) * step, y: top + CGFloat(index % rows) * step,
+                       width: side, height: side)
             }
             // Shrink and move the mat only as far as it has to.
-            let freeMinX = padding + side + Self.columnGap
+            let freeMinX = padding + (isOneColumn ? 0 : step) + side + Self.columnGap
             diameter = max(0, min(diameter, matAreaMaxX - freeMinX))
             matCentreX = max(matCentreX, freeMinX + diameter / 2)
         }

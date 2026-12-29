@@ -211,7 +211,7 @@ struct BenchChoicesTests {
         #expect(choices.models.map(\.spokenName) == ["Round robot", "Compact robot"])
 
         let all = BenchChoices(state(models: [3, 1, 2], selected: 2))
-        #expect(all.models.map(\.model) == RobotCatalog.models)
+        #expect(all.models.map(\.model.id) == [1, 2, 3])
         #expect(all.models.filter(\.isSelected).map(\.model.id) == [RobotCatalog.squareFront.id])
     }
 
@@ -303,5 +303,90 @@ struct BenchLayoutTests {
         #expect(abs(layout.robotFrame.midY - layout.matFrame.midY) < 0.001)
         let centre = layout.benchPoint(CGPoint(x: layout.matFrame.midX, y: layout.matFrame.midY))
         #expect(abs(centre.x - 150) < 0.001 && abs(centre.y - 150) < 0.001)
+    }
+
+    // MARK: More robots than one column holds
+
+    /// The screens above, and a small iPhone's whole screen and what the safe
+    /// area leaves of a medium one's.
+    static let screensForMany = screens + [CGSize(width: 667, height: 375), CGSize(width: 734, height: 369)]
+
+    @Test(arguments: screensForMany, 4...7)
+    func everyChoiceFitsClearOfTheOthersTheMatAndTheTray(size: CGSize, choiceCount: Int) {
+        let layout = BenchLayout(size: size, choiceCount: choiceCount)
+        let screen = CGRect(origin: .zero, size: size)
+        let frames = layout.choiceFrames
+        #expect(frames.count == choiceCount)
+        for (index, frame) in frames.enumerated() {
+            #expect(screen.contains(frame), "\(frame) leaves \(size)")
+            #expect(frame.width >= BenchLayout.minimumTouch && frame.height >= BenchLayout.minimumTouch)
+            #expect(!frame.intersects(layout.matFrame), "\(frame) overlaps the mat on \(size)")
+            #expect(!frame.intersects(layout.trayFrame), "\(frame) overlaps the tray on \(size)")
+            #expect(frames.dropFirst(index + 1).allSatisfy { !$0.intersects(frame) })
+        }
+        #expect(layout.matFrame.width > 0)
+        #expect(screen.contains(layout.matFrame))
+        #expect(!layout.matFrame.intersects(layout.trayFrame))
+    }
+
+    @Test(arguments: screensForMany, 4...7)
+    func partsStillSnapToTheirOutlinesWithManyChoices(size: CGSize, choiceCount: Int) {
+        let layout = BenchLayout(size: size, choiceCount: choiceCount)
+        for model in RobotCatalog.models {
+            let bench = BuildBench(model: model)
+            for (slot, part) in model.parts.enumerated() {
+                let onScreen = layout.screenPoint(part.outlinePosition)
+                let id = bench.tray.first { $0.kind == part.kind }!.id
+                #expect(bench.drop(id, at: layout.benchPoint(onScreen)) == .snapped(slot: slot),
+                        "\(model.bodyShape) slot \(slot)")
+            }
+            #expect(bench.isComplete)
+        }
+    }
+
+    /// One column for as long as its cards are large enough to touch, and
+    /// otherwise two, level at the top, with the extra one on the left.
+    @Test(arguments: screensForMany, 1...7)
+    func aSecondColumnStartsOnlyWhenOneIsTooShort(size: CGSize, choiceCount: Int) {
+        let frames = BenchLayout(size: size, choiceCount: choiceCount).choiceFrames
+        let count = CGFloat(choiceCount)
+        let fit = (size.height - 48 - (count - 1) * 12) / count
+        let left = frames.filter { $0.minX == 24 }
+        let right = frames.filter { $0.minX != 24 }
+
+        if fit >= 44 {
+            #expect(right.isEmpty)
+            #expect(frames.allSatisfy { abs($0.width - min(64, fit)) < 0.001 })
+        } else {
+            #expect(left.count == (choiceCount + 1) / 2 && right.count == choiceCount / 2)
+            #expect(frames == left + right)
+            #expect(frames.allSatisfy { $0.width <= 52 })
+            #expect(right.allSatisfy { abs($0.minX - left[0].maxX - 12) < 0.001 })
+            #expect(zip(left, right).allSatisfy { $0.minY == $1.minY })
+        }
+        #expect(frames.allSatisfy { $0.width == $0.height && $0.width == frames[0].width })
+        #expect(abs((left[0].minY + left[left.count - 1].maxY) / 2 - size.height / 2) < 0.001)
+        #expect(zip(left, left.dropFirst()).allSatisfy { abs($1.minY - $0.maxY - 12) < 0.001 })
+    }
+
+    @Test func sevenRobotsStandInTwoColumnsOnAMediumPhoneAndOneOnALargeOne() {
+        let medium = BenchLayout(size: CGSize(width: 734, height: 369), choiceCount: 7).choiceFrames
+        let columns = Set(medium.map(\.minX)).sorted()
+        #expect(columns.map { x in medium.filter { $0.minX == x }.count } == [4, 3])
+        let large = BenchLayout(size: CGSize(width: 932, height: 430), choiceCount: 7).choiceFrames
+        #expect(Set(large.map(\.minX)).count == 1)
+    }
+
+    @Test(arguments: screensForMany, 1...7)
+    func theMatGivesUpOnlyTheRoomTheChoicesNeedAndTheTrayNone(size: CGSize, choiceCount: Int) {
+        let plain = BenchLayout(size: size, choiceCount: 0)
+        let layout = BenchLayout(size: size, choiceCount: choiceCount)
+        #expect(layout.trayFrame == plain.trayFrame)
+
+        let free = (layout.choiceFrames.map(\.maxX).max() ?? 0) + 16
+        let room = layout.trayFrame.minX - 24 - free
+        #expect(abs(layout.matFrame.width - min(plain.matFrame.width, room)) < 0.001)
+        #expect(abs(layout.matFrame.midX - max(plain.matFrame.midX, free + layout.matFrame.width / 2)) < 0.001)
+        #expect(abs(layout.matFrame.midY - size.height / 2) < 0.001)
     }
 }

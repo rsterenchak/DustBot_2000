@@ -33,7 +33,7 @@ struct ShelfContentsTests {
 
     @Test func aFirstPlayShowsOneRobotOneColourAndTheLivingRoomAndTheRestAsOutlines() {
         let contents = ShelfContents(.starting, stickerRoom: 8)
-        #expect(contents.robots.map(\.item) == [.model(1), .model(2), .model(3)])
+        #expect(contents.robots.map(\.item) == RobotCatalog.models.map { Reward.model($0.id) })
         #expect(contents.colours.map(\.item) == RobotColour.allCases.map(Reward.colour))
         #expect(contents.rooms.map(\.item) == Room.allCases.map(Reward.room))
 
@@ -46,7 +46,7 @@ struct ShelfContentsTests {
     @Test func withEverythingOwnedNothingIsAnOutline() {
         let collection = collection(afterCleans: cleansToOwnEverything)
         let contents = ShelfContents(collection.state, stickerRoom: 8)
-        #expect(spots(contents).count == 18)
+        #expect(spots(contents).count == PlayerCollection.unlockOrder.count)
         #expect(spots(contents).filter { !$0.isOwned }.isEmpty)
         #expect(contents.stickers.isEmpty)
     }
@@ -92,7 +92,9 @@ struct ShelfContentsTests {
 
     @Test func ownedThingsAreNamedAsHomeAgainNamesThemAndOutlinesGiveNothingAway() {
         let contents = ShelfContents(.starting, stickerRoom: 0)
-        #expect(contents.robots.map(\.spokenName) == ["Round robot", "Empty spot", "Empty spot"])
+        #expect(contents.robots.first?.spokenName == "Round robot")
+        #expect(contents.robots.count == RobotCatalog.models.count)
+        #expect(contents.robots.dropFirst().allSatisfy { $0.spokenName == "Empty spot" })
         #expect(contents.colours[0].spokenName == "Charcoal")
         #expect(contents.rooms[0].spokenName == "Living room")
         #expect(Set(spots(contents).filter { !$0.isOwned }.map(\.spokenName)) == ["Empty spot"])
@@ -122,7 +124,7 @@ struct ShelfContentsTests {
             #expect(after.colours.filter(\.isPicked).count == 1)
         }
         // The last of each kind touched is what the next play uses.
-        #expect(collection.state.selectedModel == 3)
+        #expect(collection.state.selectedModel == RobotCatalog.models.last?.id)
         #expect(collection.state.selectedColour == .blue)
         #expect(collection.state.planToClean.place == .garage)
     }
@@ -176,7 +178,7 @@ struct ShelfLayoutTests {
     func thereIsAPlaceForEverythingLargeEnoughToTouch(size: CGSize) {
         let layout = ShelfLayout(size: size)
         #expect(layout.boardFrames.count == 3)
-        #expect(layout.robotFrames.count == 3)
+        #expect(layout.robotFrames.count == RobotCatalog.models.count)
         #expect(layout.colourFrames.count == RobotColour.allCases.count)
         #expect(layout.roomFrames.count == Room.allCases.count)
         // Three each for the home, the warehouse and the garage.
