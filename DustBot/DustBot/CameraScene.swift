@@ -513,6 +513,14 @@ enum CameraScene {
     static let sweeperBeaconHex: UInt32 = 0xFF9A2E
     static let sweeperWheelHex: UInt32 = 0x23262A
     static let sweeperWheelHubHex: UInt32 = 0xA9B0B8
+    /// The graphite of the slim robot's base as 0xRRGGBB, then the near-black of
+    /// its camera strip, the camera's lens and the copper button on top, in
+    /// every view. Its shell and lid are the two shades of the robot's picked
+    /// colour, and its light is the accent teal.
+    static let slimBaseHex: UInt32 = 0x2A2F36
+    static let slimCameraHex: UInt32 = 0x1E2227
+    static let slimLensHex: UInt32 = 0x5F7F9C
+    static let slimButtonHex: UInt32 = 0xC58A5A
     /// The grey line round the dock's tower and round the Map view's robot when
     /// they are drawn from above, as 0xRRGGBB, so white shows on a pale floor.
     static let fromAboveOutlineHex: UInt32 = 0x9AA5B1
@@ -613,6 +621,10 @@ enum CameraScene {
         static let sweeperBeacon = SceneColour(hex: sweeperBeaconHex)
         static let sweeperWheel = SceneColour(hex: sweeperWheelHex)
         static let sweeperWheelHub = SceneColour(hex: sweeperWheelHubHex)
+        static let slimBase = SceneColour(hex: slimBaseHex)
+        static let slimCamera = SceneColour(hex: slimCameraHex)
+        static let slimLens = SceneColour(hex: slimLensHex)
+        static let slimButton = SceneColour(hex: slimButtonHex)
     }
 
     // MARK: - The home
@@ -1364,7 +1376,7 @@ enum CameraScene {
 
     // MARK: - The robot
 
-    /// The heights every robot's body but the sweeper's is built from. The
+    /// The heights the round, square and compact robots' bodies are built from. The
     /// base stands just clear of the dock's charging pad when it is parked, and
     /// the sensor stays below the nearest slice drawn from the robot's own eye.
     private static let robotBaseBottom = 1.5
@@ -1375,14 +1387,19 @@ enum CameraScene {
     /// The robot itself, standing at `robot` and facing `heading`: a graphite
     /// base in the outline of `shape`, a shell in `colour` set in a little
     /// from its edge, a raised round sensor, and a teal light in a dark strip
-    /// at the front. The sweeper is built from `SweeperShape` instead.
+    /// at the front. The sweeper is built from `SweeperShape` instead, and the
+    /// slim robot from `SlimShape`.
     static func robot(_ shape: BodyShape, colour: RobotColour, at robot: HomePoint, heading: Double) -> [SceneSolid] {
         func part(_ kind: SceneSolid.Kind, _ piece: OutlinePiece, from bottom: Double, to top: Double,
                   _ colour: SceneColour) -> SceneSolid {
             placed(piece, kind, at: robot, heading: heading, from: bottom, to: top, colour)
         }
         let shell = SceneColour(hex: colour.shellHex.light)
-        guard shape != .sweeper else { return sweeper(housing: shell, at: robot, heading: heading) }
+        switch shape {
+        case .round, .squareFront, .compact: break
+        case .sweeper: return sweeper(housing: shell, at: robot, heading: heading)
+        case .slim: return slim(shell: shell, lid: SceneColour(hex: colour.shellHex.dark), at: robot, heading: heading)
+        }
         let sensor = OutlinePiece.round(ahead: 0.5, radius: 4.2)
         let strip = OutlinePiece.box(ahead: 9.2, length: 2.6, width: 8)
         let light = OutlinePiece.box(ahead: 9.2, length: 1.6, width: 6)
@@ -1452,6 +1469,35 @@ enum CameraScene {
         }
 
         return brushes + body + [bumper] + bars + rear + [grille, beaconBase, beacon, panel, light] + wheels
+    }
+
+    /// The slim robot standing at `robot` and facing `heading`, with its shell
+    /// and its lid in the colours given and every other part in its own.
+    private static func slim(shell shellColour: SceneColour, lid lidColour: SceneColour, at robot: HomePoint,
+                             heading: Double) -> [SceneSolid] {
+        typealias Shape = SlimShape
+        func part(_ piece: OutlinePiece, from bottom: Double, to top: Double, _ colour: SceneColour,
+                  kind: SceneSolid.Kind = .robotBody) -> SceneSolid {
+            placed(piece, kind, at: robot, heading: heading, from: bottom, to: top, colour)
+        }
+
+        let outline = robotOutline(.slim, inset: 0)
+        let base = outline.map { part($0, from: Shape.baseBottom, to: Shape.baseTop, Colours.slimBase) }
+        let shell = outline.map { part($0, from: Shape.baseTop, to: Shape.shellTop, shellColour) }
+        let lid = OutlinePiece.rounded(from: Shape.lidBack, to: Shape.lidFront, width: Shape.lidWidth,
+                                       corner: Shape.lidCorner, roundsBack: true).map {
+            part($0, from: Shape.shellTop, to: Shape.lidTop, lidColour)
+        }
+        let camera = part(.box(from: Shape.cameraBack, to: Shape.cameraFront, width: Shape.cameraWidth),
+                          from: Shape.cameraBottom, to: Shape.cameraTop, Colours.slimCamera)
+        let lens = part(.box(from: Shape.cameraFront, to: Shape.lensFront, width: Shape.lensWidth),
+                        from: Shape.lensBottom, to: Shape.lensTop, Colours.slimLens)
+        let light = part(.box(from: Shape.lightBack, to: Shape.lightFront, width: Shape.lightWidth),
+                         from: Shape.shellTop, to: Shape.lightTop, Colours.glow, kind: .robotLight)
+        let button = part(.round(ahead: Shape.buttonAhead, radius: Shape.buttonDiameter / 2),
+                          from: Shape.lidTop, to: Shape.buttonTop, Colours.slimButton)
+
+        return base + shell + lid + [camera, lens, light, button]
     }
 
     /// The solid standing on `piece` between two heights, with `piece` placed
@@ -1543,6 +1589,10 @@ enum CameraScene {
         case .sweeper:
             return OutlinePiece.rounded(from: SweeperShape.back + inset, to: SweeperShape.front - inset,
                                         width: SweeperShape.width - 2 * inset, corner: SweeperShape.corner - inset,
+                                        roundsBack: true)
+        case .slim:
+            return OutlinePiece.rounded(from: SlimShape.back + inset, to: SlimShape.front - inset,
+                                        width: SlimShape.width - 2 * inset, corner: SlimShape.corner - inset,
                                         roundsBack: true)
         }
     }
@@ -1683,6 +1733,50 @@ enum SweeperShape {
     static let wheelHubDiameter = 4.2
     static let wheelHubDepth = 0.2
     static var wheelHubAcross: Double { wheelAcross + (wheelWidth + wheelHubDepth) / 2 }
+}
+
+/// The slim robot's sizes in home points, measured the way `SweeperShape`'s
+/// are, with every part centred across. The Camera view builds its body from
+/// these, and `RobotTopArt` draws it from above by them.
+enum SlimShape {
+    // The base, and the shell on it in the same outline.
+    static let back = -14.0
+    static let front = 14.0
+    static let width = 23.0
+    static let corner = 6.0
+    static let baseBottom = 1.5
+    static let baseTop = 2.8
+    static let shellTop = 6.4
+
+    // The lid on the shell.
+    static let lidBack = -12.5
+    static let lidFront = 6.5
+    static let lidWidth = 20.0
+    static let lidCorner = 5.0
+    static let lidTop = 6.8
+
+    // The camera strip set into the shell's front, and the lens that stands out
+    // from it.
+    static let cameraBack = 13.8
+    static let cameraFront = 14.2
+    static let cameraWidth = 10.0
+    static let cameraBottom = 3.1
+    static let cameraTop = 5.6
+    static let lensFront = 14.4
+    static let lensWidth = 2.4
+    static let lensBottom = 3.8
+    static let lensTop = 5.0
+
+    // The light, on the shell in front of the lid.
+    static let lightBack = 8.4
+    static let lightFront = 9.4
+    static let lightWidth = 12.0
+    static let lightTop = 6.8
+
+    // The button on the lid, higher than everything else.
+    static let buttonAhead = -8.0
+    static let buttonDiameter = 4.8
+    static let buttonTop = 7.2
 }
 
 /// Where each part of the dock is in a picture of it from above, with the wall

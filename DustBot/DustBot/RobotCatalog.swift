@@ -15,6 +15,8 @@ enum BodyShape: String, Codable, CaseIterable {
     case compact
     /// A boxy floor sweeper, with brushes and wheels standing out past its body.
     case sweeper
+    /// A long, low rounded rectangle with no turret.
+    case slim
 }
 
 /// The kinds of loose part the player fits onto a robot.
@@ -29,6 +31,8 @@ enum PartKind: String, Codable, CaseIterable {
     case dustbin
     case bigBrush
     case hopper
+    case camera
+    case battery
 
     /// What the game says aloud when a part of this kind snaps into place.
     var spokenName: String {
@@ -41,6 +45,8 @@ enum PartKind: String, Codable, CaseIterable {
         case .dustbin: "Dustbin"
         case .bigBrush: "Big brush"
         case .hopper: "Hopper"
+        case .camera: "Camera"
+        case .battery: "Battery"
         }
     }
 }
@@ -135,7 +141,22 @@ enum RobotCatalog {
         ]
     )
 
-    static let models: [RobotModel] = [round, squareFront, compact, sweeper]
+    /// A flat home robot, with a camera, one side brush, one roller brush, a
+    /// battery and two wheels. It has no mop.
+    static let slim = RobotModel(
+        id: 5,
+        bodyShape: .slim,
+        parts: [
+            RobotPart(.camera, x: 150, y: 46),
+            RobotPart(.sideBrush, x: 98, y: 94),
+            RobotPart(.rollerBrush, x: 150, y: 150),
+            RobotPart(.battery, x: 150, y: 226),
+            RobotPart(.wheel, x: 66, y: 176),
+            RobotPart(.wheel, x: 234, y: 176),
+        ]
+    )
+
+    static let models: [RobotModel] = [round, squareFront, compact, sweeper, slim]
 
     /// The model with this number, or nil if there is none.
     static func model(id: Int) -> RobotModel? {

@@ -1169,6 +1169,43 @@ struct RobotBodyTests {
         }
     }
 
+    // MARK: The slim robot
+
+    @Test func theSlimRobotIsFlatAndMadeOfFewParts() {
+        let solids = CameraScene.robot(.slim, colour: .teal, at: spot, heading: 0)
+        #expect(solids.count <= 30)
+        #expect(solids.allSatisfy { $0.bottom >= 1.5 - 1e-9 && $0.top <= 7.2 + 1e-9 })
+    }
+
+    @Test(arguments: RobotColour.allCases)
+    func theSlimRobotsShellAndLidAreTheTwoShadesOfThePickedColour(colour: RobotColour) {
+        let solids = CameraScene.robot(.slim, colour: colour, at: spot, heading: 0)
+        func between(_ bottom: Double, _ top: Double) -> [SceneSolid] {
+            solids.filter { $0.kind == .robotBody && abs($0.bottom - bottom) < 1e-9 && abs($0.top - top) < 1e-9 }
+        }
+        let base = between(1.5, 2.8), shell = between(2.8, 6.4), lid = between(6.4, 6.8)
+        #expect(!base.isEmpty && !shell.isEmpty && !lid.isEmpty)
+        #expect(base.allSatisfy { $0.colour == SceneColour(hex: 0x2A2F36) })
+        #expect(shell.allSatisfy { $0.colour == SceneColour(hex: colour.shellHex.light) })
+        #expect(lid.allSatisfy { $0.colour == SceneColour(hex: colour.shellHex.dark) })
+    }
+
+    @Test func theSlimRobotsLensIsItsFrontmostPart() throws {
+        let solids = CameraScene.robot(.slim, colour: .teal, at: .zero, heading: 0)
+        let frontmost = try #require(solids.max { $0.centre.x + $0.size.x / 2 < $1.centre.x + $1.size.x / 2 })
+        #expect(frontmost.colour == SceneColour(hex: 0x5F7F9C))
+        #expect(abs(frontmost.centre.x + frontmost.size.x / 2 - 14.4) < 1e-9)
+    }
+
+    @Test(arguments: [4, 0, -10] as [CGFloat])
+    func fromAboveTheSlimRobotsEdgeIsItsBases(inset: CGFloat) {
+        let edge = RobotTopArt.outline(.slim, inset: inset).boundingRect
+        #expect(abs(edge.minX - (150 - 11.5 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxX - (150 + 11.5 * 9.16 - inset)) < 0.1)
+        #expect(abs(edge.minY - (150 - 14 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxY - (150 + 14 * 9.16 - inset)) < 0.1)
+    }
+
     @Test func theBodyShowsOnTopOfTheDocksPadButNotInTheRobotsEye() {
         let plan = FloorPlan.standard
         let solids = CameraScene.robot(.round, colour: .teal, at: .zero, heading: 0)
