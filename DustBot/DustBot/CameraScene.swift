@@ -106,6 +106,10 @@ struct SceneSolid: Equatable {
         case cylinder
         /// Stretched to fill `size`, so it may be an egg rather than a ball.
         case sphere
+        /// A cylinder on its side, with its axle level and across, along the
+        /// solid's own z. Its `size` is its diameter, its height, which is the
+        /// same, and its width.
+        case wheel
     }
 
     let kind: Kind
@@ -334,6 +338,18 @@ enum CameraScene {
         guard !reduceMotion else { return target }
         let reach = max(elapsed, 0) / glideDuration
         return isFollowing ? min(glide + reach, target) : max(glide - reach, target)
+    }
+
+    /// Whether the robot's body can be in the picture with the camera
+    /// `cameraHeight` above the floor, when the highest point of the body is
+    /// at `bodyTop`.
+    ///
+    /// The robot's eye looks out from inside a tall body, so that one stays
+    /// hidden until the camera is `nearReach` clear above it and cannot cut it
+    /// open. A body no taller than the sensor of the first three robots is
+    /// under the eye already, and shows as soon as the camera leaves it.
+    static func isBodyShown(reachingTo bodyTop: Double, cameraHeight: Double) -> Bool {
+        bodyTop <= robotSensorTop || cameraHeight - bodyTop >= nearReach
     }
 
     // MARK: - The corner camera

@@ -1020,7 +1020,7 @@ struct RobotBodyTests {
     /// How far the farthest point of `solid` is from `point` across the floor.
     private func reach(of solid: SceneSolid, from point: HomePoint) -> Double {
         switch solid.shape {
-        case .box: solid.floorCorners.map { $0.distance(to: point) }.max() ?? 0
+        case .box, .wheel: solid.floorCorners.map { $0.distance(to: point) }.max() ?? 0
         case .cylinder, .sphere: solid.centre.onMap.distance(to: point) + max(solid.size.x, solid.size.z) / 2
         }
     }
@@ -1092,6 +1092,24 @@ struct RobotBodyTests {
             #expect(expected.distance(to: b.centre.onMap) < 1e-9)
             #expect(a.centre.y == b.centre.y && a.size == b.size)
             #expect(b.yaw == heading)
+        }
+    }
+
+    @Test(arguments: [0, 0.7, Double.pi / 2, -2.4])
+    func aWheelStandsOnTheFloorWhereABoxOfTheSameSizeDoes(heading: Double) {
+        func solid(_ shape: SceneSolid.Shape) -> SceneSolid {
+            SceneSolid(kind: .robotBody, shape: shape, centre: ScenePoint(spot, height: 4),
+                       size: ScenePoint(x: 8, y: 8, z: 3), yaw: heading, colour: SceneColour(hex: 0x1E2227))
+        }
+        let wheel = solid(.wheel)
+        #expect(wheel.floorCorners == solid(.box).floorCorners)
+        #expect(wheel.bottom == 0 && wheel.top == 8)
+        // As long as it is tall the way it rolls, and as wide as its axle.
+        let ahead = HomePoint(angle: heading), right = HomePoint(angle: heading + .pi / 2)
+        #expect(wheel.floorCorners.count == 4)
+        for corner in wheel.floorCorners {
+            #expect(abs(abs((corner - spot).dot(ahead)) - 4) < 1e-9)
+            #expect(abs(abs((corner - spot).dot(right)) - 1.5) < 1e-9)
         }
     }
 
@@ -2030,6 +2048,55 @@ struct AutoCleanFilmTests {
         #expect(film.isRobotShowing)
         step(&film, to: 1, elapsed: 1)
         #expect(film.pose(robot: livingRoom, heading: 0, in: plan) == followPose(livingRoom))
+    }
+
+    /// Whether a body reaching `top` high is in the picture, and how high the
+    /// camera is, for each frame of the glide out of the robot's eye or back.
+    private func glide(out: Bool, bodyTop top: Double, robot: HomePoint) -> [(isShown: Bool, camera: Double)] {
+        var film = AutoCleanFilm()
+        step(&film, to: nil, robot: robot)
+        if !out { step(&film, to: 0, robot: robot, elapsed: 1) }
+        return (1...40).map { tick in
+            step(&film, to: out ? Double(tick) * frame : nil, robot: robot)
+            let camera = film.pose(robot: robot, heading: 0, in: plan).position.y
+            return (film.isRobotShowing && CameraScene.isBodyShown(reachingTo: top, cameraHeight: camera), camera)
+        }
+    }
+
+    /// On open floor, and with a wall close behind.
+    @Test(arguments: [HomePoint(x: 180, y: 250), HomePoint(x: HomeWorld.robotRadius, y: 200)])
+    func aTallBodyIsOutOfThePictureWhileTheCameraIsInsideIt(robot: HomePoint) {
+        let top = 19.6
+        let out = glide(out: true, bodyTop: top, robot: robot)
+        let back = glide(out: false, bodyTop: top, robot: robot)
+        for moment in out + back where moment.camera - top < CameraScene.nearReach {
+            #expect(!moment.isShown, "shown with the camera at \(moment.camera)")
+        }
+        // It comes into the picture once on the way out and goes once on the
+        // way back.
+        #expect(out.first?.isShown == false && out.last?.isShown == true)
+        #expect(back.first?.isShown == true && back.last?.isShown == false)
+        for frames in [out, back] {
+            #expect(zip(frames, frames.dropFirst()).filter { $0.isShown != $1.isShown }.count == 1)
+        }
+    }
+
+    @Test(arguments: RobotCatalog.models.filter { $0.id <= 3 })
+    func theFirstThreeRobotsShowFromTheFirstFrameOfTheGlide(model: RobotModel) {
+        let top = CameraScene.robot(model.bodyShape, colour: .teal, at: .zero, heading: 0).map(\.top).max() ?? 0
+        #expect(top == 12)
+        #expect(glide(out: true, bodyTop: top, robot: livingRoom).allSatisfy { $0.isShown })
+        // And until the camera is back in the eye.
+        let back = glide(out: false, bodyTop: top, robot: livingRoom)
+        #expect(back.filter { $0.camera > CameraScene.cameraHeight }.allSatisfy { $0.isShown })
+        #expect(back.last?.isShown == false)
+    }
+
+    @Test func aCornerShotShowsATallBody() {
+        let film = film(at: 7)
+        #expect(kind(film) == "corner")
+        let camera = film.pose(robot: livingRoom, heading: 0, in: plan).position
+        #expect(film.isRobotShowing && CameraScene.isBodyShown(reachingTo: 19.6, cameraHeight: camera.y))
     }
 
     @Test func withReduceMotionTheFirstGlideIsACutAndTheShotsStillChange() {
