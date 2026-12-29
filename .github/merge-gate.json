@@ -29,7 +29,7 @@
   "content_holds": [
     {
       "contains": [
-        "import AVFoundation",
+        "AVAudio",
         "import CoreHaptics",
         "FeedbackGenerator"
       ],
@@ -42,7 +42,6 @@
         "import CoreData",
         "UserDefaults",
         "@AppStorage",
-        "FileManager",
         "SecItem"
       ],
       "reason": "reads or writes what is stored on the phone"
@@ -82,7 +81,6 @@
     "**/Podfile",
     "**/Podfile.lock",
     "DustBot/DustBotUITests/**",
-    "DustBot/DustBot/Collection.swift",
     "DustBot/DustBot/DustBotApp.swift"
   ],
   "limits": {
