@@ -817,7 +817,7 @@
   - Completed: 2026-12-29
   <!-- id: 484d74e2-dfa3-4101-8eed-57568e08ec19 -->
 
-- [ ] **[MEDIUM]** Add a yellow warehouse sweeper as a robot he can earn, build and drive
+- [x] **[MEDIUM]** Add a yellow warehouse sweeper as a robot he can earn, build and drive
   - Type: feature
   - Description: Today's three robots share one height, one round sensor and one light, so only their outlines tell them apart. Add model 4, an industrial floor sweeper: a boxy yellow body, two big orange brushes at the front, a raised housing at the back with an orange beacon, and wheels that show at the sides. It has its own parts on the Build bench and comes as a reward. It cleans and drives exactly as the others do, and has no mop. It uses the `wheel` shape and the hiding of tall bodies that are already in `CameraScene.swift`.
   - Body in the Camera view: sizes are in home points. "From … to …" is along the way the robot faces, measured from its middle, with minus behind it. Everything is centred across unless it says otherwise.
@@ -836,4 +836,5 @@
   - Out of scope: the other new robots, how any robot cleans or drives, sounds and vibrations, the round marker on the Map and the mini map, the bumper along the bottom of the Camera view, `project.md` and `CLAUDE.md`.
   - File: `DustBot/DustBot/RobotCatalog.swift`, `DustBot/DustBot/Collection.swift`, `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBotTests/RobotCatalogTests.swift`, `DustBot/DustBotTests/CollectionTests.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-29
   <!-- id: b2ac8be0-fc3c-4248-a0a2-ede47796283b -->
