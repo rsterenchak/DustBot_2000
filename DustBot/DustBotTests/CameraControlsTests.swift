@@ -210,6 +210,24 @@ struct CleanPauseTests {
         #expect(!pause.isPaused)
     }
 
+    @Test func aParkedRobotCanBePausedAndIsStillParkedAfterwards() {
+        let world = cleaning()
+        let pause = CleanPause()
+        #expect(world.pressHome())
+        for _ in 0..<(60 * 30) where !world.isDocked { pause.tick(world, dt: frame) }
+        #expect(world.isParked)
+        let messes = world.messes
+
+        #expect(pause.pause(world))
+        #expect(pause.isPaused)
+        for _ in 0..<60 { pause.tick(world, dt: frame) }
+        #expect(pause.end())
+        for _ in 0..<60 { pause.tick(world, dt: frame) }
+        #expect(world.isParked)
+        #expect(world.robotPosition == world.plan.dockPosition)
+        #expect(world.messes == messes)
+    }
+
     // MARK: - Where the buttons sit
 
     @Test(arguments: [CleanButtonsLayout.camera, .map])
@@ -253,6 +271,28 @@ struct CleanPauseTests {
                            y: size.height - safeArea.height - margin - ring, width: ring, height: ring)
         #expect(!auto.intersects(miniMap))
         #expect(!auto.intersects(stick))
+    }
+
+    /// On the same screens. The button lies inside its widest ring, so the ring
+    /// being clear of something means the button is too.
+    @Test(arguments: [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390), CGSize(width: 932, height: 430)],
+          [CGSize.zero, CGSize(width: 62, height: 21)])
+    func theCamerasHomeButtonIsRightOfAutoCleanAndClearOfEverything(size: CGSize, safeArea: CGSize) throws {
+        let margin = CleanButtonsLayout.margin
+        let layout = CleanButtonsLayout.camera
+        let auto = try #require(layout.autoFrame)
+        #expect(layout.homeFrame.minX > auto.maxX)
+        #expect(layout.homeFrame.midY == auto.midY)
+        #expect(layout.widestRingFrame.contains(layout.homeFrame))
+        #expect(!layout.widestRingFrame.intersects(auto))
+
+        let ring = layout.widestRingFrame.offsetBy(dx: safeArea.width + margin, dy: margin)
+        let miniMap = CGRect(x: size.width - safeArea.width - margin - 140, y: margin, width: 140, height: 96)
+        let stickRing = ThumbStick.ringDiameter
+        let stick = CGRect(x: safeArea.width + ThumbStick.leadingInset,
+                           y: size.height - safeArea.height - margin - stickRing, width: stickRing, height: stickRing)
+        #expect(!ring.intersects(miniMap))
+        #expect(!ring.intersects(stick))
     }
 
     @Test(arguments: [CGSize(width: 568, height: 320), CGSize(width: 844, height: 390), CGSize(width: 932, height: 430)])

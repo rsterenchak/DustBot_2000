@@ -781,7 +781,7 @@
   - Unattended: yes
   <!-- id: f316a17d-944f-4955-b917-73e10fadb6da -->
 
-- [ ] **[MEDIUM]** Add a home button that works while there is still mess left
+- [x] **[MEDIUM]** Add a home button that works while there is still mess left
   - Type: feature
   - Description: The home button only appears once every mess is gone (`isHomeButtonShowing` in `HomeWorld.swift`), so the robot can't be sent to its dock part-way through a clean. Show the button for the whole clean. Sent home with mess left, the robot parks on its dock and waits there. Nothing is lost and nothing is earned: the clean goes on from where it was when the player drives off again. Docking once everything is clean works exactly as today, with its reward.
   - Behavior:
@@ -797,4 +797,5 @@
   - Out of scope: rewards and what is saved, new sounds or vibrations, the robot's speed and routes, how the dock looks, and the pause screen's own buttons.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBot/MapView.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`, `DustBot/DustBotTests/MapTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-28
   <!-- id: bfab0c5c-7abf-4a8c-bc01-4ee187a72e8e -->

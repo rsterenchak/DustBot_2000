@@ -171,6 +171,21 @@ struct MapTests {
         #expect(world.isDocked)
     }
 
+    @Test func touchingTheMapSendsAParkedRobotOff() {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 150, y: 250), heading: 0)
+        #expect(world.pressHome())
+        for _ in 0..<(60 * 30) where !world.isDocked { world.tick(dt: 1.0 / 60) }
+        #expect(world.isParked)
+
+        let spot = HomePoint(x: 420, y: 100)
+        #expect(MapTouch.send(world, to: spot) == spot)
+        #expect(!world.isDocked)
+        #expect(MapTouch.destination(in: world) == spot)
+        for _ in 0..<60 { world.tick(dt: 1.0 / 60) }
+        #expect(world.robotPosition.distance(to: world.plan.dockPosition) > HomeWorld.robotRadius)
+    }
+
     @Test func aNewTouchReplacesTheOldSpot() {
         let world = HomeWorld()
         world.place(at: HomePoint(x: 266, y: 220), heading: 0)
