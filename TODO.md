@@ -800,7 +800,7 @@
   - Completed: 2026-12-28
   <!-- id: bfab0c5c-7abf-4a8c-bc01-4ee187a72e8e -->
 
-- [ ] **[MEDIUM]** Make room for seven robots on the Build bench and for taller robots in the Camera view
+- [x] **[MEDIUM]** Make room for seven robots on the Build bench and for taller robots in the Camera view
   - Type: feature
   - Description: Four more robots are coming, some taller than today's and with real wheels, and three things are not ready for them. The column of robots on the Build bench (`BenchLayout` in `BuildBench.swift`) runs off the top and bottom of an iPhone screen once there are six or seven. When auto clean starts, the camera rises out of the robot's eye at 15 high, which would be inside a taller body. And `SceneSolid` has no wheel standing on its edge. Fix all three first. Nothing looks different with today's three robots.
   - Behavior:
@@ -814,4 +814,5 @@
   - Out of scope: the new robots themselves, the Shelf's layout (seven already fit there), rewards and anything saved, and any change to today's three robots.
   - File: `DustBot/DustBot/BuildBench.swift`, `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`, `DustBot/DustBotTests/ShelfTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-29
   <!-- id: 484d74e2-dfa3-4101-8eed-57568e08ec19 -->
