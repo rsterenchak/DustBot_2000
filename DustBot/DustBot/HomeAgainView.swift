@@ -591,6 +591,7 @@ struct HomeAgainView: View {
         // The front faces away from the dock, toward the open floor.
         .rotationEffect(.degrees(90))
         .shadow(color: .black.opacity(0.22), radius: 10, y: 8)
+        .offset(x: -RobotTopArt.dockShift(shape, side: side))
     }
 
     // MARK: - The parcel and what comes out of it

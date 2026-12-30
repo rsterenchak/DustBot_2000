@@ -285,7 +285,7 @@ struct DockView: View {
         .shadow(color: .black.opacity(0.22), radius: 10, y: 8)
         .shadow(color: Color.accentTeal.opacity(launch.isRevving ? 0.75 : 0), radius: launch.isRevving ? 28 : 0)
         .animation(.easeOut(duration: 0.3), value: launch.isRevving)
-        .offset(x: isDrivingOff ? screenWidth : 0)
+        .offset(x: (isDrivingOff ? screenWidth : 0) - RobotTopArt.dockShift(model.bodyShape, side: size))
     }
 
     /// A fast, small judder while the motor revs, building up over the rev.
@@ -601,6 +601,23 @@ enum RobotTopArt {
                 $0.union(Path($1.insetBy(dx: inset, dy: inset)))
             }
         }
+    }
+
+    /// How far the back of `shape`'s outline is from the picture's back edge,
+    /// in points of the picture. The back is the picture's bottom edge, which
+    /// the quarter turn on the dock puts against the dock.
+    static func backMargin(_ shape: BodyShape) -> CGFloat { backMargins[shape] ?? 0 }
+
+    /// Every shape's margin, worked out once: Home again asks for it on each
+    /// frame it animates, and some outlines are several paths joined.
+    private static let backMargins: [BodyShape: CGFloat] = Dictionary(
+        uniqueKeysWithValues: BodyShape.allCases.map { ($0, 300 - outline($0, inset: 0).boundingRect.maxY) }
+    )
+
+    /// How far a robot's picture `side` points across moves toward the dock,
+    /// so that its back meets the charging pad where the round robot's does.
+    static func dockShift(_ shape: BodyShape, side: CGFloat) -> CGFloat {
+        max(0, backMargin(shape) - backMargin(.round)) / 300 * side
     }
 
     /// How many points of the picture one home point takes in the sweeper, the

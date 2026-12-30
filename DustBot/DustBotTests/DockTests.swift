@@ -3,7 +3,7 @@
 //  DustBotTests
 //
 
-import CoreGraphics
+import SwiftUI
 import Testing
 @testable import DustBot
 
@@ -198,6 +198,57 @@ struct DockLayoutTests {
             for frame in [layout.dockedRobotFrame, layout.startFrame] + layout.colourFrames + layout.placeFrames {
                 #expect(!shelf.intersects(frame), "\(shelf) overlaps \(frame) on \(size)")
             }
+        }
+    }
+}
+
+/// A robot's back against the charging pad on the Dock, on Home again and on
+/// the pause screen, which all move its picture by `RobotTopArt.dockShift`.
+struct DockShiftTests {
+
+    /// Where the back of `shape`'s outline is in its picture, `side` points
+    /// across, measured down to the edge that is turned to the dock.
+    private func back(of shape: BodyShape, side: CGFloat) -> CGFloat {
+        RobotTopArt.outline(shape, inset: 0).boundingRect.maxY / 300 * side
+    }
+
+    @Test(arguments: BodyShape.allCases)
+    func everyRobotsBackMeetsThePadWhereTheRoundOnesDoes(shape: BodyShape) {
+        let shifted = back(of: shape, side: 300) + RobotTopArt.dockShift(shape, side: 300)
+        #expect(abs(shifted - back(of: .round, side: 300)) < 1)
+    }
+
+    @Test(arguments: BodyShape.allCases)
+    func theMarginIsWhatTheOutlineLeavesBehindIt(shape: BodyShape) {
+        #expect(abs(RobotTopArt.backMargin(shape) - (300 - back(of: shape, side: 300))) < 0.001)
+    }
+
+    @Test func theRoundRobotStaysWhereItWas() {
+        #expect(abs(RobotTopArt.backMargin(.round) - 8) < 0.001)
+        #expect(RobotTopArt.dockShift(.round, side: 300) == 0)
+    }
+
+    @Test(arguments: [.sweeper, .slim, .scrubber, .drumVac] as [BodyShape])
+    func theNewRobotsMoveTowardTheDock(shape: BodyShape) {
+        #expect(RobotTopArt.dockShift(shape, side: 300) > 0)
+    }
+
+    @Test(arguments: BodyShape.allCases)
+    func theShiftGrowsInStepWithThePictureAndIsNeverNegative(shape: BodyShape) {
+        let whole = RobotTopArt.dockShift(shape, side: 300)
+        #expect(whole >= 0)
+        for side in [60, 150, 240, 600] as [CGFloat] {
+            #expect(abs(RobotTopArt.dockShift(shape, side: side) - whole * side / 300) < 0.001)
+        }
+    }
+
+    @Test(arguments: DockLayoutTests.moreScreens, BodyShape.allCases)
+    func theDockedAreaStillHoldsTheMovedRobot(size: CGSize, shape: BodyShape) {
+        for colours in [0, 6] {
+            let layout = DockLayout(size: size, colourCount: colours, placeCount: 0)
+            let shift = RobotTopArt.dockShift(shape, side: layout.robotFrame.width)
+            let moved = layout.robotFrame.offsetBy(dx: -shift, dy: 0)
+            #expect(layout.dockedRobotFrame.insetBy(dx: -0.001, dy: -0.001).contains(moved))
         }
     }
 }
