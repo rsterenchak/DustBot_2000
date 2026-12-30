@@ -980,3 +980,17 @@
   - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
   - Unattended: yes
   <!-- id: b045405e-c88f-493a-98cc-c8dd47575923 -->
+
+- [ ] **[HIGH]** Fix a part hanging in mid-air and the others going dead on the Build bench, hold for review
+  - Type: bug
+  - Description: Hold for review: `BuildBenchView.swift` also makes sound, so leave the PR open whatever the tests say. While he drags a part, a second finger on it, or Control Centre pulled down, cancels the drag, and SwiftUI then never calls `onEnded`. The part stays where it was, perhaps right over its outline but not snapped, no other part can be picked up, and no outline glows. The robot can't be finished until he touches that same part again. The cause is in `dragGesture(for:layout:)` in `BuildBenchView.swift`: `heldID`, and `heldKind` in `BuildBench`, are cleared only in `onEnded`, and every other part checks `heldID` first.
+  - Behavior:
+    1. A cancelled drag ends like a let-go at the last spot the finger was: over a matching outline the part snaps in with its click and its name, and anywhere else it floats back to the tray with no sound.
+    2. Any other part can then be picked up, and the glowing outline comes back after its usual wait.
+    3. A normal let-go works exactly as now, and no part is dropped twice.
+    4. A second part touched while one is held still stays in the tray.
+  - Implementation notes: a `@GestureState` flag set by `.updating` is put back by SwiftUI on a cancel as well as on an end. Keep the drag's last location, and have the flag's reset and `onEnded` call one function that does nothing when `heldID` is no longer that part. `BuildBench.drop` already clears `heldKind` and restarts the wait, so `BuildBench.swift` needs no change.
+  - Tests: in `BuildBenchTests.swift`, a pick-up followed by a drop away from every outline: another part can be picked up and snapped, the hint returns after 4 seconds, and the tray still holds the first part. The existing tests must pass unchanged. Do not render the app during the run. Say in the PR what to try on a phone: drag a wheel, put a second finger on it, lift both, then drag another part.
+  - Out of scope: how near a part has to be to snap, the sounds and the voice, the look of the bench, and anything saved.
+  - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
+  <!-- id: a020137a-ecb4-4705-bc40-042587e25dd4 -->
