@@ -904,3 +904,49 @@
   - Unattended: yes
   - Completed: 2026-12-29
   <!-- id: cc7d0c7c-e2c2-4a7f-b004-c57bb615ed0f -->
+
+- [ ] **[LOW]** Fix the new robots standing clear of the charging pad in the Dock, Home again and pause pictures
+  - Type: bug
+  - Description: On the Dock screen, on Home again and on the pause screen's "Back to the dock" button, the round robot's back just overlaps the dock's charging pad, but the sweeper, the slim robot, the scrubber and the drum vac stand in front of it with floor showing between. All three screens put the robot's 300-point picture the same distance from `DockArt`, and `RobotTopArt` draws the new models smaller inside that picture (`homePointScale` from its middle), so their backs stop short of its edge. In the Camera view every robot parks on the same spot (`DockShape.parkedOut`), so only these flat pictures are off. Move each robot's picture toward the dock by as much as its outline's back falls short of the round robot's.
+  - Behavior:
+    1. `RobotTopArt` gets a function that says, for a `BodyShape`, how far the back of `outline(shape, inset: 0)` is from the back edge of the 300-point picture. The back is the picture's bottom edge, which the quarter turn puts against the dock.
+    2. A second function gives the shift for a picture `side` points across: that distance less the round robot's, as a share of 300, times `side`. It is 0 for the round robot and never negative.
+    3. `DockView`'s docked robot, the pause screen's button in `CameraControls.swift` and `HomeAgainView`'s docked robot each move the robot's picture toward the dock by that shift. Nothing else on those screens moves: the dock, the start button, the dots, the tiles and the parcel keep their places.
+    4. On the Dock the robot still shakes, glows and drives off from where it stands, and `DockLayout.dockedRobotFrame` still holds the robot and the dock.
+    5. The square-front and compact robots follow the same rule, so they meet the pad as the round one does.
+  - Tests: in `DockTests.swift`: for every `BodyShape`, the outline's back after the shift lies where the round robot's does, within a point at a side of 300; the shift is 0 for the round robot and more than 0 for the four new models; the shift grows in step with the picture's side. Change an existing test only where it fixes the old place of the square-front or compact robot's picture. Do not render the app during the run.
+  - Out of scope: where a robot parks in the Camera view, the Map, the dock's own drawing, the robots' sizes and outlines, the Shelf and the Build bench.
+  - File: `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/DockTests.swift`
+  - Unattended: yes
+  <!-- id: 97be1c36-2eaf-4072-92f6-66cce22079a6 -->
+
+- [ ] **[LOW]** Draw each robot in its own outline on the Map
+  - Type: feature
+  - Description: The Map draws every robot as the same round disc in the picked colour (`drawRobot` in `MapView.swift`), so the sweeper, the slim robot, the scrubber and the drum vac all look like the round robot there, and so do the square-front and compact ones. Draw the robot's own outline from above instead, turned the way it is driving, and keep what makes the Map's robot easy to read: the picked colour, the dust bin's window and the bumper on the side it is heading.
+  - Behavior:
+    1. `MapView` is given the robot's model beside its colour, from `ContentView`, and `MapScene` carries its `BodyShape`.
+    2. `drawRobot` fills `RobotTopArt.outline(shape, inset: 0)`, scaled from its 300-point picture so that the round robot is exactly as big as today (`bodyRadius`), centred on the robot's spot and turned so the outline's front points along `heading`. The fill, the stroke round it and the shadow under it are as today.
+    3. The round robot looks exactly as it does now.
+    4. The dust bin's window stays in the middle, the same size, and upright whichever way the robot faces. The bumper's arc stays on the heading side.
+    5. A parked robot still has the dock's tower drawn over its back.
+  - Tests: in `MapTests.swift`, with the path made by a function the tests can call: the round robot's path has the bounds of today's disc; the sweeper's, the slim robot's, the scrubber's and the drum vac's each differ from the round one's; the path's front follows the heading, for headings of 0, a quarter turn and a half turn; the bin window's frame is the same for every shape and heading. Every existing test passes unchanged. Do not render the app during the run.
+  - Out of scope: the mini map in the Camera view, the robots' sizes and outlines, the route, the ring and the dock, how a touch on the Map is read, and the robot's colours.
+  - File: `DustBot/DustBot/MapView.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/MapTests.swift`
+  - Unattended: yes
+  <!-- id: 11fb306e-ba78-4b63-8000-69982eb73cf6 -->
+
+- [ ] **[MEDIUM]** Fix the car and the tyre stacks hiding the robot from the corner camera in auto clean
+  - Type: bug
+  - Description: In the garage, auto clean's film loses the robot for a second or two when the car or a stack of tyres stands between it and the camera. The follow camera should not be the cause: `followBack` keeps the whole way from the robot back to it clear of furniture. The corner shot can be: `farthestCorner` picks its spot without looking at what stands between, and a car 110 high hides a robot behind it from a camera 230 up. The aisles already leave the corner shot out for this reason (`hasCornerShot`). Take a corner shot only while the robot can be seen from that corner, and cut to a fresh follow shot when it drives out of sight.
+  - Behavior:
+    1. `CameraScene` gets a function that says whether a robot at a spot is seen from a corner camera's spot in a plan. The line of sight runs from the camera at `cornerHeight` down to the robot at `robotSensorTop`. It is blocked when, anywhere over a piece of furniture's footprint, it is lower than that piece's height. Walls and doors are not tested: the camera is in the robot's own room.
+    2. Each `FurnitureKind` gets one height for this, in one place, from the sizes the Camera view already builds it with (`carHeight`, `tyreStackHeight`, `shelfUnitHeight` and the rest).
+    3. When the follow shot's time is up, `AutoCleanFilm` takes the corner shot only if the robot is seen from `farthestCorner`. Otherwise it goes on to the eye shot, as it does in the aisles.
+    4. During a corner shot, when the robot stops being seen, the film cuts to a fresh follow shot, the way it does when the robot leaves the room. The shots go on in order from there.
+    5. Where nothing is in the way the film is exactly as today: the same shots, in the same order, for the same times. The aisles still have no corner shot.
+    6. If the tests show the follow camera losing the robot behind furniture as well, say so in the PR and leave the follow camera as it is.
+  - Tests: in `CameraSceneTests.swift`: in the car bay a robot close behind the car is not seen from the far corner, and one on open floor is; the same for a tyre stack; a robot beside the living room's coffee table is seen over it; with the robot out of sight when the follow shot ends, the next shot is the eye; a corner shot cuts to follow when the robot drives behind the car, and the film then goes on in order; with nothing in the way the shot times match today's in all three places. Every existing test passes unchanged. Do not render the app during the run.
+  - Out of scope: the follow camera's place and height, the robot's routes, the furniture itself, making anything see-through, and the mini map.
+  - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
+  - Unattended: yes
+  <!-- id: 0e65ca91-4feb-49a7-a6c0-768f29393067 -->
