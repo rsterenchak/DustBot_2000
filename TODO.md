@@ -966,3 +966,17 @@
   - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
   - Unattended: yes
   <!-- id: 9fb05ec1-8c7e-4061-8fa4-09ae334f86cd -->
+
+- [ ] **[MEDIUM]** Bring the motor sound back after the phone was locked or a call was taken
+  - Type: bug
+  - Description: Lock the phone or take a call during a clean and come back: the robot drives on without its hum. iOS stops the sound engine when the app is left, and `GameAudio.startMotor()` is called only by the Dock's start button and by carry on after a pause. It also does nothing while it believes the motor is still running, and nothing tells it otherwise.
+  - Behavior:
+    1. When the app comes back from the background during a clean, not paused and not docked, the motor revs up again and the hum follows, as with carry on.
+    2. Paused, docked or on any other screen, coming back starts no motor. Carrying on after that starts it, as it does now.
+    3. Pulling down Control Centre or Notification Centre, which does not send the app to the background, changes nothing.
+  - Implementation notes: watch `scenePhase` in `ContentView.swift`. Remember that the app reached `.background`, and on the next `.active` call `GameAudio.shared.stopMotor()` and then `startMotor()`. Put the condition in a small pure rule in `GameFlow.swift`. Leave `GameAudio.swift` alone.
+  - Tests: in `GameFlowTests.swift`, the rule for every screen, paused, docked and neither, and for a return that was never in the background. The existing tests must pass unchanged. Do not render the app during the run. Say in the PR that the sound itself can only be heard on a phone: start a clean, lock the phone for ten seconds, unlock it.
+  - Out of scope: an alarm or a declined call that leaves the game on screen, unplugged headphones, every other sound, `GameAudio.swift`, and anything saved.
+  - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
+  - Unattended: yes
+  <!-- id: b045405e-c88f-493a-98cc-c8dd47575923 -->
