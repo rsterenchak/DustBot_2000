@@ -921,7 +921,7 @@
   - Completed: 2026-12-30
   <!-- id: 97be1c36-2eaf-4072-92f6-66cce22079a6 -->
 
-- [ ] **[LOW]** Draw each robot in its own outline on the Map
+- [x] **[LOW]** Draw each robot in its own outline on the Map
   - Type: feature
   - Description: The Map draws every robot as the same round disc in the picked colour (`drawRobot` in `MapView.swift`), so the sweeper, the slim robot, the scrubber and the drum vac all look like the round robot there, and so do the square-front and compact ones. Draw the robot's own outline from above instead, turned the way it is driving, and keep what makes the Map's robot easy to read: the picked colour, the dust bin's window and the bumper on the side it is heading.
   - Behavior:
@@ -934,6 +934,7 @@
   - Out of scope: the mini map in the Camera view, the robots' sizes and outlines, the route, the ring and the dock, how a touch on the Map is read, and the robot's colours.
   - File: `DustBot/DustBot/MapView.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/MapTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-30
   <!-- id: 11fb306e-ba78-4b63-8000-69982eb73cf6 -->
 
 - [ ] **[MEDIUM]** Fix the car and the tyre stacks hiding the robot from the corner camera in auto clean
