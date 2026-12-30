@@ -1011,3 +1011,18 @@
   - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
   - Unattended: yes
   <!-- id: c79cb569-7cef-44c9-ba18-f2a5627a1504 -->
+
+- [ ] **[MEDIUM]** Film auto clean from a corner that can see the robot
+  - Type: bug
+  - Description: In auto clean's film the corner shot can lose the robot behind furniture, most of all in the garage: from the corner farthest from it, the car hides nearly the whole car bay. `farthestCorner` in `CameraScene.swift` picks its spot without looking at what stands between. A first try took the corner shot only when that farthest corner sees the robot, and was given up, because the garage then had almost no corner shots and six existing tests failed. It measured that at least one of a room's four corners sees 97 to 100% of the floor in the car bay, the racking, the storage and the workshop. So pick the farthest corner that sees the robot.
+  - Behavior:
+    1. `CameraScene` gets a function that says whether a robot at a spot is seen from a corner camera's spot in a plan. The line of sight runs from the camera at `cornerHeight` down to the robot at `robotSensorTop`. It is blocked when, anywhere over a piece of furniture's footprint, it is lower than that piece's height. Walls and doors are not tested.
+    2. Each `FurnitureKind` gets one height for this, in one place, from the sizes the Camera view already builds it with.
+    3. When the follow shot's time is up, `AutoCleanFilm` takes the corner shot from the farthest of the room's four corners that sees the robot. With none, it goes on to the eye shot, as it does in the aisles, which still have no corner shot.
+    4. During a corner shot the camera stays in its corner. When the robot has been out of its sight for half a second, the film cuts to a fresh follow shot, the way it does when the robot leaves the room.
+    5. Where the farthest corner sees the robot, the shot is the same as today, in the same order and for the same time.
+  - Tests: in `CameraSceneTests.swift`: in the car bay, a robot the farthest corner can't see is filmed from another corner that can; a robot beside the living room's coffee table is seen over it; a robot hidden from all four corners gets the eye shot; a robot that drives behind the car cuts the corner shot to follow after half a second, and one that is hidden for less does not. These existing tests may change, only where they fix the corner to `farthestCorner` or use a spot no corner sees: `theRackingKeepsItsCornerShot`, `theCarBayKeepsAllThreeShots`, `theWorkshopKeepsItsCornerShotClearOfItsFurniture`, `theStorageKeepsItsCornerShotClearOfItsFurniture` and `drivingIntoTheAislesEndsACornerShotOfTheLoadingBay`. `aWholeAutoCleanKeepsToTheRoundAndEndsBehindTheRobot` may drop `corner>eye` for a place only if no corner shot there runs its full time. Every other test passes unchanged. In the pull request, list each changed test, and say how many corner shots a whole clean of each place gets and how long they last. Do not render the app during the run.
+  - Out of scope: the follow camera, the robot's routes, the furniture itself, making anything see-through, and the mini map.
+  - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
+  - Unattended: yes
+  <!-- id: 00ac7a44-0f42-4d21-b8ec-28e8707e47d1 -->
