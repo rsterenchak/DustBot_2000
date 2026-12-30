@@ -2119,6 +2119,68 @@ struct CornerCameraTests {
         }
     }
 
+    @Test(arguments: Place.allCases)
+    func itTakesTheFarthestOfTheCornersThatSeeTheRobot(place: Place) {
+        let plan = place.plan
+        let inset = CameraScene.cornerInset
+        for room in plan.rooms {
+            let f = room.frame
+            let corners = [f.minX + inset, f.maxX - inset].flatMap { x in
+                [f.minY + inset, f.maxY - inset].map { HomePoint(x: x, y: $0) }
+            }
+            for robot in spots(in: room, of: plan) {
+                let seeing = corners.filter { CameraScene.isRobotSeen(at: robot, from: $0, in: plan) }
+                let corner = CameraScene.farthestCornerSeeing(robot, in: room, of: plan)
+                #expect((corner == nil) == seeing.isEmpty)
+                if let corner {
+                    #expect(seeing.contains(corner))
+                    let farthest = seeing.map { $0.distance(to: robot) }.max() ?? 0
+                    #expect(abs(corner.distance(to: robot) - farthest) < 1e-9)
+                }
+                // Nothing changes where the farthest corner of all sees it.
+                let farthest = CameraScene.farthestCorner(of: room, from: robot)
+                if seeing.contains(farthest) { #expect(corner == farthest) }
+                // The car hides the car bay from its far corners, but no spot
+                // in the garage from all four.
+                if place == .garage { #expect(corner != nil, "hidden at \(robot.x), \(robot.y)") }
+            }
+        }
+    }
+
+    @Test func aRobotBesideTheCoffeeTableIsSeenOverIt() throws {
+        let plan = FloorPlan.standard
+        let table = try #require(plan.furniture.first { $0.kind == .coffeeTable }).footprint
+        let robot = HomePoint(x: 215, y: 120)
+        let corner = CameraScene.farthestCorner(of: plan.rooms[0], from: robot)
+        // The line of sight does pass over the table.
+        #expect((0...100).contains { table.contains(robot + (corner - robot) * (Double($0) / 100)) })
+        #expect(CameraScene.isRobotSeen(at: robot, from: corner, in: plan))
+        #expect(CameraScene.farthestCornerSeeing(robot, in: plan.rooms[0], of: plan) == corner)
+        // Right up against the table it is too low behind it.
+        #expect(!CameraScene.isRobotSeen(at: HomePoint(x: 194, y: 140), from: corner, in: plan))
+    }
+
+    @Test func aLineOfSightStraightAlongTheRoomIsBlockedOnlyByWhatIsUnderIt() {
+        let plan = FloorPlan.garage
+        // Over the car, and down the lane beside it, both ways.
+        #expect(!CameraScene.isRobotSeen(at: HomePoint(x: 150, y: 380), from: HomePoint(x: 150, y: 10), in: plan))
+        #expect(!CameraScene.isRobotSeen(at: HomePoint(x: 250, y: 240), from: HomePoint(x: 10, y: 240), in: plan))
+        #expect(CameraScene.isRobotSeen(at: HomePoint(x: 40, y: 200), from: HomePoint(x: 40, y: 500), in: plan))
+        #expect(CameraScene.isRobotSeen(at: HomePoint(x: 40, y: 400), from: HomePoint(x: 280, y: 400), in: plan))
+    }
+
+    @Test func everyPieceOfFurnitureIsAsTallAsItIsBuilt() {
+        var measured: [FurnitureKind: Double] = [:]
+        for place in Place.allCases {
+            for solid in CameraScene.solids(for: place.plan) {
+                if case .furniture(let kind) = solid.kind { measured[kind] = max(measured[kind] ?? 0, solid.top) }
+            }
+        }
+        for kind in FurnitureKind.allCases {
+            #expect(abs((measured[kind] ?? 0) - CameraScene.height(of: kind)) < 1e-9, "\(kind)")
+        }
+    }
+
     @Test func theRobotIsNeverRightUnderneath() {
         #expect(CameraScene.cornerInset < HomeWorld.robotRadius)
     }
@@ -2248,7 +2310,8 @@ struct AutoCleanFilmTests {
         for time in [0.0, 6] {
             film.advance(to: time, robot: robot, isOnTripHome: false, elapsed: frame, reduceMotion: false, in: plan)
         }
-        #expect(film.shot == .corner(room: .racking, spot: CameraScene.farthestCorner(of: racking, from: robot)))
+        let corner = try #require(CameraScene.farthestCornerSeeing(robot, in: racking, of: plan))
+        #expect(film.shot == .corner(room: .racking, spot: corner))
     }
 
     @Test func theCarBayKeepsAllThreeShots() {
@@ -2273,7 +2336,7 @@ struct AutoCleanFilmTests {
             for time in [0.0, 6] {
                 film.advance(to: time, robot: robot, isOnTripHome: false, elapsed: frame, reduceMotion: false, in: plan)
             }
-            let corner = CameraScene.farthestCorner(of: workshop, from: robot)
+            let corner = try #require(CameraScene.farthestCornerSeeing(robot, in: workshop, of: plan))
             #expect(film.shot == .corner(room: .workshop, spot: corner))
             let camera = film.pose(robot: robot, heading: 0, in: plan).position
             #expect(workshop.frame.contains(camera.onMap))
@@ -2287,12 +2350,12 @@ struct AutoCleanFilmTests {
         let storage = try #require(plan.rooms.first { $0.kind == .storage })
         #expect(AutoCleanFilm.hasCornerShot(in: .storage))
         var corners: Set<HomePoint> = []
-        for robot in [HomePoint(x: 340, y: 340), HomePoint(x: 340, y: 450), HomePoint(x: 760, y: 340), HomePoint(x: 740, y: 480)] {
+        for robot in [HomePoint(x: 340, y: 340), HomePoint(x: 340, y: 450), HomePoint(x: 760, y: 340), HomePoint(x: 860, y: 390)] {
             var film = AutoCleanFilm()
             for time in [0.0, 6] {
                 film.advance(to: time, robot: robot, isOnTripHome: false, elapsed: frame, reduceMotion: false, in: plan)
             }
-            let corner = CameraScene.farthestCorner(of: storage, from: robot)
+            let corner = try #require(CameraScene.farthestCornerSeeing(robot, in: storage, of: plan))
             #expect(film.shot == .corner(room: .storage, spot: corner))
             let camera = film.pose(robot: robot, heading: 0, in: plan).position
             #expect(storage.frame.contains(camera.onMap))
@@ -2310,6 +2373,120 @@ struct AutoCleanFilmTests {
                          reduceMotion: false, in: plan)
             #expect(kind(film) == (time == 6 ? "corner" : "follow"))
         }
+    }
+
+    // MARK: - Corners that cannot see the robot
+
+    /// In the lane to the right of the car, which the car hides from both of
+    /// the car bay's left corners.
+    private let rightOfCar = HomePoint(x: 250, y: 300)
+    /// In the lane to its left, hidden from both right corners.
+    private let leftOfCar = HomePoint(x: 50, y: 250)
+
+    /// A film of the car bay, stepped a frame at a time to where a corner shot
+    /// of a robot to the right of the car has run for a second.
+    private func filmOfCarBay() -> AutoCleanFilm {
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 7, robot: rightOfCar)
+        return film
+    }
+
+    /// Steps `film` a frame at a time through the garage from one time up to,
+    /// and with, another, with the robot at `robot` throughout.
+    private func run(_ film: inout AutoCleanFilm, from start: TimeInterval, to end: TimeInterval, robot: HomePoint) {
+        for tick in Int((start * 60).rounded())...Int((end * 60).rounded()) {
+            film.advance(to: Double(tick) / 60, robot: robot, isOnTripHome: false, elapsed: frame,
+                         reduceMotion: false, in: .garage)
+        }
+    }
+
+    @Test func aRobotTheFarthestCornerCannotSeeIsFilmedFromAnother() {
+        let plan = FloorPlan.garage
+        let carBay = plan.rooms[0]
+        let farthest = CameraScene.farthestCorner(of: carBay, from: rightOfCar)
+        #expect(!CameraScene.isRobotSeen(at: rightOfCar, from: farthest, in: plan))
+        // The top right corner, up the lane the robot is in.
+        let inset = CameraScene.cornerInset
+        let corner = HomePoint(x: carBay.frame.maxX - inset, y: carBay.frame.minY + inset)
+        #expect(filmOfCarBay().shot == .corner(room: .carBay, spot: corner))
+    }
+
+    @Test func aRobotHiddenFromAllFourCornersGetsTheEyeShot() {
+        // Between the sofa and the coffee table.
+        let hidden = HomePoint(x: 120, y: 88)
+        #expect(!HomeWorld(plan: plan).isBlocked(at: hidden))
+        #expect(CameraScene.farthestCornerSeeing(hidden, in: plan.rooms[0], of: plan) == nil)
+        var film = film(at: 5.9)
+        step(&film, to: 6, robot: hidden)
+        #expect(film.shot == .eye)
+        step(&film, to: 9.9, robot: hidden)
+        #expect(film.shot == .eye)
+        step(&film, to: 10, robot: hidden)
+        #expect(film.shot == .follow)
+    }
+
+    @Test func drivingBehindTheCarForHalfASecondCutsToTheFollowCamera() {
+        var film = filmOfCarBay()
+        let shot = film.shot
+        run(&film, from: 7.25, to: 7.7, robot: leftOfCar)
+        #expect(film.shot == shot)
+        // Standing still with the clean paused is not staying hidden.
+        for _ in 0..<120 { run(&film, from: 7.7, to: 7.7, robot: leftOfCar) }
+        #expect(film.shot == shot)
+        run(&film, from: 7.75, to: 7.75, robot: leftOfCar)
+        #expect(film.shot == .follow)
+        #expect(film.pose(robot: leftOfCar, heading: 0, in: .garage)
+                == CameraScene.cameraPose(robot: leftOfCar, heading: 0, glide: 1, in: .garage))
+        // A whole follow shot, then a corner that sees it there.
+        run(&film, from: 7.75, to: 13.7, robot: leftOfCar)
+        #expect(film.shot == .follow)
+        run(&film, from: 13.75, to: 13.75, robot: leftOfCar)
+        #expect(kind(film) == "corner")
+        #expect(film.shot != shot)
+    }
+
+    @Test func beingHiddenForLessThanHalfASecondKeepsTheCornerShot() {
+        var film = filmOfCarBay()
+        let shot = film.shot
+        // Twice, which together is longer than half a second.
+        for start in [7.25, 8.25] {
+            run(&film, from: start, to: start + 0.45, robot: leftOfCar)
+            #expect(film.shot == shot)
+            run(&film, from: start + 0.5, to: start + 0.95, robot: rightOfCar)
+            #expect(film.shot == shot)
+        }
+        // It runs its full time.
+        run(&film, from: 9.25, to: 10.95, robot: rightOfCar)
+        #expect(film.shot == shot)
+        run(&film, from: 11, to: 11, robot: rightOfCar)
+        #expect(film.shot == .eye)
+    }
+
+    /// Every corner shot of a whole clean starts with the robot in sight and
+    /// never loses it for longer than half a second.
+    @Test(arguments: Place.allCases)
+    func throughAWholeAutoCleanACornerShotKeepsTheRobotInSight(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        var film = AutoCleanFilm()
+        var hiddenFrames = 0, cornerShots = 0
+        for _ in 0..<(60 * 300) where !world.isDocked {
+            world.tick(dt: frame)
+            let before = film.shot
+            film.advance(to: world.timeAutoCleaning, robot: world.robotPosition, isOnTripHome: world.isOnTripHome,
+                         elapsed: frame, reduceMotion: false, in: world.plan)
+            guard case .corner(_, let spot) = film.shot else { continue }
+            let isSeen = CameraScene.isRobotSeen(at: world.robotPosition, from: spot, in: world.plan)
+            if film.shot != before {
+                cornerShots += 1
+                #expect(isSeen)
+            }
+            hiddenFrames = isSeen ? 0 : hiddenFrames + 1
+            #expect(hiddenFrames <= 31)
+        }
+        #expect(world.isDocked)
+        #expect(cornerShots >= 2)
     }
 
     // MARK: - Glides and cuts
@@ -2439,7 +2616,8 @@ struct AutoCleanFilmTests {
     /// way home and the docking are seen from behind.
     ///
     /// The home is small enough that the robot is through a doorway before a
-    /// corner shot is over, so only the warehouse and the garage get as far as
+    /// corner shot is over, and in the warehouse it is always through one or
+    /// behind something by then, so only the garage gets from a corner shot to
     /// the eye shot. In the aisles that follows straight on from the follow
     /// camera.
     @Test(arguments: Place.allCases)
@@ -2467,7 +2645,7 @@ struct AutoCleanFilmTests {
         #expect(changes.isSuperset(of: ["off>follow", "follow>corner", "follow>off"]))
         switch place {
         case .home: #expect(changes.contains("corner>follow"))
-        case .warehouse: #expect(changes.isSuperset(of: ["corner>eye", "eye>follow", "follow>eye"]))
+        case .warehouse: #expect(changes.isSuperset(of: ["corner>follow", "eye>follow", "follow>eye"]))
         case .garage: #expect(changes.isSuperset(of: ["corner>eye", "eye>follow"]))
         }
         // The view then glides back into the robot's eye, as it does for any

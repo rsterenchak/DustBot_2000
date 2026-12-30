@@ -1013,7 +1013,7 @@
   - Completed: 2026-12-30
   <!-- id: c79cb569-7cef-44c9-ba18-f2a5627a1504 -->
 
-- [ ] **[MEDIUM]** Film auto clean from a corner that can see the robot
+- [x] **[MEDIUM]** Film auto clean from a corner that can see the robot
   - Type: bug
   - Description: In auto clean's film the corner shot can lose the robot behind furniture, most of all in the garage: from the corner farthest from it, the car hides nearly the whole car bay. `farthestCorner` in `CameraScene.swift` picks its spot without looking at what stands between. A first try took the corner shot only when that farthest corner sees the robot, and was given up, because the garage then had almost no corner shots and six existing tests failed. It measured that at least one of a room's four corners sees 97 to 100% of the floor in the car bay, the racking, the storage and the workshop. So pick the farthest corner that sees the robot.
   - Behavior:
@@ -1026,4 +1026,5 @@
   - Out of scope: the follow camera, the robot's routes, the furniture itself, making anything see-through, and the mini map.
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-30
   <!-- id: 00ac7a44-0f42-4d21-b8ec-28e8707e47d1 -->
