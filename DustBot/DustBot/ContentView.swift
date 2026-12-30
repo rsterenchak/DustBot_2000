@@ -42,7 +42,8 @@ import SwiftUI
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
 /// docking winds it down, a chime follows as the robot connects, then a rush of air as the bin empties, and pausing
 /// silences it at once until the player carries on, when it revs up again. A parked robot's motor is silent
-/// until it drives off. Driving into a sticky spill
+/// until it drives off. Coming back to a clean from the background revs the motor up again, because iOS
+/// silenced it. Driving into a sticky spill
 /// squelches, and each print the wheels then lay ticks. Pick-ups, the last mess, fresh
 /// bumps, spills, prints, docking, connecting and the emptying are felt as well as heard, each through
 /// `GameHaptics`.
@@ -56,6 +57,9 @@ struct ContentView: View {
     /// What that reward changes on Home again, from the collection before it
     /// was awarded.
     @State private var rewardChange = RewardChange.nothing
+    @Environment(\.scenePhase) private var scenePhase
+    /// Whether the app has been in the background since it was last in front.
+    @State private var wasInBackground = false
 
     var body: some View {
         ZStack {
@@ -167,6 +171,10 @@ struct ContentView: View {
         .onChange(of: isCleaning) { _, cleaning in
             if !cleaning { GameAudio.shared.stopMotor() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { wasInBackground = true }
+            if phase == .active { comeBack() }
+        }
         // Counted up from the start of each clean, so a new home with less
         // mess in it than the last one left is not taken for a pick-up.
         .onChange(of: world.caughtCount) { before, after in
@@ -223,6 +231,18 @@ struct ContentView: View {
         guard pause.end() else { return }
         feelPausePress()
         if !world.isParked { GameAudio.shared.startMotor() }
+    }
+
+    /// The app is in front again: a clean that lost its motor in the
+    /// background gets it back. The motor still counts as running by then, so
+    /// it is stopped first or starting it would do nothing.
+    private func comeBack() {
+        let restarts = flow.restartsMotor(wasInBackground: wasInBackground,
+                                          isPaused: pause.isPaused, isDocked: world.isDocked)
+        wasInBackground = false
+        guard restarts else { return }
+        GameAudio.shared.stopMotor()
+        GameAudio.shared.startMotor()
     }
 
     /// Back to the Dock: the clean is thrown away with nothing earned. The

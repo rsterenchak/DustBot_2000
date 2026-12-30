@@ -89,6 +89,16 @@ final class GameFlow {
         move(from: [.homeAgain], to: .buildBench)
     }
 
+    /// Whether the motor must be started again now that the app is in front.
+    /// iOS stops the sound engine once the app is in the background, so a
+    /// clean the player comes back to has lost its hum. Control Centre never
+    /// sends the app there and leaves the hum playing. A paused clean gets its
+    /// motor from carry on, and a robot on its dock has none.
+    func restartsMotor(wasInBackground: Bool, isPaused: Bool, isDocked: Bool) -> Bool {
+        let isCleaning = screen == .camera || screen == .map
+        return wasInBackground && isCleaning && !isPaused && !isDocked
+    }
+
     private func move(from allowed: Set<GameScreen>, to next: GameScreen) {
         guard allowed.contains(screen) else { return }
         screen = next

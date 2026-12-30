@@ -136,4 +136,43 @@ struct GameFlowTests {
         flow.backToDock()
         #expect(flow.screen == screen)
     }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func comingBackToACleanStartsTheMotorAgain(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        #expect(flow.restartsMotor(wasInBackground: true, isPaused: false, isDocked: false))
+        #expect(flow.screen == screen)
+    }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func comingBackToAPausedOrDockedCleanStartsNoMotor(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        #expect(!flow.restartsMotor(wasInBackground: true, isPaused: true, isDocked: false))
+        #expect(!flow.restartsMotor(wasInBackground: true, isPaused: false, isDocked: true))
+        #expect(!flow.restartsMotor(wasInBackground: true, isPaused: true, isDocked: true))
+    }
+
+    @Test(arguments: [GameScreen.entrance, .buildBench, .dock, .shelf, .homeAgain])
+    func comingBackToAnyOtherScreenStartsNoMotor(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        for isPaused in [false, true] {
+            for isDocked in [false, true] {
+                #expect(!flow.restartsMotor(wasInBackground: true, isPaused: isPaused, isDocked: isDocked))
+            }
+        }
+    }
+
+    /// Control Centre and Notification Centre cover the game without sending
+    /// it to the background.
+    @Test func aReturnThatWasNeverInTheBackgroundStartsNoMotor() {
+        for screen in Self.table.keys {
+            let flow = GameFlow(screen: screen)
+            for isPaused in [false, true] {
+                for isDocked in [false, true] {
+                    #expect(!flow.restartsMotor(wasInBackground: false, isPaused: isPaused, isDocked: isDocked),
+                            "\(screen), paused \(isPaused), docked \(isDocked)")
+                }
+            }
+        }
+    }
 }
