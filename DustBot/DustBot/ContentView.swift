@@ -99,7 +99,9 @@ struct ContentView: View {
                 }
                 .heldStill(pause.isPaused)
             case .map:
-                MapView(world: world, pause: pause, colour: collection.state.selectedColour,
+                MapView(world: world, pause: pause,
+                        model: RobotCatalog.model(id: collection.state.selectedModel) ?? RobotCatalog.round,
+                        colour: collection.state.selectedColour,
                         onPause: pauseClean, onShowCamera: flow.showCamera)
                     .heldStill(pause.isPaused)
             case .homeAgain:

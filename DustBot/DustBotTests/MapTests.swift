@@ -252,6 +252,109 @@ struct MapTests {
         #expect(HintRing.mapRadius(around: spill, at: 1) > HintRing.mapRadius(around: spill, at: 0))
     }
 
+    // MARK: - The robot
+
+    private static let robotSpot = HomePoint(x: 200, y: 120)
+    private static let otherShapes = BodyShape.allCases.filter { $0 != .round }
+
+    /// The size `shape` is drawn on the Map with its front at the top, worked
+    /// out from its picture: 142 points of it are the round robot's radius.
+    private func drawnBounds(_ shape: BodyShape) -> CGRect {
+        let scale = MapArt.bodyRadius / 142
+        let picture = RobotTopArt.outline(shape, inset: 0).boundingRect
+        return CGRect(x: (picture.minX - 150) * scale, y: (picture.minY - 150) * scale,
+                      width: picture.width * scale, height: picture.height * scale)
+    }
+
+    @Test(arguments: [0, 0.7, Double.pi / 2, .pi, -2.5])
+    func theRoundRobotIsTheSameDiscAsEver(heading: Double) {
+        let spot = Self.robotSpot
+        let robot = MapRobot(.round, at: spot, heading: heading)
+        for (path, middle, radius) in [(robot.body, spot.y, 19.0), (robot.shadow, spot.y + 4, 20)] {
+            // The curve's own bounds: `boundingRect` is loose around a circle
+            // that has been turned part of the way to the next quarter.
+            let bounds = path.cgPath.boundingBoxOfPath
+            #expect(abs(bounds.minX - (spot.x - radius)) < 0.01)
+            #expect(abs(bounds.maxX - (spot.x + radius)) < 0.01)
+            #expect(abs(bounds.minY - (middle - radius)) < 0.01)
+            #expect(abs(bounds.maxY - (middle + radius)) < 0.01)
+        }
+    }
+
+    @Test func everyOtherRobotHasAnOutlineOfItsOwn() {
+        /// Which of a grid of points around the robot lie on it.
+        func covered(_ shape: BodyShape) -> [Bool] {
+            let body = MapRobot(shape, at: .zero, heading: 0).body
+            return stride(from: -20.0, through: 20, by: 1).flatMap { x in
+                stride(from: -20.0, through: 20, by: 1).map { y in body.contains(CGPoint(x: x, y: y)) }
+            }
+        }
+        let all = BodyShape.allCases.map(covered)
+        for i in all.indices {
+            for j in all.indices where j > i {
+                let differing = zip(all[i], all[j]).filter { $0 != $1 }.count
+                #expect(differing > 20, "\(BodyShape.allCases[i]) looks like \(BodyShape.allCases[j])")
+            }
+        }
+    }
+
+    /// Facing right, down and left on the screen.
+    @Test(arguments: otherShapes, [0, Double.pi / 2, .pi])
+    func theRobotsFrontFollowsItsHeading(shape: BodyShape, heading: Double) {
+        let spot = Self.robotSpot
+        let robot = MapRobot(shape, at: spot, heading: heading)
+        let drawn = drawnBounds(shape)
+        let bounds = robot.body.boundingRect
+        let (front, back): (CGFloat, CGFloat) = switch heading {
+        case 0: (bounds.maxX - spot.x, spot.x - bounds.minX)
+        case .pi: (spot.x - bounds.minX, bounds.maxX - spot.x)
+        default: (bounds.maxY - spot.y, spot.y - bounds.minY)
+        }
+        #expect(abs(front + drawn.minY) < 0.02)
+        #expect(abs(back - drawn.maxY) < 0.02)
+
+        // The bumper is on the front's side.
+        let ahead = HomePoint(angle: heading)
+        let bumper = robot.bumper.boundingRect
+        let reach = (bumper.midX - spot.x) * ahead.x + (bumper.midY - spot.y) * ahead.y
+        #expect(reach > MapArt.bumperRadius / 2)
+    }
+
+    /// The sweeper's brushes and the drum vac's nozzle stick out in front, and
+    /// nothing reaches as far behind, so a robot drawn back to front would show
+    /// here.
+    @Test(arguments: [0, Double.pi / 2, .pi])
+    func whatSticksOutInFrontIsDrawnInFront(heading: Double) {
+        let spot = Self.robotSpot
+        let ahead = HomePoint(angle: heading), across = HomePoint(angle: heading + .pi / 2)
+        func isOnRobot(_ shape: BodyShape, ahead a: Double, across b: Double) -> Bool {
+            MapRobot(shape, at: spot, heading: heading).body
+                .contains(CGPoint(x: spot.x + ahead.x * a + across.x * b, y: spot.y + ahead.y * a + across.y * b))
+        }
+        for side in [-1.0, 1] {
+            #expect(isOnRobot(.sweeper, ahead: 10, across: side * 14))
+            #expect(!isOnRobot(.sweeper, ahead: -14, across: side * 14))
+            #expect(isOnRobot(.drumVac, ahead: 15, across: side * 8))
+            #expect(!isOnRobot(.drumVac, ahead: -15, across: side * 8))
+        }
+    }
+
+    @Test(arguments: BodyShape.allCases, [0, 0.7, Double.pi / 2, .pi])
+    func theBinsWindowIsTheSameOnEveryRobotWhicheverWayItFaces(shape: BodyShape, heading: Double) {
+        let robot = MapRobot(shape, at: Self.robotSpot, heading: heading)
+        #expect(robot.binWindow == CGRect(x: 192, y: 114, width: 16, height: 12))
+        #expect(robot.body.contains(CGPoint(x: 200, y: 120)))
+    }
+
+    @Test(arguments: BodyShape.allCases)
+    func theDocksTowerIsOverTheBackOfEveryParkedRobot(shape: BodyShape) {
+        let robot = MapRobot(shape, at: plan.dockPosition, heading: plan.dockHeading)
+        let tower = DockFromAbove(in: MapArt.dockFrame(at: plan.dockPosition)).tower
+        let back = robot.body.boundingRect.minX
+        #expect(tower.minX < robot.binWindow.minX)
+        #expect(tower.maxX > back + 5)
+    }
+
     // MARK: - The dock's pulse
 
     @Test func theDockRingStartsJustOutsideTheDockAndGrowsAndFadesLikeTheMessHint() {
