@@ -994,3 +994,17 @@
   - Out of scope: how near a part has to be to snap, the sounds and the voice, the look of the bench, and anything saved.
   - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
   <!-- id: a020137a-ecb4-4705-bc40-042587e25dd4 -->
+
+- [ ] **[MEDIUM]** Keep the screen on while the robot cleans by itself
+  - Type: bug
+  - Description: Auto clean is made for watching, and the phone counts no touches while it runs. In the full warehouse and garage it takes about 55 to 110 seconds, so with the phone set to lock after 30 seconds or a minute the screen dims and locks part-way, and he can't unlock it. Nothing in the app tells iOS to keep the screen on.
+  - Behavior:
+    1. While auto clean is on, in the Camera view or the Map and not paused, the screen stays on, until the robot has docked and Home again shows.
+    2. At all other times the phone dims and locks as it always does: while steering, while paused, while the robot is parked on its dock with mess left, on every other screen, and after auto clean is turned off. So a phone put down in the middle of a clean still locks.
+    3. Leaving the app or the clean in any way ends it.
+  - Implementation notes: decide it in one small pure rule in `GameFlow.swift` from the screen, the pause, `world.isAutoCleaning` and `world.isOffDuty`, and set `UIApplication.shared.isIdleTimerDisabled` from it in `ContentView.swift` with `onChange`, starting with the first value. Use `isOffDuty` and not `isDocked`, which is also true for a robot that waits on its dock part-way through a clean.
+  - Tests: in `GameFlowTests.swift`, the rule for every screen, paused and not, with auto clean on and off, for the moments between docking and Home again, and for a robot parked with mess left, where the phone may lock. The existing tests must pass unchanged. Do not render the app during the run.
+  - Out of scope: any picture, setting or number on screen, how auto clean drives, sounds, and anything saved.
+  - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
+  - Unattended: yes
+  <!-- id: c79cb569-7cef-44c9-ba18-f2a5627a1504 -->
