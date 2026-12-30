@@ -969,7 +969,7 @@
   - Completed: 2026-12-30
   <!-- id: 9fb05ec1-8c7e-4061-8fa4-09ae334f86cd -->
 
-- [ ] **[MEDIUM]** Bring the motor sound back after the phone was locked or a call was taken
+- [x] **[MEDIUM]** Bring the motor sound back after the phone was locked or a call was taken
   - Type: bug
   - Description: Lock the phone or take a call during a clean and come back: the robot drives on without its hum. iOS stops the sound engine when the app is left, and `GameAudio.startMotor()` is called only by the Dock's start button and by carry on after a pause. It also does nothing while it believes the motor is still running, and nothing tells it otherwise.
   - Behavior:
@@ -981,6 +981,7 @@
   - Out of scope: an alarm or a declined call that leaves the game on screen, unplugged headphones, every other sound, `GameAudio.swift`, and anything saved.
   - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-30
   <!-- id: b045405e-c88f-493a-98cc-c8dd47575923 -->
 
 - [ ] **[HIGH]** Fix a part hanging in mid-air and the others going dead on the Build bench, hold for review
