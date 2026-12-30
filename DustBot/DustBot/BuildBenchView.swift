@@ -253,37 +253,79 @@ struct BuildBenchView: View {
             .shadow(color: .black.opacity(isHeld ? 0.3 : 0), radius: 8, y: 12)
             .offset(isHeld ? dragOffset : .zero)
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isHeld)
-            .gesture(dragGesture(for: part, layout: layout))
+            .modifier(PartDrag(
+                space: Self.space,
+                onMove: { drag(part, by: $0) },
+                onLetGo: { letGo(of: part, at: $0, layout: layout) }
+            ))
         }
         .frame(width: width, height: height)
         .accessibilityElement()
         .accessibilityLabel(part.kind.spokenName)
     }
 
-    private func dragGesture(for part: BuildBench.LoosePart, layout: BenchLayout) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
-            .onChanged { value in
-                if heldID == nil {
-                    heldID = part.id
-                    bench.pickUp(part.id)
-                }
-                guard heldID == part.id else { return }
-                dragOffset = value.translation
+    /// The finger on `part` has moved. The first part touched is picked up, and
+    /// any other touched while it is held stays in the tray.
+    private func drag(_ part: BuildBench.LoosePart, by translation: CGSize) {
+        if heldID == nil {
+            heldID = part.id
+            bench.pickUp(part.id)
+        }
+        guard heldID == part.id else { return }
+        dragOffset = translation
+    }
+
+    /// The drag on `part` is over, with the finger last at `location` on screen.
+    /// Does nothing unless that part is the one held, so a part already let go
+    /// of is never dropped twice.
+    private func letGo(of part: BuildBench.LoosePart, at location: CGPoint, layout: BenchLayout) {
+        guard heldID == part.id else { return }
+        switch bench.drop(part.id, at: layout.benchPoint(location)) {
+        case .snapped:
+            audio.partSnapped(part.kind)
+            heldID = nil
+            dragOffset = .zero
+        case .returned:
+            // Float back to the tray, with no sound and no penalty.
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+                heldID = nil
+                dragOffset = .zero
             }
-            .onEnded { value in
-                guard heldID == part.id else { return }
-                switch bench.drop(part.id, at: layout.benchPoint(value.location)) {
-                case .snapped:
-                    audio.partSnapped(part.kind)
-                    heldID = nil
-                    dragOffset = .zero
-                case .returned:
-                    // Float back to the tray, with no sound and no penalty.
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
-                        heldID = nil
-                        dragOffset = .zero
+        }
+    }
+}
+
+/// The drag on one tray part, which ends in `onLetGo` however the touch ends:
+/// lifted, or cancelled by a second finger or by the system.
+///
+/// Every part has its own, so a finger leaving one part says nothing about
+/// another that is held.
+private struct PartDrag: ViewModifier {
+    let space: String
+    /// How far the finger has moved since it touched the part.
+    let onMove: (CGSize) -> Void
+    /// Where the finger last was. A lift can call this twice.
+    let onLetGo: (CGPoint) -> Void
+
+    /// Whether a touch is on the part. SwiftUI puts this back when the touch is
+    /// cancelled as well as when it is lifted; `onEnded` is only called for a
+    /// lift.
+    @GestureState private var isTouched = false
+    @State private var lastLocation: CGPoint = .zero
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
+                    .updating($isTouched) { _, touched, _ in touched = true }
+                    .onChanged { value in
+                        lastLocation = value.location
+                        onMove(value.translation)
                     }
-                }
+                    .onEnded { value in onLetGo(value.location) }
+            )
+            .onChange(of: isTouched) { _, touched in
+                if !touched { onLetGo(lastLocation) }
             }
     }
 }

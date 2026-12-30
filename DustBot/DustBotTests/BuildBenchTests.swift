@@ -162,6 +162,29 @@ struct BuildBenchTests {
         #expect(bench.hintSlot(at: start + 61 + BuildBench.hintDelay) == 0)
     }
 
+    /// How a cancelled drag ends too, when the finger was not over an outline.
+    @Test func aPartLetGoAwayFromEveryOutlineLeavesTheOthersFreeToBuildWith() {
+        let model = RobotCatalog.round
+        let bench = BuildBench(model: model, now: start)
+        let wheel = loose(.wheel, in: bench)
+        let roller = loose(.rollerBrush, in: bench)
+
+        bench.pickUp(wheel, at: start + 1)
+        #expect(bench.drop(wheel, at: CGPoint(x: 520, y: 150), now: start + 2) == .returned)
+        #expect(bench.heldKind == nil)
+        #expect(bench.tray.contains { $0.id == wheel })
+        #expect(bench.hintSlot(at: start + 5.9) == nil)
+        #expect(bench.hintSlot(at: start + 6) == 0)
+
+        bench.pickUp(roller, at: start + 7)
+        #expect(bench.heldKind == .rollerBrush)
+        #expect(bench.drop(roller, at: outline(1, of: model), now: start + 8) == .snapped(slot: 1))
+        #expect(bench.tray.contains { $0.id == wheel })
+        #expect(!bench.tray.contains { $0.id == roller })
+        #expect(bench.hintSlot(at: start + 11.9) == nil)
+        #expect(bench.hintSlot(at: start + 12) == 0)
+    }
+
     @Test func theBodyCanBeChangedOnANewBench() {
         #expect(BuildBench(model: RobotCatalog.round, now: start).canChangeBody)
     }
