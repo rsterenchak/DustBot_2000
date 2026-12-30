@@ -480,8 +480,8 @@ enum DockTopArt {
 /// Draws the robot seen from above, right way up, in a 300 × 300 picture with
 /// its front at the top: a graphite base, a top shell in the robot's colour,
 /// a bumper across the front and a round sensor turret. The sweeper, the slim
-/// robot and the scrubber have parts of their own instead. Home again draws the
-/// robot on its dock, and a robot it reveals, with this too.
+/// robot, the scrubber and the drum vacuum have parts of their own instead. Home
+/// again draws the robot on its dock, and a robot it reveals, with this too.
 enum RobotTopArt {
     static func draw(_ shape: BodyShape, colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
         switch shape {
@@ -495,6 +495,9 @@ enum RobotTopArt {
             return
         case .scrubber:
             drawScrubber(colour: colour, glowing: glowing, in: context)
+            return
+        case .drumVac:
+            drawDrumVac(colour: colour, glowing: glowing, in: context)
             return
         }
         let base = outline(shape, inset: 0)
@@ -583,11 +586,26 @@ enum RobotTopArt {
             return [wheels, join, squeegee].reduce(scrubberBody(inset: inset).union(pad)) {
                 $0.union(Path($1.insetBy(dx: inset, dy: inset)))
             }
+        case .drumVac:
+            // The nozzle and the wheels only just meet the drum. A strip to the
+            // nozzle and an axle between the wheels keep them joined to it when
+            // the outline is pulled in. Neither shows past the parts themselves.
+            let nozzle = strip(from: DrumVac.nozzleBack, to: DrumVac.nozzleFront, width: DrumVac.nozzleWidth)
+            let join = strip(from: 0, to: (DrumVac.nozzleBack + DrumVac.nozzleFront) / 2, width: 6)
+            let axle = strip(from: -4.8, to: -2, width: 2 * DrumVac.wheelAcross)
+            let wheels = [-1.0, 1].map { side in
+                strip(from: DrumVac.wheelAhead - DrumVac.wheelDiameter / 2, to: DrumVac.wheelAhead + DrumVac.wheelDiameter / 2,
+                      across: side * DrumVac.wheelAcross, width: DrumVac.wheelWidth)
+            }
+            return ([join, nozzle, axle] + wheels).reduce(drumVacBody(inset: inset)) {
+                $0.union(Path($1.insetBy(dx: inset, dy: inset)))
+            }
         }
     }
 
     /// How many points of the picture one home point takes in the sweeper, the
-    /// slim robot and the scrubber. Their middle is the picture's middle.
+    /// slim robot, the scrubber and the drum vacuum. Their middle is the
+    /// picture's middle.
     private static let homePointScale = 9.16
 
     // MARK: The sweeper
@@ -775,6 +793,75 @@ enum RobotTopArt {
              CameraScene.scrubberBlackHex)
         context.fill(Path(strip(from: Scrubber.lightBack, to: Scrubber.lightFront, width: Scrubber.lightWidth)),
                      with: .color(lightColour(glowing: glowing)))
+    }
+
+    // MARK: The drum vacuum
+
+    private typealias DrumVac = DrumVacShape
+
+    /// The drum vacuum's drum with the rings round it, pulled in by `inset`.
+    /// Turned over on the Build bench its body has the same outline.
+    static func drumVacBody(inset: CGFloat) -> Path {
+        disc(ahead: 0, diameter: DrumVac.ringDiameter, inset: inset)
+    }
+
+    /// The drum vacuum's parts from the lowest to the highest, where
+    /// `DrumVacShape` puts them in the Camera view's 3D body too. The drum and
+    /// its lower ring are left out, as the upper ring hides all of both.
+    private static func drawDrumVac(colour: RobotColour, glowing: Bool, in context: GraphicsContext) {
+        func fill(_ path: Path, _ hex: UInt32) {
+            context.fill(path, with: .color(Color(hex: hex)))
+        }
+        func edge(_ path: Path) {
+            context.stroke(path, with: .color(.black.opacity(0.18)), lineWidth: 2)
+        }
+
+        fill(Path(strip(from: DrumVac.nozzleBack, to: DrumVac.nozzleFront, width: DrumVac.nozzleWidth)),
+             CameraScene.drumVacGraphiteHex)
+        fill(Path(strip(from: DrumVac.plateBack, to: DrumVac.plateFront, width: DrumVac.plateWidth)),
+             CameraScene.drumVacPlateHex)
+
+        for side in [-1.0, 1] {
+            fill(Path(strip(from: DrumVac.wheelAhead - DrumVac.wheelDiameter / 2,
+                            to: DrumVac.wheelAhead + DrumVac.wheelDiameter / 2,
+                            across: side * DrumVac.wheelAcross, width: DrumVac.wheelWidth)),
+                 CameraScene.drumVacWheelHex)
+            fill(Path(strip(from: DrumVac.wheelAhead - DrumVac.wheelHubDiameter / 2,
+                            to: DrumVac.wheelAhead + DrumVac.wheelHubDiameter / 2,
+                            across: side * DrumVac.wheelHubAcross, width: DrumVac.wheelHubDepth)),
+                 CameraScene.drumVacWheelHubHex)
+        }
+
+        // From the nozzle up to the drum, each ball's edge showing as a rib.
+        for ball in DrumVac.hoseBalls.reversed() {
+            let rib = disc(ahead: ball.ahead, across: ball.across, diameter: DrumVac.hoseDiameter)
+            fill(rib, CameraScene.drumVacHoseHex)
+            edge(rib)
+        }
+
+        fill(drumVacBody(inset: 0), CameraScene.drumVacBlackHex)
+        for side in [-1.0, 1] {
+            fill(Path(strip(from: DrumVac.clipBack, to: DrumVac.clipFront,
+                            across: side * DrumVac.clipAcross, width: DrumVac.clipWidth)),
+                 CameraScene.drumVacClipHex)
+        }
+
+        let lid = disc(ahead: 0, diameter: DrumVac.lidDiameter)
+        let lidFrame = lid.boundingRect
+        let tint = colour.shell
+        context.fill(lid, with: .radialGradient(
+            Gradient(colors: [tint.light, tint.dark]),
+            center: CGPoint(x: lidFrame.minX + 0.38 * lidFrame.width, y: lidFrame.minY + 0.32 * lidFrame.height),
+            startRadius: 0,
+            endRadius: lidFrame.height
+        ))
+        edge(lid)
+
+        context.fill(Path(strip(from: DrumVac.lightBack, to: DrumVac.lightFront, width: DrumVac.lightWidth)),
+                     with: .color(lightColour(glowing: glowing)))
+        let cap = disc(ahead: DrumVac.capAhead, diameter: DrumVac.capDiameter)
+        fill(cap, CameraScene.drumVacGraphiteHex)
+        edge(cap)
     }
 
     // MARK: Home points

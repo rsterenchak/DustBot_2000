@@ -1288,6 +1288,108 @@ struct RobotBodyTests {
         }
     }
 
+    // MARK: The drum vacuum
+
+    @Test func theDrumVacuumStandsClearOfTheFloorAndIsMadeOfFewParts() {
+        let solids = CameraScene.robot(.drumVac, colour: .teal, at: spot, heading: 0)
+        #expect(solids.count <= 30)
+        #expect(solids.allSatisfy { $0.bottom >= 1.5 - 1e-9 && $0.top <= 20 })
+    }
+
+    @Test(arguments: RobotColour.allCases)
+    func onlyTheDrumVacuumsLidIsInThePickedColour(colour: RobotColour) {
+        let solids = CameraScene.robot(.drumVac, colour: colour, at: spot, heading: 0)
+        func between(_ bottom: Double, _ top: Double) -> [SceneSolid] {
+            solids.filter { abs($0.bottom - bottom) < 1e-9 && abs($0.top - top) < 1e-9 }
+        }
+        let picked = SceneColour(hex: colour.shellHex.light)
+        let lid = between(14.2, 16.6), drum = between(4.5, 13.2)
+        #expect(!lid.isEmpty && !drum.isEmpty)
+        #expect(lid.allSatisfy { $0.colour == picked })
+        #expect(solids.filter { $0.colour == picked }.count == lid.count)
+        #expect(drum.allSatisfy { $0.colour == SceneColour(hex: 0x3F8F63) })
+    }
+
+    /// Five balls, each overlapping the next, from inside the drum down to the
+    /// nozzle.
+    @Test func theDrumVacuumsHoseRunsUnbrokenFromItsDrumToItsNozzle() throws {
+        let solids = CameraScene.robot(.drumVac, colour: .teal, at: .zero, heading: 0)
+        let hose = solids.filter { $0.shape == .sphere }
+        #expect(hose.count == 5)
+        #expect(hose.allSatisfy { $0.colour == SceneColour(hex: 0x4B525B) && $0.kind == .robotBody })
+        for (ball, next) in zip(hose, hose.dropFirst()) {
+            let gap = ScenePoint(x: next.centre.x - ball.centre.x, y: next.centre.y - ball.centre.y,
+                                 z: next.centre.z - ball.centre.z)
+            #expect((gap.x * gap.x + gap.y * gap.y + gap.z * gap.z).squareRoot() < 3.4)
+            #expect(next.centre.y < ball.centre.y)
+        }
+        let first = try #require(hose.first), last = try #require(hose.last)
+        #expect(first.centre.onMap.length - 1.7 < 9.5)
+        // It leaves the drum on the robot's right.
+        #expect(first.centre.z > 0)
+        #expect(last.bottom < 4.6 && last.centre.x < 12.8)
+    }
+
+    @Test func theDrumVacuumsNozzleIsInFrontAndItsHubsAreOutermost() throws {
+        let solids = CameraScene.robot(.drumVac, colour: .teal, at: .zero, heading: 0)
+        // The hose bends out past the nozzle, higher up.
+        let onTheFloor = solids.filter { $0.shape != .sphere }
+        let foremost = try #require(onTheFloor.max { $0.centre.x + $0.size.x / 2 < $1.centre.x + $1.size.x / 2 })
+        #expect(foremost.colour == SceneColour(hex: 0x2A2F36) && foremost.size.z == 17)
+        #expect(abs(foremost.centre.x + foremost.size.x / 2 - 13.5) < 1e-9)
+        let widest = try #require(solids.max { abs($0.centre.z) + $0.size.z / 2 < abs($1.centre.z) + $1.size.z / 2 })
+        #expect(widest.shape == .wheel && widest.colour == SceneColour(hex: 0xA9B0B8))
+        #expect(abs(abs(widest.centre.z) + widest.size.z / 2 - 11.2) < 1e-9)
+    }
+
+    /// The Shelf's dashed outline, the body itself and the ring of a picked
+    /// robot.
+    @Test(arguments: [4, 0, -10] as [CGFloat])
+    func fromAboveTheDrumVacuumHasOneEdgeRoundItsDrumNozzleAndWheels(inset: CGFloat) {
+        let outline = RobotTopArt.outline(.drumVac, inset: inset)
+        var pieces = 0
+        outline.forEach { if case .move = $0 { pieces += 1 } }
+        #expect(pieces == 1)
+
+        // Where the parts reach in home points, at 9.16 to a home point.
+        let edge = outline.boundingRect
+        #expect(abs(edge.minX - (150 - 11 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxX - (150 + 11 * 9.16 - inset)) < 0.1)
+        #expect(abs(edge.minY - (150 - 13.5 * 9.16 + inset)) < 0.1)
+        #expect(abs(edge.maxY - (150 + 11.5 * 9.16 - inset)) < 0.1)
+        for side in [-1.0, 1] {
+            // An end of the nozzle, and the back of a wheel.
+            #expect(outline.contains(CGPoint(x: 150 + side * 8 * 9.16, y: 150 - 11.5 * 9.16)))
+            #expect(outline.contains(CGPoint(x: 150 + side * 9.8 * 9.16, y: 150 + 11 * 9.16)))
+        }
+        // Behind the drum there is nothing between the wheels.
+        #expect(outline.contains(CGPoint(x: 150, y: 150 + 9.4 * 9.16)))
+        #expect(!outline.contains(CGPoint(x: 150, y: 150 + 11.2 * 9.16)))
+    }
+
+    /// The strips that hold the outline together when it is pulled in add
+    /// nothing to it at full size.
+    @Test func fromAboveTheDrumVacuumsOutlineIsOnlyItsParts() {
+        let outline = RobotTopArt.outline(.drumVac, inset: 0)
+        func isOnAPart(_ ahead: Double, _ across: Double) -> Bool {
+            let isOnDrum = hypot(ahead, across) < 9.9
+            let isOnNozzle = (9.4...13.5).contains(ahead) && abs(across) < 8.5
+            let isOnWheel = (-11.5 ... -1.5).contains(ahead) && (8.6...11).contains(abs(across))
+            return isOnDrum || isOnNozzle || isOnWheel
+        }
+        var wrong: [String] = []
+        for ahead in stride(from: -14.95, through: 15, by: 0.2) {
+            for across in stride(from: -11.95, through: 12, by: 0.2) {
+                // A path tells points apart only to about a quarter of a picture
+                // point on a curve, so leave out those half a point from it.
+                guard abs(hypot(ahead, across) - 9.9) * 9.16 > 0.5 else { continue }
+                let point = CGPoint(x: 150 + across * 9.16, y: 150 - ahead * 9.16)
+                if outline.contains(point) != isOnAPart(ahead, across) { wrong.append("\(ahead), \(across)") }
+            }
+        }
+        #expect(wrong.isEmpty)
+    }
+
     @Test func theBodyShowsOnTopOfTheDocksPadButNotInTheRobotsEye() {
         let plan = FloorPlan.standard
         let solids = CameraScene.robot(.round, colour: .teal, at: .zero, heading: 0)

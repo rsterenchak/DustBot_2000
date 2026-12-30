@@ -23,9 +23,10 @@ struct CollectionTests {
 
     // MARK: Catalog
 
-    @Test func catalogHasTheSixModels() {
-        #expect(RobotCatalog.models.map(\.id) == [1, 2, 3, 4, 5, 6])
-        #expect(RobotCatalog.models.map(\.bodyShape) == [.round, .squareFront, .compact, .sweeper, .slim, .scrubber])
+    @Test func catalogHasTheSevenModels() {
+        #expect(RobotCatalog.models.map(\.id) == [1, 2, 3, 4, 5, 6, 7])
+        #expect(RobotCatalog.models.map(\.bodyShape)
+            == [.round, .squareFront, .compact, .sweeper, .slim, .scrubber, .drumVac])
     }
 
     @Test func eachModelHasItsParts() {
@@ -38,6 +39,7 @@ struct CollectionTests {
         #expect(count(RobotCatalog.sweeper) == [.bigBrush: 2, .rollerBrush: 1, .hopper: 1, .wheel: 2])
         #expect(count(RobotCatalog.slim) == [.camera: 1, .sideBrush: 1, .rollerBrush: 1, .battery: 1, .wheel: 2])
         #expect(count(RobotCatalog.scrubber) == [.scrubPad: 1, .waterTank: 1, .squeegee: 1, .wheel: 2])
+        #expect(count(RobotCatalog.drumVac) == [.nozzle: 1, .hose: 1, .filter: 1, .wheel: 2])
     }
 
     @Test func outlinesSitOnTheBenchPictureAndNeverOverlap() {
@@ -158,11 +160,11 @@ struct CollectionTests {
 
     @Test func theRewardOrderIsExactlyAsListed() {
         let collection = PlayerCollection(fileURL: temporaryFile())
-        let earned = (0..<18).map { _ in collection.awardNext() }
+        let earned = (0..<19).map { _ in collection.awardNext() }
         #expect(earned == [
             .room(.kitchen), .colour(.white), .room(.bedroom), .model(2), .room(.loadingBay),
             .colour(.teal), .model(3), .colour(.sand), .model(4), .colour(.red), .model(5), .colour(.blue),
-            .model(6), .room(.aisles), .room(.racking), .room(.carBay), .room(.workshop), .room(.storage),
+            .model(6), .room(.aisles), .room(.racking), .room(.carBay), .model(7), .room(.workshop), .room(.storage),
         ])
         guard case .sticker = collection.awardNext() else {
             Issue.record("Expected stickers once everything is owned")
@@ -245,7 +247,9 @@ struct CollectionTests {
         #expect(collection.state.planToClean == FloorPlan.garage.opening(only: [.carBay]))
         #expect(collection.state.planToClean.closedDoorways.map(\.room) == [.workshop, .storage])
 
-        // The workshop comes straight after, and the car bay stays.
+        // The drum vacuum comes straight after and then the workshop, and the
+        // car bay stays.
+        #expect(collection.awardNext() == .model(7))
         #expect(collection.awardNext() == .room(.workshop))
         #expect(PlayerCollection(fileURL: url).state.rooms.suffix(2) == [.carBay, .workshop])
     }
@@ -253,7 +257,7 @@ struct CollectionTests {
     @Test func aSaveOwningEverythingUpToTheCarBayEarnsTheWorkshopNext() throws {
         let url = temporaryFile()
         try write("""
-            {"models":[1,2,3,4,5,6],"colours":["charcoal","white","teal","sand","red","blue"],
+            {"models":[1,2,3,4,5,6,7],"colours":["charcoal","white","teal","sand","red","blue"],
              "rooms":["livingRoom","kitchen","bedroom","loadingBay","aisles","racking","carBay"],
              "stickers":["star","heart"],
              "selectedModel":3,"selectedColour":"blue","selectedRoom":"livingRoom","selectedPlace":"garage"}
@@ -277,7 +281,7 @@ struct CollectionTests {
     @Test func aSaveOwningEverythingElseEarnsTheStorageNextAndThenStickers() throws {
         let url = temporaryFile()
         try write("""
-            {"models":[1,2,3,4,5,6],"colours":["charcoal","white","teal","sand","red","blue"],
+            {"models":[1,2,3,4,5,6,7],"colours":["charcoal","white","teal","sand","red","blue"],
              "rooms":["livingRoom","kitchen","bedroom","loadingBay","aisles","racking","carBay","workshop"],
              "stickers":["star","heart"],
              "selectedModel":3,"selectedColour":"blue","selectedRoom":"livingRoom","selectedPlace":"garage"}
@@ -308,7 +312,7 @@ struct CollectionTests {
         #expect(collection.state.planToClean == FloorPlan.standard)
     }
 
-    @Test func aSaveOwningModelsOneToThreeAndEverythingElseEarnsTheOtherThreeInOrder() throws {
+    @Test func aSaveOwningModelsOneToThreeAndEverythingElseEarnsTheOtherFourInOrder() throws {
         let url = temporaryFile()
         try write("""
             {"models":[1,2,3],"colours":["charcoal","white","teal","sand","red","blue"],
@@ -341,19 +345,24 @@ struct CollectionTests {
         #expect(collection.awardNext() == .model(6))
         expected.models.append(6)
         #expect(PlayerCollection(fileURL: url).state == expected)
+
+        // And the drum vacuum last.
+        #expect(collection.awardNext() == .model(7))
+        expected.models.append(7)
+        #expect(PlayerCollection(fileURL: url).state == expected)
     }
 
     @Test func aSaveOwningEverythingButTheSlimRobotEarnsItNextAndThenStickers() throws {
         let url = temporaryFile()
         try write("""
-            {"models":[1,2,3,4,6],"colours":["charcoal","white","teal","sand","red","blue"],
+            {"models":[1,2,3,4,6,7],"colours":["charcoal","white","teal","sand","red","blue"],
              "rooms":["livingRoom","kitchen","bedroom","loadingBay","aisles","racking","carBay","workshop","storage"],
              "stickers":["star","heart"],
              "selectedModel":4,"selectedColour":"blue","selectedRoom":"livingRoom","selectedPlace":"garage"}
             """, to: url)
         let collection = PlayerCollection(fileURL: url)
         let before = collection.state
-        #expect(before.models == [1, 2, 3, 4, 6])
+        #expect(before.models == [1, 2, 3, 4, 6, 7])
         #expect(before.selectedModel == 4)
 
         let earned = collection.awardNext()
@@ -369,20 +378,20 @@ struct CollectionTests {
         // The stickers carry on where they left off.
         #expect(collection.awardNext() == .sticker(.sparkle))
         #expect(collection.awardNext() == .sticker(.house))
-        #expect(PlayerCollection(fileURL: url).state.models == [1, 2, 3, 4, 6, 5])
+        #expect(PlayerCollection(fileURL: url).state.models == [1, 2, 3, 4, 6, 7, 5])
     }
 
     @Test func aSaveOwningEverythingButTheScrubberEarnsItNextAndThenStickers() throws {
         let url = temporaryFile()
         try write("""
-            {"models":[1,2,3,4,5],"colours":["charcoal","white","teal","sand","red","blue"],
+            {"models":[1,2,3,4,5,7],"colours":["charcoal","white","teal","sand","red","blue"],
              "rooms":["livingRoom","kitchen","bedroom","loadingBay","aisles","racking","carBay","workshop","storage"],
              "stickers":["star","heart"],
              "selectedModel":4,"selectedColour":"blue","selectedRoom":"livingRoom","selectedPlace":"garage"}
             """, to: url)
         let collection = PlayerCollection(fileURL: url)
         let before = collection.state
-        #expect(before.models == [1, 2, 3, 4, 5])
+        #expect(before.models == [1, 2, 3, 4, 5, 7])
         #expect(before.selectedModel == 4)
 
         let earned = collection.awardNext()
@@ -398,7 +407,36 @@ struct CollectionTests {
         // The stickers carry on where they left off.
         #expect(collection.awardNext() == .sticker(.sparkle))
         #expect(collection.awardNext() == .sticker(.house))
-        #expect(PlayerCollection(fileURL: url).state.models == [1, 2, 3, 4, 5, 6])
+        #expect(PlayerCollection(fileURL: url).state.models == [1, 2, 3, 4, 5, 7, 6])
+    }
+
+    @Test func aSaveOwningEverythingButTheDrumVacuumEarnsItNextAndThenStickers() throws {
+        let url = temporaryFile()
+        try write("""
+            {"models":[1,2,3,4,5,6],"colours":["charcoal","white","teal","sand","red","blue"],
+             "rooms":["livingRoom","kitchen","bedroom","loadingBay","aisles","racking","carBay","workshop","storage"],
+             "stickers":["star","heart"],
+             "selectedModel":4,"selectedColour":"blue","selectedRoom":"livingRoom","selectedPlace":"garage"}
+            """, to: url)
+        let collection = PlayerCollection(fileURL: url)
+        let before = collection.state
+        #expect(before.models == [1, 2, 3, 4, 5, 6])
+        #expect(before.selectedModel == 4)
+
+        let earned = collection.awardNext()
+        #expect(earned == .model(7))
+        var expected = before
+        expected.models.append(7)
+        #expect(collection.state == expected)
+        #expect(PlayerCollection(fileURL: url).state == expected)
+
+        collection.selectEarned(earned)
+        #expect(PlayerCollection(fileURL: url).state.selectedModel == 7)
+
+        // The stickers carry on where they left off.
+        #expect(collection.awardNext() == .sticker(.sparkle))
+        #expect(collection.awardNext() == .sticker(.house))
+        #expect(PlayerCollection(fileURL: url).state.models == [1, 2, 3, 4, 5, 6, 7])
     }
 
     // MARK: Places

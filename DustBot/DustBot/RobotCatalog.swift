@@ -20,6 +20,9 @@ enum BodyShape: String, Codable, CaseIterable {
     /// A tall floor scrubber with a water tank on top, its pad standing out in
     /// front of its body and its squeegee behind.
     case scrubber
+    /// A round drum on two big wheels, with a nozzle standing out in front of it
+    /// and a hose running down to that.
+    case drumVac
 }
 
 /// The kinds of loose part the player fits onto a robot.
@@ -39,6 +42,9 @@ enum PartKind: String, Codable, CaseIterable {
     case scrubPad
     case waterTank
     case squeegee
+    case nozzle
+    case hose
+    case filter
 
     /// What the game says aloud when a part of this kind snaps into place.
     var spokenName: String {
@@ -56,6 +62,9 @@ enum PartKind: String, Codable, CaseIterable {
         case .scrubPad: "Scrubbing pad"
         case .waterTank: "Water tank"
         case .squeegee: "Squeegee"
+        case .nozzle: "Nozzle"
+        case .hose: "Hose"
+        case .filter: "Filter"
         }
     }
 }
@@ -179,7 +188,21 @@ enum RobotCatalog {
         ]
     )
 
-    static let models: [RobotModel] = [round, squareFront, compact, sweeper, slim, scrubber]
+    /// A shop vacuum that drives itself, with a nozzle, a hose, a filter and two
+    /// wheels. It has no mop.
+    static let drumVac = RobotModel(
+        id: 7,
+        bodyShape: .drumVac,
+        parts: [
+            RobotPart(.nozzle, x: 150, y: 42),
+            RobotPart(.hose, x: 150, y: 118),
+            RobotPart(.filter, x: 150, y: 182),
+            RobotPart(.wheel, x: 66, y: 206),
+            RobotPart(.wheel, x: 234, y: 206),
+        ]
+    )
+
+    static let models: [RobotModel] = [round, squareFront, compact, sweeper, slim, scrubber, drumVac]
 
     /// The model with this number, or nil if there is none.
     static func model(id: Int) -> RobotModel? {

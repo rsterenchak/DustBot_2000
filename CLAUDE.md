@@ -76,7 +76,7 @@ App source is in `DustBot/DustBot/`. Each screen is split in two: a plain Swift 
 **The game's rules (no drawing)**
 - `DustBot/DustBot/GameFlow.swift` — which screen is showing and the only moves between screens: entrance → Build bench → Dock → Camera view ⇄ Map view → Home again → Build bench, plus Camera view or Map view → Dock for a clean left part-way from the pause screen, and Dock ⇄ Shelf. Every screen change goes through here.
 - `DustBot/DustBot/HomeWorld.swift` — the home and the robot in it: `FloorPlan` (rooms, walls, doorways, closed doors, furniture, dock, mess), driving, bump-and-turn, running along walls while steered, route finding, cleaning, the trip home and the leftover-mess hint. The Camera view, Map view and mini map all read this one model; `FloorPlan.standard` is the only place the home's geometry is written down.
-- `DustBot/DustBot/RobotCatalog.swift` — the three robot models: body outline, parts and where each part's outline sits.
+- `DustBot/DustBot/RobotCatalog.swift` — the robot models: body outline, parts and where each part's outline sits.
 - `DustBot/DustBot/Collection.swift` — what the player owns and has selected (models, colours, rooms, stickers), the reward order, and saving to a JSON file. Old saves must keep loading.
 - `DustBot/DustBot/BuildBench.swift` — the Build bench's rules: which part fits which outline, snapping, the idle hint.
 - `DustBot/DustBot/CameraScene.swift` — the Camera view's 3D scene as plain data: solids made from a `FloorPlan`, the camera pose from the robot's position and heading, and the eased view direction. No RealityKit here.

@@ -218,13 +218,15 @@ final class PlayerCollection {
     /// are spread out so consecutive cleans mostly bring something different,
     /// and the home's rooms all come before the warehouse's loading bay. The
     /// warehouse's aisles and then its racking come after everything else, and
-    /// the garage's car bay, its workshop and then its storage last of all.
+    /// the garage's car bay, its workshop and then its storage last of all, with
+    /// the drum vacuum straight after the car bay.
     static let unlockOrder: [Reward] = [
         .room(.livingRoom), .colour(.charcoal), .model(RobotCatalog.round.id),
         .room(.kitchen), .colour(.white), .room(.bedroom), .model(RobotCatalog.squareFront.id),
         .room(.loadingBay), .colour(.teal), .model(RobotCatalog.compact.id),
         .colour(.sand), .model(RobotCatalog.sweeper.id), .colour(.red), .model(RobotCatalog.slim.id), .colour(.blue),
-        .model(RobotCatalog.scrubber.id), .room(.aisles), .room(.racking), .room(.carBay), .room(.workshop), .room(.storage),
+        .model(RobotCatalog.scrubber.id), .room(.aisles), .room(.racking), .room(.carBay),
+        .model(RobotCatalog.drumVac.id), .room(.workshop), .room(.storage),
     ]
 
     func owns(_ reward: Reward) -> Bool {

@@ -355,6 +355,10 @@ private enum RobotArt {
             bounds = box.boundingRect
             body = box.union(roundedRect(130, 230, 40, 42, 6))
             casterY = nil
+        case .drumVac:
+            body = RobotTopArt.drumVacBody(inset: 0)
+            bounds = body.boundingRect
+            casterY = 84
         }
 
         context.fill(body, with: .radialGradient(
@@ -408,6 +412,9 @@ enum PartArt {
         case .scrubPad: CGSize(width: 136, height: 136)
         case .waterTank: CGSize(width: 92, height: 74)
         case .squeegee: CGSize(width: 172, height: 50)
+        case .nozzle: CGSize(width: 156, height: 36)
+        case .hose: CGSize(width: 112, height: 38)
+        case .filter: CGSize(width: 76, height: 76)
         }
     }
 
@@ -426,6 +433,9 @@ enum PartArt {
         case .scrubPad: circle(x: 0, y: 0, r: 68)
         case .waterTank: waterTank.union(waterTankCap)
         case .squeegee: squeegee(depth: 18)
+        case .nozzle: nozzle(inset: 0)
+        case .hose: hose(thickness: 20)
+        case .filter: pleats
         }
     }
 
@@ -484,6 +494,70 @@ enum PartArt {
             path.addQuadCurve(to: CGPoint(x: 86, y: front), control: CGPoint(x: 0, y: front + pull))
             path.addLine(to: CGPoint(x: 86, y: back))
             path.addQuadCurve(to: CGPoint(x: -86, y: back), control: CGPoint(x: 0, y: back + pull))
+            path.closeSubpath()
+        }
+    }
+
+    /// The nozzle, 156 wide at the front with its back corners cut away to a neck
+    /// 40 wide, pulled in by `inset` on every side.
+    private static func nozzle(inset: CGFloat) -> Path {
+        let side = 78 - inset, neck = 20 - inset
+        let front = -18 + inset, shoulder = 0 - inset, neckFront = 10 - inset, back = 18 - inset
+        return Path { path in
+            path.addLines([
+                CGPoint(x: -side, y: front), CGPoint(x: side, y: front),
+                CGPoint(x: side, y: shoulder), CGPoint(x: neck, y: neckFront),
+                CGPoint(x: neck, y: back), CGPoint(x: -neck, y: back),
+                CGPoint(x: -neck, y: neckFront), CGPoint(x: -side, y: shoulder),
+            ])
+            path.closeSubpath()
+        }
+    }
+
+    /// The point `share` of the way along the middle of the hose from its left
+    /// end, and the angle the hose runs at there. It bends 9 toward the front and
+    /// then 9 toward the back.
+    private static func hoseMiddle(at share: CGFloat) -> (point: CGPoint, angle: CGFloat) {
+        let reach: CGFloat = 46, bend: CGFloat = 9
+        let turn = 2 * .pi * share
+        return (CGPoint(x: (2 * share - 1) * reach, y: -bend * sin(turn)),
+                atan2(-bend * .pi * cos(turn), reach))
+    }
+
+    /// The hose with its two round ends: 112 long when it is 20 thick, and
+    /// shorter by as much as it is thinner.
+    private static func hose(thickness: CGFloat) -> Path {
+        let steps = 48
+        let middles = (0...steps).map { hoseMiddle(at: CGFloat($0) / CGFloat(steps)) }
+        func side(_ middle: (point: CGPoint, angle: CGFloat), _ away: CGFloat) -> CGPoint {
+            CGPoint(x: middle.point.x - sin(middle.angle) * away, y: middle.point.y + cos(middle.angle) * away)
+        }
+        let start = middles[0], end = middles[steps]
+        let half = thickness / 2
+        return Path { path in
+            path.addLines(middles.map { side($0, -half) })
+            path.addArc(center: end.point, radius: half, startAngle: .radians(end.angle - .pi / 2),
+                        endAngle: .radians(end.angle + .pi / 2), clockwise: false)
+            for middle in middles.reversed() {
+                path.addLine(to: side(middle, half))
+            }
+            path.addArc(center: start.point, radius: half, startAngle: .radians(start.angle + .pi / 2),
+                        endAngle: .radians(start.angle + 3 * .pi / 2), clockwise: false)
+            path.closeSubpath()
+        }
+    }
+
+    private static let pleatCount = 20
+
+    /// The wavy edge of the filter, 76 across from crest to crest.
+    private static var pleats: Path {
+        let steps = 8 * pleatCount
+        return Path { path in
+            path.addLines((0..<steps).map { step in
+                let angle = 2 * .pi * CGFloat(step) / CGFloat(steps)
+                let radius = 36 + 2 * cos(CGFloat(pleatCount) * angle)
+                return CGPoint(x: cos(angle) * radius, y: sin(angle) * radius)
+            })
             path.closeSubpath()
         }
     }
@@ -592,6 +666,31 @@ enum PartArt {
         case .squeegee:
             context.fill(squeegee(depth: 18), with: .color(Color(hex: CameraScene.scrubberBlackHex)))
             context.fill(squeegee(depth: 12), with: .color(Color(hex: CameraScene.scrubberSqueegeeHex)))
+        case .nozzle:
+            // The pale lip goes all the way round the dark mouth.
+            context.fill(nozzle(inset: 0), with: .color(Color(hex: CameraScene.drumVacClipHex)))
+            context.fill(nozzle(inset: 4), with: .color(Color(hex: CameraScene.drumVacBlackHex)))
+        case .hose:
+            // A paler edge and ribs keep the hose apart from the dark body.
+            context.fill(hose(thickness: 20), with: .color(Color(hex: CameraScene.drumVacPlateHex)))
+            context.fill(hose(thickness: 16), with: .color(Color(hex: CameraScene.drumVacHoseHex)))
+            for rib in 0...12 {
+                let middle = hoseMiddle(at: CGFloat(rib) / 12)
+                let across = CGPoint(x: -sin(middle.angle) * 7, y: cos(middle.angle) * 7)
+                context.stroke(line(middle.point.x - across.x, middle.point.y - across.y,
+                                    middle.point.x + across.x, middle.point.y + across.y),
+                               with: .color(Color(hex: CameraScene.drumVacPlateHex)), lineWidth: 2)
+            }
+        case .filter:
+            context.fill(pleats, with: .color(Color(hex: 0xF6F7F9)))
+            for index in 0..<pleatCount {
+                // From the rim out to the dip between two crests.
+                let angle = (CGFloat(index) + 0.5) * 2 * .pi / CGFloat(pleatCount)
+                context.stroke(line(cos(angle) * 17, sin(angle) * 17, cos(angle) * 33, sin(angle) * 33),
+                               with: .color(Color(hex: CameraScene.drumVacClipHex)), lineWidth: 2)
+            }
+            context.fill(circle(x: 0, y: 0, r: 17), with: .color(Color(hex: CameraScene.drumVacBodyHex)))
+            context.fill(circle(x: 0, y: 0, r: 11), with: .color(Color(hex: 0x14171A)))
         }
     }
 
