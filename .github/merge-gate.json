@@ -58,6 +58,9 @@
   "allowed_roots": [
     "DustBot/DustBot/"
   ],
+  "allowed_files": [
+    "CLAUDE.md"
+  ],
   "tests": [
     "DustBot/DustBotTests/**"
   ],
@@ -66,7 +69,6 @@
     ".github/**",
     ".claude/**",
     "scripts/**",
-    "CLAUDE.md",
     "project.md",
     "**/*.xcodeproj/**",
     "**/*.xcworkspace/**",
@@ -85,7 +87,8 @@
   ],
   "limits": {
     "source_files": 6,
-    "changed_lines": 300
+    "changed_lines": 300,
+    "allowed_file_lines": 20
   },
   "checks": {
     "required": [
