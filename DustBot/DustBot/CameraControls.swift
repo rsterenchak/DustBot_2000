@@ -315,6 +315,7 @@ struct PauseScreen: View {
                 .frame(width: robot, height: robot)
                 .rotationEffect(.degrees(90))
                 .shadow(color: .black.opacity(0.22), radius: 4, y: 3)
+                .offset(x: -RobotTopArt.dockShift(model.bodyShape, side: robot))
                 .zIndex(1)
             }
             .frame(width: size, height: size)
