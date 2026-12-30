@@ -952,3 +952,60 @@
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
   <!-- id: 0e65ca91-4feb-49a7-a6c0-768f29393067 -->
+
+- [ ] **[HIGH]** Fix the robot circling by itself after a second finger touches the stick
+  - Type: bug
+  - Description: The steering stick can stay held with no finger on it. A second finger on the stick, or Control Centre pulled down while steering, cancels the drag, and SwiftUI then never calls `onEnded`. Opening the Map with a thumb still on the stick removes the stick in the same way. The robot keeps turning in a small circle, and once everything is clean it never goes home, because `HomeWorld` waits for the stick to be let go before it sends the robot back. Touching the stick again ends it, which a four-year-old won't know. The cause is in `ThumbStickControl` in `CameraControls.swift`: only `onEnded` lets go. The pause button already lets go by itself in `CleanPause.pause`.
+  - Behavior:
+    1. However a touch on the stick ends, lifted, cancelled or because the stick left the screen, the knob springs back and `world.letGo()` is called. Doing both twice does no harm.
+    2. Opening the Map from the mini map lets go of the stick first.
+    3. While one finger stays on the stick, steering is as it is now, also when the finger moves outside the ring.
+    4. A pause while steering works as it does now.
+  - Implementation notes: a `@GestureState` flag set by `.updating` is put back by SwiftUI on a cancel as well as on an end. Watch it with `onChange`, and use `onDisappear` for the stick leaving the screen. Put the hold and release in a small plain type beside `CleanPause`, so they can be tested.
+  - Tests: in `CameraControlsTests.swift`: a hold released without an end leaves `turnAmount` at 0 and `isSteering` false; opening the Map lets go; a robot with everything clean and the stick released this way docks by itself, and does not while the stick is held. Every existing test must pass unchanged. Do not render the app during the run. Say in the PR that the cancel itself can only be seen on a phone: steer, put a second finger on the stick, lift both.
+  - Out of scope: how the stick steers, `HomeWorld.swift`, the Map's own touches, the Build bench, sounds, and anything saved.
+  - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
+  - Unattended: yes
+  <!-- id: 9fb05ec1-8c7e-4061-8fa4-09ae334f86cd -->
+
+- [ ] **[MEDIUM]** Bring the motor sound back after the phone was locked or a call was taken
+  - Type: bug
+  - Description: Lock the phone or take a call during a clean and come back: the robot drives on without its hum. iOS stops the sound engine when the app is left, and `GameAudio.startMotor()` is called only by the Dock's start button and by carry on after a pause. It also does nothing while it believes the motor is still running, and nothing tells it otherwise.
+  - Behavior:
+    1. When the app comes back from the background during a clean, not paused and not docked, the motor revs up again and the hum follows, as with carry on.
+    2. Paused, docked or on any other screen, coming back starts no motor. Carrying on after that starts it, as it does now.
+    3. Pulling down Control Centre or Notification Centre, which does not send the app to the background, changes nothing.
+  - Implementation notes: watch `scenePhase` in `ContentView.swift`. Remember that the app reached `.background`, and on the next `.active` call `GameAudio.shared.stopMotor()` and then `startMotor()`. Put the condition in a small pure rule in `GameFlow.swift`. Leave `GameAudio.swift` alone.
+  - Tests: in `GameFlowTests.swift`, the rule for every screen, paused, docked and neither, and for a return that was never in the background. The existing tests must pass unchanged. Do not render the app during the run. Say in the PR that the sound itself can only be heard on a phone: start a clean, lock the phone for ten seconds, unlock it.
+  - Out of scope: an alarm or a declined call that leaves the game on screen, unplugged headphones, every other sound, `GameAudio.swift`, and anything saved.
+  - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
+  - Unattended: yes
+  <!-- id: b045405e-c88f-493a-98cc-c8dd47575923 -->
+
+- [ ] **[HIGH]** Fix a part hanging in mid-air and the others going dead on the Build bench, hold for review
+  - Type: bug
+  - Description: Hold for review: `BuildBenchView.swift` also makes sound, so leave the PR open whatever the tests say. While he drags a part, a second finger on it, or Control Centre pulled down, cancels the drag, and SwiftUI then never calls `onEnded`. The part stays where it was, perhaps right over its outline but not snapped, no other part can be picked up, and no outline glows. The robot can't be finished until he touches that same part again. The cause is in `dragGesture(for:layout:)` in `BuildBenchView.swift`: `heldID`, and `heldKind` in `BuildBench`, are cleared only in `onEnded`, and every other part checks `heldID` first.
+  - Behavior:
+    1. A cancelled drag ends like a let-go at the last spot the finger was: over a matching outline the part snaps in with its click and its name, and anywhere else it floats back to the tray with no sound.
+    2. Any other part can then be picked up, and the glowing outline comes back after its usual wait.
+    3. A normal let-go works exactly as now, and no part is dropped twice.
+    4. A second part touched while one is held still stays in the tray.
+  - Implementation notes: a `@GestureState` flag set by `.updating` is put back by SwiftUI on a cancel as well as on an end. Keep the drag's last location, and have the flag's reset and `onEnded` call one function that does nothing when `heldID` is no longer that part. `BuildBench.drop` already clears `heldKind` and restarts the wait, so `BuildBench.swift` needs no change.
+  - Tests: in `BuildBenchTests.swift`, a pick-up followed by a drop away from every outline: another part can be picked up and snapped, the hint returns after 4 seconds, and the tray still holds the first part. The existing tests must pass unchanged. Do not render the app during the run. Say in the PR what to try on a phone: drag a wheel, put a second finger on it, lift both, then drag another part.
+  - Out of scope: how near a part has to be to snap, the sounds and the voice, the look of the bench, and anything saved.
+  - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
+  <!-- id: a020137a-ecb4-4705-bc40-042587e25dd4 -->
+
+- [ ] **[MEDIUM]** Keep the screen on while the robot cleans by itself
+  - Type: bug
+  - Description: Auto clean is made for watching, and the phone counts no touches while it runs. In the full warehouse and garage it takes about 55 to 110 seconds, so with the phone set to lock after 30 seconds or a minute the screen dims and locks part-way, and he can't unlock it. Nothing in the app tells iOS to keep the screen on.
+  - Behavior:
+    1. While auto clean is on, in the Camera view or the Map and not paused, the screen stays on, until the robot has docked and Home again shows.
+    2. At all other times the phone dims and locks as it always does: while steering, while paused, while the robot is parked on its dock with mess left, on every other screen, and after auto clean is turned off. So a phone put down in the middle of a clean still locks.
+    3. Leaving the app or the clean in any way ends it.
+  - Implementation notes: decide it in one small pure rule in `GameFlow.swift` from the screen, the pause, `world.isAutoCleaning` and `world.isOffDuty`, and set `UIApplication.shared.isIdleTimerDisabled` from it in `ContentView.swift` with `onChange`, starting with the first value. Use `isOffDuty` and not `isDocked`, which is also true for a robot that waits on its dock part-way through a clean.
+  - Tests: in `GameFlowTests.swift`, the rule for every screen, paused and not, with auto clean on and off, for the moments between docking and Home again, and for a robot parked with mess left, where the phone may lock. The existing tests must pass unchanged. Do not render the app during the run.
+  - Out of scope: any picture, setting or number on screen, how auto clean drives, sounds, and anything saved.
+  - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
+  - Unattended: yes
+  <!-- id: c79cb569-7cef-44c9-ba18-f2a5627a1504 -->
