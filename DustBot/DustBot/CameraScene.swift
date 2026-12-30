@@ -366,13 +366,62 @@ enum CameraScene {
 
     /// The spot for a camera in the corner of `room` farthest from `robot`.
     static func farthestCorner(of room: HomeRoom, from robot: HomePoint) -> HomePoint {
+        cornersFarthestFirst(of: room, from: robot)[0]
+    }
+
+    /// The spot for a camera in the farthest corner of `room` that sees the
+    /// robot at `robot`, or nil when it is hidden from all four.
+    static func farthestCornerSeeing(_ robot: HomePoint, in room: HomeRoom, of plan: FloorPlan) -> HomePoint? {
+        cornersFarthestFirst(of: room, from: robot).first { isRobotSeen(at: robot, from: $0, in: plan) }
+    }
+
+    /// The spots for a camera in the four corners of `room`, from the farthest
+    /// from `robot` to the nearest.
+    private static func cornersFarthestFirst(of room: HomeRoom, from robot: HomePoint) -> [HomePoint] {
         let frame = room.frame
         let left = frame.minX + cornerInset, right = frame.maxX - cornerInset
         let top = frame.minY + cornerInset, bottom = frame.maxY - cornerInset
         // The two directions are apart, so the farther side of each makes the
-        // farthest corner.
-        return HomePoint(x: robot.x - left > right - robot.x ? left : right,
-                         y: robot.y - top > bottom - robot.y ? top : bottom)
+        // farthest corner and the nearer side of each the nearest.
+        let (farX, nearX) = robot.x - left > right - robot.x ? (left, right) : (right, left)
+        let (farY, nearY) = robot.y - top > bottom - robot.y ? (top, bottom) : (bottom, top)
+        let between = [HomePoint(x: farX, y: nearY), HomePoint(x: nearX, y: farY)]
+            .sorted { $0.distance(to: robot) > $1.distance(to: robot) }
+        return [HomePoint(x: farX, y: farY)] + between + [HomePoint(x: nearX, y: nearY)]
+    }
+
+    /// Whether the corner camera at `corner` sees the top of a robot at
+    /// `robot` over all the furniture in `plan`. Each piece counts as solid
+    /// over its whole footprint, up to its `height(of:)`. Walls and doors are
+    /// not looked at: a corner and a robot in the same room have none between
+    /// them.
+    static func isRobotSeen(at robot: HomePoint, from corner: HomePoint, in plan: FloorPlan) -> Bool {
+        plan.furniture.allSatisfy { piece in
+            // The line of sight only comes down on its way to the robot, so it
+            // is lowest over a piece where it leaves it.
+            guard let end = lastShare(of: corner, to: robot, over: piece.footprint) else { return true }
+            return cornerHeight + (robotSensorTop - cornerHeight) * end >= height(of: piece.kind)
+        }
+    }
+
+    /// How far along the straight line from `start`, at 0, to `end`, at 1, it
+    /// is last over `rect`, or nil when it never is.
+    private static func lastShare(of start: HomePoint, to end: HomePoint, over rect: HomeRect) -> Double? {
+        let across = end - start
+        var first = 0.0, last = 1.0
+        for (from, step, low, high) in [(start.x, across.x, rect.minX, rect.maxX),
+                                        (start.y, across.y, rect.minY, rect.maxY)] {
+            guard step != 0 else {
+                // It runs along the rectangle this way: beside it, or level
+                // with it all the way.
+                if from < low || from > high { return nil }
+                continue
+            }
+            let shares = [(low - from) / step, (high - from) / step]
+            first = max(first, min(shares[0], shares[1]))
+            last = min(last, max(shares[0], shares[1]))
+        }
+        return first <= last ? last : nil
     }
 
     /// The camera high up at `corner`, turned to put the floor under `robot`
@@ -396,6 +445,19 @@ enum CameraScene {
     static let doorThickness = 4.0
     /// How far the skirting board stands out from the wall.
     static let skirtingDepth = 1.0
+    /// How tall a sofa is, to the top of its back.
+    static let sofaHeight = 80.0
+    static let coffeeTableHeight = 40.0
+    static let kitchenTableHeight = 74.0
+    /// How tall a plant is, to the tip of its young leaves.
+    static let plantHeight = 78.0
+    static let kitchenCounterHeight = 90.0
+    /// How tall a bed is, to the top of its pillow.
+    static let bedHeight = 56.0
+    /// How tall a pallet of boxes is, to the top of the taller box.
+    static let palletOfBoxesHeight = 64.0
+    static let crateStackHeight = 78.0
+    static let barrelHeight = 88.0
     /// How tall a shelf unit is, to the top of its uprights.
     static let shelfUnitHeight = 150.0
     /// How tall a forklift is, to the top of its mast.
@@ -418,6 +480,32 @@ enum CameraScene {
     static let mowerHeight = 95.0
     /// How tall a stack of paint tins is, to the lid of the top one.
     static let paintTinsHeight = 60.0
+
+    /// How tall a piece of furniture is, to its highest point.
+    static func height(of kind: FurnitureKind) -> Double {
+        switch kind {
+        case .sofa: sofaHeight
+        case .coffeeTable: coffeeTableHeight
+        case .plant: plantHeight
+        case .kitchenCounter: kitchenCounterHeight
+        case .kitchenTable: kitchenTableHeight
+        case .bed: bedHeight
+        case .palletOfBoxes: palletOfBoxesHeight
+        case .crateStack: crateStackHeight
+        case .barrel: barrelHeight
+        case .shelfUnit: shelfUnitHeight
+        case .forklift: forkliftHeight
+        case .car: carHeight
+        case .tyreStack: tyreStackHeight
+        case .workbench: workbenchHeight
+        case .stool: stoolHeight
+        case .toolChest: toolChestHeight
+        case .sawTable: sawTableHeight
+        case .bikes: bikesHeight
+        case .mower: mowerHeight
+        case .paintTins: paintTinsHeight
+        }
+    }
 
     // MARK: - Colours
 
@@ -1048,16 +1136,16 @@ enum CameraScene {
         case .sofa:
             let arm = 14.0, back = 16.0
             return [
-                block(kind, HomeRect(x: f.minX, y: f.minY, width: f.width, height: back), from: 0, to: 80, Colours.sofaFrame),
+                block(kind, HomeRect(x: f.minX, y: f.minY, width: f.width, height: back), from: 0, to: sofaHeight, Colours.sofaFrame),
                 block(kind, HomeRect(x: f.minX, y: f.minY, width: arm, height: f.height), from: 0, to: 58, Colours.sofaFrame),
                 block(kind, HomeRect(x: f.maxX - arm, y: f.minY, width: arm, height: f.height), from: 0, to: 58, Colours.sofaFrame),
                 block(kind, HomeRect(x: f.minX + arm, y: f.minY + back, width: f.width - 2 * arm, height: f.height - back),
                       from: 0, to: 42, Colours.fabric),
             ]
         case .coffeeTable:
-            return table(kind, f, height: 40, round: false, top: Colours.tableTop, legs: Colours.tableLeg)
+            return table(kind, f, height: coffeeTableHeight, round: false, top: Colours.tableTop, legs: Colours.tableLeg)
         case .kitchenTable:
-            return table(kind, f, height: 74, round: true, top: Colours.tableTop, legs: Colours.tableLeg)
+            return table(kind, f, height: kitchenTableHeight, round: true, top: Colours.tableTop, legs: Colours.tableLeg)
         case .plant:
             let side = min(f.width, f.height)
             let pot = side * 0.7, potHeight = 28.0
@@ -1068,17 +1156,17 @@ enum CameraScene {
                 solid(kind, .sphere, f.center, width: leaves, depth: leaves,
                       from: potHeight - 6, to: potHeight - 6 + leavesHeight, Colours.leaves),
                 solid(kind, .sphere, f.center, width: sprout, depth: sprout,
-                      from: potHeight + 22, to: potHeight + 22 + sproutHeight, Colours.youngLeaves),
+                      from: plantHeight - sproutHeight, to: plantHeight, Colours.youngLeaves),
             ]
         case .kitchenCounter:
-            return [block(kind, f, from: 0, to: 90, Colours.counter)]
+            return [block(kind, f, from: 0, to: kitchenCounterHeight, Colours.counter)]
         case .bed:
             let mattress = HomeRect(x: f.minX + 2, y: f.minY + 2, width: f.width - 4, height: f.height - 4)
             let pillow = HomeRect(x: f.minX + 20, y: f.minY + 9, width: f.width - 40, height: 26)
             return [
                 block(kind, f, from: 0, to: 22, Colours.bedBase),
                 block(kind, mattress, from: 22, to: 46, Colours.mattress),
-                block(kind, pillow, from: 46, to: 56, Colours.pillow),
+                block(kind, pillow, from: 46, to: bedHeight, Colours.pillow),
             ]
         case .palletOfBoxes:
             // Two boxes side by side on the pallet, as the Map view draws
@@ -1090,7 +1178,7 @@ enum CameraScene {
             let right = HomeRect(x: inner.minX + boxWidth + gap, y: inner.minY, width: boxWidth, height: inner.height)
             return [
                 block(kind, f, from: 0, to: 14, Colours.pallet),
-                block(kind, left, from: 14, to: 64, Colours.boxCardboard),
+                block(kind, left, from: 14, to: palletOfBoxesHeight, Colours.boxCardboard),
                 block(kind, right, from: 14, to: 54, Colours.cardboardDark),
             ]
         case .crateStack:
@@ -1098,13 +1186,13 @@ enum CameraScene {
                                width: f.width * 0.68, height: f.height * 0.68)
             return [
                 block(kind, f, from: 0, to: 44, Colours.crate),
-                block(kind, top, from: 44, to: 78, Colours.crateTop),
+                block(kind, top, from: 44, to: crateStackHeight, Colours.crateTop),
             ]
         case .barrel:
             let side = min(f.width, f.height)
             let body = side * 0.94
-            var parts = [solid(kind, .cylinder, f.center, width: body, depth: body, from: 0, to: 88, Colours.barrel)]
-            for rim in [2.0, 30, 58, 85] {
+            var parts = [solid(kind, .cylinder, f.center, width: body, depth: body, from: 0, to: barrelHeight, Colours.barrel)]
+            for rim in [2.0, 30, 58, barrelHeight - 3] {
                 parts.append(solid(kind, .cylinder, f.center, width: side, depth: side,
                                    from: rim, to: rim + 3, Colours.barrelRim))
             }
@@ -2141,12 +2229,14 @@ struct DockFromAbove: Equatable {
 ///
 /// The view glides out to the follow camera as auto clean starts. From there
 /// the shots go round in order, follow, corner, eye and follow again, each for
-/// its own while and each an instant cut from the last. Two things cut in with
-/// a fresh follow shot: the robot leaving the room a corner shot is of, and
-/// the trip home, which keeps that shot until the robot is docked. In the
-/// aisles, whose shelves would hide the robot from a corner, the corner shot is
-/// left out. Once auto clean ends the view belongs in the robot's eye: it
-/// glides back there from the follow camera and cuts from the other shots.
+/// its own while and each an instant cut from the last. Three things cut in
+/// with a fresh follow shot: the robot leaving the room a corner shot is of,
+/// the robot staying out of that corner's sight behind furniture, and the trip
+/// home, which keeps that shot until the robot is docked. The corner shot is
+/// left out where no corner sees the robot, and in the aisles, whose shelves
+/// would soon hide it. Once auto clean ends the view belongs in the robot's
+/// eye: it glides back there from the follow camera and cuts from the other
+/// shots.
 ///
 /// It holds no clock of its own. The time it goes by is how long the robot has
 /// driven on auto clean, which stands still while the clean is paused.
@@ -2154,8 +2244,8 @@ struct AutoCleanFilm: Equatable {
     enum Shot: Equatable {
         /// From behind and above the robot.
         case follow
-        /// From high up at `spot`, in the corner of `room` that was farthest
-        /// from the robot when the shot began.
+        /// From high up at `spot`, in the corner of `room` that was the
+        /// farthest from the robot of those that saw it when the shot began.
         case corner(room: RoomKind, spot: HomePoint)
         /// From the robot's own eye.
         case eye
@@ -2177,6 +2267,14 @@ struct AutoCleanFilm: Equatable {
     private var glide: Double?
     /// The time auto clean had been running when the shot began.
     private var shotStart: TimeInterval = 0
+
+    /// When the corner shot now showing lost sight of the robot, or nil while
+    /// it sees it.
+    private var hiddenSince: TimeInterval?
+
+    /// How long the robot may be out of a corner shot's sight before the film
+    /// cuts away.
+    static let longestHidden: TimeInterval = 0.5
 
     /// Whether a camera in the corner of `room` sees the robot well enough for
     /// a corner shot: everywhere but in the aisles, where the shelf units
@@ -2220,10 +2318,16 @@ struct AutoCleanFilm: Equatable {
             return
         }
         let room = plan.room(containing: robot)
-        var hasLeftRoom = false
-        if case .corner(let filmed, _) = shot { hasLeftRoom = filmed != room?.kind }
+        var hasLostRobot = false
+        if case .corner(let filmed, let spot) = shot {
+            hiddenSince = CameraScene.isRobotSeen(at: robot, from: spot, in: plan) ? nil : hiddenSince ?? time
+            let hidden = hiddenSince.map { time - $0 } ?? 0
+            hasLostRobot = filmed != room?.kind || hidden >= Self.longestHidden
+        } else {
+            hiddenSince = nil
+        }
         // A time before the shot began is that of a new auto clean.
-        guard var current = shot, !isOnTripHome, !hasLeftRoom, time >= shotStart else {
+        guard var current = shot, !isOnTripHome, !hasLostRobot, time >= shotStart else {
             shot = .follow
             shotStart = time
             return
@@ -2232,8 +2336,9 @@ struct AutoCleanFilm: Equatable {
             shotStart += current.duration
             switch current {
             case .follow:
-                if let room, Self.hasCornerShot(in: room.kind) {
-                    current = .corner(room: room.kind, spot: CameraScene.farthestCorner(of: room, from: robot))
+                if let room, Self.hasCornerShot(in: room.kind),
+                   let spot = CameraScene.farthestCornerSeeing(robot, in: room, of: plan) {
+                    current = .corner(room: room.kind, spot: spot)
                 } else {
                     // No corner to film from.
                     current = .eye
