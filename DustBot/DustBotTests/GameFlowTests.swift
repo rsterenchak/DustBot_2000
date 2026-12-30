@@ -175,4 +175,115 @@ struct GameFlowTests {
             }
         }
     }
+
+    // MARK: - Keeping the screen on
+
+    /// Every mix of the pause, auto clean and a robot off duty.
+    private static let cleanStates: [(isPaused: Bool, isAutoCleaning: Bool, isOffDuty: Bool)] =
+        [false, true].flatMap { isPaused in
+            [false, true].flatMap { isAutoCleaning in
+                [false, true].map { (isPaused, isAutoCleaning, $0) }
+            }
+        }
+
+    /// Whether the phone is kept from locking for `world` as it is now.
+    private func keepsScreenOn(_ flow: GameFlow, _ pause: CleanPause, _ world: HomeWorld) -> Bool {
+        flow.keepsScreenOn(isPaused: pause.isPaused, isAutoCleaning: world.isAutoCleaning,
+                           isOffDuty: world.isOffDuty)
+    }
+
+    /// A clean of the first home that has just begun.
+    private func cleaning() -> HomeWorld {
+        let world = HomeWorld()
+        world.driveOff()
+        return world
+    }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func autoCleanKeepsTheScreenOnUnlessPaused(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        #expect(flow.keepsScreenOn(isPaused: false, isAutoCleaning: true, isOffDuty: false))
+        #expect(!flow.keepsScreenOn(isPaused: true, isAutoCleaning: true, isOffDuty: false))
+    }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func aCleanWithAutoCleanOffLetsThePhoneLock(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        #expect(!flow.keepsScreenOn(isPaused: false, isAutoCleaning: false, isOffDuty: false))
+        #expect(!flow.keepsScreenOn(isPaused: true, isAutoCleaning: false, isOffDuty: false))
+    }
+
+    @Test(arguments: [GameScreen.entrance, .buildBench, .dock, .shelf, .homeAgain])
+    func everyOtherScreenLetsThePhoneLock(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        for state in Self.cleanStates {
+            #expect(!flow.keepsScreenOn(isPaused: state.isPaused, isAutoCleaning: state.isAutoCleaning,
+                                        isOffDuty: state.isOffDuty),
+                    "\(state)")
+        }
+    }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func theScreenStaysOnFromAutoCleanThroughDockingUntilHomeAgain(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        let pause = CleanPause()
+        let world = cleaning()
+        #expect(!keepsScreenOn(flow, pause, world))
+        world.setAutoCleaning(true)
+        var framesOff = 0
+        for _ in 0..<(60 * 300) where !world.isDocked {
+            if !keepsScreenOn(flow, pause, world) { framesOff += 1 }
+            pause.tick(world, dt: 1.0 / 60)
+        }
+        #expect(framesOff == 0)
+        #expect(world.isDocked)
+        #expect(world.isAllClean)
+
+        // Auto clean is over, but the bin and the tick are still to be seen.
+        #expect(!world.isAutoCleaning)
+        for _ in 0..<Int(DockingHold.homeAgainStart * 60) {
+            if !keepsScreenOn(flow, pause, world) { framesOff += 1 }
+            pause.tick(world, dt: 1.0 / 60)
+        }
+        #expect(framesOff == 0)
+        flow.returnHome()
+        #expect(!keepsScreenOn(flow, pause, world))
+    }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func aRobotParkedWithMessLeftLetsThePhoneLockUntilAutoCleanIsOnAgain(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        let pause = CleanPause()
+        let world = cleaning()
+        world.setAutoCleaning(true)
+        #expect(world.pressHome())
+        for _ in 0..<(60 * 60) where !world.isDocked { pause.tick(world, dt: 1.0 / 60) }
+        #expect(world.isParked)
+        #expect(!keepsScreenOn(flow, pause, world))
+        world.setAutoCleaning(true)
+        #expect(keepsScreenOn(flow, pause, world))
+    }
+
+    @Test(arguments: [GameScreen.camera, .map])
+    func pausingTakingOverOrLeavingEndsTheHoldOnTheScreen(screen: GameScreen) {
+        let flow = GameFlow(screen: screen)
+        let pause = CleanPause()
+        let world = cleaning()
+        world.setAutoCleaning(true)
+        #expect(pause.pause(world))
+        #expect(!keepsScreenOn(flow, pause, world))
+        #expect(pause.end())
+        #expect(keepsScreenOn(flow, pause, world))
+
+        world.turn(0)
+        #expect(!keepsScreenOn(flow, pause, world))
+        world.setAutoCleaning(true)
+        #expect(keepsScreenOn(flow, pause, world))
+        world.setAutoCleaning(false)
+        #expect(!keepsScreenOn(flow, pause, world))
+
+        world.setAutoCleaning(true)
+        flow.backToDock()
+        #expect(!keepsScreenOn(flow, pause, world))
+    }
 }
