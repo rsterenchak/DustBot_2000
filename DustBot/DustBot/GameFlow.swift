@@ -99,6 +99,16 @@ final class GameFlow {
         return wasInBackground && isCleaning && !isPaused && !isDocked
     }
 
+    /// Whether the phone must not dim and lock by itself. Auto clean is made
+    /// for watching, and iOS counts no touches while it runs. Auto clean
+    /// switches itself off as the robot docks, so a robot whose clean is over
+    /// keeps the screen on until Home again shows. One parked with mess left
+    /// is not off duty and lets the phone lock, as steering and a pause do.
+    func keepsScreenOn(isPaused: Bool, isAutoCleaning: Bool, isOffDuty: Bool) -> Bool {
+        let isCleaning = screen == .camera || screen == .map
+        return isCleaning && !isPaused && (isAutoCleaning || isOffDuty)
+    }
+
     private func move(from allowed: Set<GameScreen>, to next: GameScreen) {
         guard allowed.contains(screen) else { return }
         screen = next

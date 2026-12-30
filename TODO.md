@@ -998,7 +998,7 @@
   - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
   <!-- id: a020137a-ecb4-4705-bc40-042587e25dd4 -->
 
-- [ ] **[MEDIUM]** Keep the screen on while the robot cleans by itself
+- [x] **[MEDIUM]** Keep the screen on while the robot cleans by itself
   - Type: bug
   - Description: Auto clean is made for watching, and the phone counts no touches while it runs. In the full warehouse and garage it takes about 55 to 110 seconds, so with the phone set to lock after 30 seconds or a minute the screen dims and locks part-way, and he can't unlock it. Nothing in the app tells iOS to keep the screen on.
   - Behavior:
@@ -1010,6 +1010,7 @@
   - Out of scope: any picture, setting or number on screen, how auto clean drives, sounds, and anything saved.
   - File: `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-30
   <!-- id: c79cb569-7cef-44c9-ba18-f2a5627a1504 -->
 
 - [ ] **[MEDIUM]** Film auto clean from a corner that can see the robot

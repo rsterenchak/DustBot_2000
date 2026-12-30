@@ -7,6 +7,7 @@
 
 import QuartzCore
 import SwiftUI
+import UIKit
 
 /// Shows whichever screen the game flow is on.
 ///
@@ -43,7 +44,8 @@ import SwiftUI
 /// docking winds it down, a chime follows as the robot connects, then a rush of air as the bin empties, and pausing
 /// silences it at once until the player carries on, when it revs up again. A parked robot's motor is silent
 /// until it drives off. Coming back to a clean from the background revs the motor up again, because iOS
-/// silenced it. Driving into a sticky spill
+/// silenced it. The phone is kept from locking while auto clean runs, and
+/// from any finished clean's docking until Home again shows. Driving into a sticky spill
 /// squelches, and each print the wheels then lay ticks. Pick-ups, the last mess, fresh
 /// bumps, spills, prints, docking, connecting and the emptying are felt as well as heard, each through
 /// `GameHaptics`.
@@ -175,6 +177,9 @@ struct ContentView: View {
             if phase == .background { wasInBackground = true }
             if phase == .active { comeBack() }
         }
+        .onChange(of: keepsScreenOn, initial: true) { _, keepsOn in
+            UIApplication.shared.isIdleTimerDisabled = keepsOn
+        }
         // Counted up from the start of each clean, so a new home with less
         // mess in it than the last one left is not taken for a pick-up.
         .onChange(of: world.caughtCount) { before, after in
@@ -203,6 +208,11 @@ struct ContentView: View {
 
     private var isCleaning: Bool {
         flow.screen == .camera || flow.screen == .map
+    }
+
+    private var keepsScreenOn: Bool {
+        flow.keepsScreenOn(isPaused: pause.isPaused, isAutoCleaning: world.isAutoCleaning,
+                           isOffDuty: world.isOffDuty)
     }
 
     /// A fresh clean of the place picked in the collection for every play,
