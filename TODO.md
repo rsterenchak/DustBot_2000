@@ -905,7 +905,7 @@
   - Completed: 2026-12-29
   <!-- id: cc7d0c7c-e2c2-4a7f-b004-c57bb615ed0f -->
 
-- [x] **[LOW]** Fix the new robots standing clear of the charging pad in the Dock, Home again and pause pictures — Completed: 2026-12-30
+- [x] **[LOW]** Fix the new robots standing clear of the charging pad in the Dock, Home again and pause pictures
   - Type: bug
   - Description: On the Dock screen, on Home again and on the pause screen's "Back to the dock" button, the round robot's back just overlaps the dock's charging pad, but the sweeper, the slim robot, the scrubber and the drum vac stand in front of it with floor showing between. All three screens put the robot's 300-point picture the same distance from `DockArt`, and `RobotTopArt` draws the new models smaller inside that picture (`homePointScale` from its middle), so their backs stop short of its edge. In the Camera view every robot parks on the same spot (`DockShape.parkedOut`), so only these flat pictures are off. Move each robot's picture toward the dock by as much as its outline's back falls short of the round robot's.
   - Behavior:
@@ -918,6 +918,7 @@
   - Out of scope: where a robot parks in the Camera view, the Map, the dock's own drawing, the robots' sizes and outlines, the Shelf and the Build bench.
   - File: `DustBot/DustBot/DockView.swift`, `DustBot/DustBot/HomeAgainView.swift`, `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/DockTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-30
   <!-- id: 97be1c36-2eaf-4072-92f6-66cce22079a6 -->
 
 - [ ] **[LOW]** Draw each robot in its own outline on the Map
