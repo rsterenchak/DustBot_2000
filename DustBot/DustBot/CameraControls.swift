@@ -85,6 +85,44 @@ final class CleanPause {
     }
 }
 
+/// The player's hold on the thumb stick: where the knob sits, and the only way
+/// the stick steers the robot or lets go of it.
+///
+/// A touch can end without being lifted: a second finger or Control Centre
+/// cancels it, and opening the Map takes the stick away from under it. Each of
+/// those must release the stick, or the robot goes on turning with no finger
+/// there. Releasing twice does no harm, so every one of them simply does it.
+@Observable
+final class StickHold {
+    /// Where the knob sits from the ring's centre.
+    private(set) var knob: CGSize = .zero
+    /// Whether a finger is holding the knob.
+    private(set) var isHeld = false
+
+    /// A finger is at `touch` from the ring's centre: the knob goes toward it
+    /// and the robot turns that way. Does nothing while the clean is paused.
+    func hold(at touch: CGSize, in world: HomeWorld, pause: CleanPause) {
+        guard !pause.isPaused else { return }
+        isHeld = true
+        knob = ThumbStick.knobOffset(for: touch)
+        world.turn(ThumbStick.turn(for: knob))
+    }
+
+    /// The touch is over, however it ended: the knob goes back to the middle
+    /// and the robot drives straight on.
+    func release(in world: HomeWorld) {
+        isHeld = false
+        knob = .zero
+        world.letGo()
+    }
+
+    /// Opens the Map with `showMap`, letting go of the stick first.
+    func openMap(in world: HomeWorld, showMap: () -> Void) {
+        release(in: world)
+        showMap()
+    }
+}
+
 /// Where the pause button, the home button and the auto clean button sit at
 /// the top left of the Camera view and the Map view, measured from the row's
 /// own corner: the pause button first, the auto clean button right beside it
@@ -340,6 +378,8 @@ struct CameraControls: View {
     let onPause: () -> Void
     let onShowMap: () -> Void
 
+    @State private var stick = StickHold()
+
     var body: some View {
         ZStack {
             CameraBumper(world: world, colour: colour)
@@ -349,10 +389,10 @@ struct CameraControls: View {
                 HStack(alignment: .top) {
                     CleanButtons(world: world, layout: .camera, onPause: onPause) { homeButton }
                     Spacer()
-                    MiniMap(world: world, action: onShowMap)
+                    MiniMap(world: world) { stick.openMap(in: world, showMap: onShowMap) }
                 }
                 Spacer()
-                ThumbStickControl(world: world, pause: pause)
+                ThumbStickControl(world: world, pause: pause, stick: stick)
                     .padding(.leading, ThumbStick.leadingInset - CleanButtonsLayout.margin)
             }
             .padding(CleanButtonsLayout.margin)
@@ -491,13 +531,18 @@ enum MessPulse {
 
 /// The frosted ring and its knob. Touching anywhere in the ring pulls the
 /// knob toward the finger and turns the robot; letting go springs the knob
-/// back and the robot drives straight on. While the clean is paused the knob
-/// rests in the middle and a thumb still on it steers nothing.
+/// back and the robot drives straight on, and so does a touch that is cancelled
+/// or a stick that leaves the screen. While the clean is paused the knob rests
+/// in the middle and a thumb still on it steers nothing.
 private struct ThumbStickControl: View {
     let world: HomeWorld
     let pause: CleanPause
+    let stick: StickHold
 
-    @State private var knob: CGSize = .zero
+    /// Whether a touch is on the stick. SwiftUI puts this back when the touch
+    /// is cancelled as well as when it is lifted; `onEnded` is only called for
+    /// a lift.
+    @GestureState private var isTouched = false
 
     var body: some View {
         let ring = ThumbStick.ringDiameter
@@ -514,32 +559,30 @@ private struct ThumbStickControl: View {
                 ))
                 .frame(width: ThumbStick.knobDiameter, height: ThumbStick.knobDiameter)
                 .shadow(color: .black.opacity(0.4), radius: 7, y: 6)
-                .offset(knob)
+                .offset(stick.knob)
+                // Springs back when let go, but keeps right under a finger.
+                .animation(stick.isHeld ? nil : .spring(response: 0.25, dampingFraction: 0.6), value: stick.knob)
         }
         .frame(width: ring, height: ring)
         .contentShape(Circle())
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($isTouched) { _, touched, _ in touched = true }
                 .onChanged { drag in
-                    guard !pause.isPaused else { return }
                     let touch = CGSize(width: drag.location.x - ring / 2, height: drag.location.y - ring / 2)
-                    knob = ThumbStick.knobOffset(for: touch)
-                    world.turn(ThumbStick.turn(for: knob))
+                    stick.hold(at: touch, in: world, pause: pause)
                 }
-                .onEnded { _ in
-                    springBack()
-                    world.letGo()
-                }
+                .onEnded { _ in stick.release(in: world) }
         )
-        .onChange(of: pause.isPaused) { _, paused in
-            if paused { springBack() }
+        .onChange(of: isTouched) { _, touched in
+            if !touched { stick.release(in: world) }
         }
+        .onChange(of: pause.isPaused) { _, paused in
+            if paused { stick.release(in: world) }
+        }
+        .onDisappear { stick.release(in: world) }
         .accessibilityElement()
         .accessibilityLabel("Steering stick")
-    }
-
-    private func springBack() {
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { knob = .zero }
     }
 }
 

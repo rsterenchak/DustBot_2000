@@ -309,6 +309,139 @@ struct CleanPauseTests {
     }
 }
 
+/// The player's hold on the thumb stick, and every way it is let go.
+@MainActor
+struct StickHoldTests {
+
+    private let frame = 1.0 / 60
+    /// A finger well to the right of the ring's centre: a full right turn.
+    private let right = CGSize(width: 30, height: 0)
+
+    /// A clean under way in the living room with every mess still there.
+    private func cleaning() -> HomeWorld {
+        let world = HomeWorld()
+        world.place(at: HomePoint(x: 60, y: 210), heading: 0)
+        return world
+    }
+
+    /// The living room with its one mess just caught, so everything is clean
+    /// and the robot is out on the floor.
+    private func allClean() -> HomeWorld {
+        let standard = FloorPlan.standard
+        let world = HomeWorld(plan: FloorPlan(
+            size: standard.size, rooms: standard.rooms, walls: standard.walls, doorways: standard.doorways,
+            openRooms: standard.openRooms, furniture: standard.furniture,
+            dockPosition: standard.dockPosition, dockHeading: standard.dockHeading,
+            parcelPosition: standard.parcelPosition, messPositions: [HomePoint(x: 150, y: 250)]
+        ))
+        world.place(at: HomePoint(x: 100, y: 250), heading: 0)
+        for _ in 0..<60 { world.tick(dt: frame) }
+        return world
+    }
+
+    // MARK: - Holding
+
+    @Test func holdingTheStickMovesTheKnobAndTurnsTheRobot() {
+        let world = cleaning()
+        let stick = StickHold()
+        stick.hold(at: right, in: world, pause: CleanPause())
+        #expect(stick.isHeld)
+        #expect(stick.knob == right)
+        #expect(world.isSteering)
+        #expect(world.turnAmount == 1)
+    }
+
+    @Test func aFingerThatMovesOutsideTheRingGoesOnSteering() {
+        let world = cleaning()
+        let stick = StickHold()
+        let pause = CleanPause()
+        stick.hold(at: right, in: world, pause: pause)
+        let outside = CGSize(width: -300, height: 0)
+        stick.hold(at: outside, in: world, pause: pause)
+        #expect(stick.isHeld)
+        #expect(stick.knob == ThumbStick.knobOffset(for: outside))
+        #expect(world.isSteering)
+        #expect(world.turnAmount == -1)
+    }
+
+    @Test func aThumbStillOnThePausedStickSteersNothing() {
+        let world = cleaning()
+        let stick = StickHold()
+        let pause = CleanPause()
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(pause.pause(world))
+        stick.release(in: world)
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(!stick.isHeld)
+        #expect(stick.knob == .zero)
+        #expect(!world.isSteering)
+
+        // Carrying on, the thumb steers again once it moves.
+        #expect(pause.end())
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(world.isSteering)
+    }
+
+    // MARK: - Letting go
+
+    @Test func aHoldReleasedWithoutAnEndStopsTurningTheRobot() {
+        let world = cleaning()
+        let stick = StickHold()
+        stick.hold(at: right, in: world, pause: CleanPause())
+        world.tick(dt: frame)
+
+        stick.release(in: world)
+        #expect(!stick.isHeld)
+        #expect(stick.knob == .zero)
+        #expect(world.turnAmount == 0)
+        #expect(!world.isSteering)
+        let heading = world.heading
+        world.tick(dt: frame)
+        #expect(world.heading == heading)
+    }
+
+    @Test func releasingTwiceDoesNoHarm() {
+        let world = cleaning()
+        let stick = StickHold()
+        stick.hold(at: right, in: world, pause: CleanPause())
+        stick.release(in: world)
+        // Off on a route by the time the second release comes.
+        #expect(world.go(to: HomePoint(x: 420, y: 100)))
+        let driving = world.driving
+        stick.release(in: world)
+        #expect(stick.knob == .zero)
+        #expect(world.turnAmount == 0)
+        #expect(!world.isSteering)
+        #expect(world.driving == driving)
+    }
+
+    @Test func openingTheMapLetsGoOfTheStickFirst() {
+        let world = cleaning()
+        let stick = StickHold()
+        stick.hold(at: right, in: world, pause: CleanPause())
+        var wasSteeringAsTheMapOpened: Bool?
+        stick.openMap(in: world) { wasSteeringAsTheMapOpened = world.isSteering }
+        #expect(wasSteeringAsTheMapOpened == false)
+        #expect(!stick.isHeld)
+        #expect(stick.knob == .zero)
+        #expect(world.turnAmount == 0)
+    }
+
+    @Test func withEverythingCleanTheRobotDocksOnceTheStickIsReleasedAndNotBefore() {
+        let world = allClean()
+        #expect(world.isAllClean)
+        let stick = StickHold()
+        stick.hold(at: right, in: world, pause: CleanPause())
+        for _ in 0..<(60 * 30) { world.tick(dt: frame) }
+        #expect(world.driving == .free)
+        #expect(!world.isDocked)
+
+        stick.release(in: world)
+        for _ in 0..<(60 * 40) where !world.isDocked { world.tick(dt: frame) }
+        #expect(world.isDocked)
+    }
+}
+
 /// The bumper along the bottom of the Camera view and the dust bin's window.
 struct CameraBumperTests {
 
