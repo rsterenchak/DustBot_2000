@@ -84,8 +84,9 @@ enum MapTouch {
 /// The Map view: the whole home from above, drawn from the same `HomeWorld`
 /// the Camera view reads. Mess still on the floor shows as brown crumbs and
 /// cleaned floor as a pale band, with a sticky spill as a honey puddle and the
-/// prints it leaves lying over it, and the robot at the end of it, the window
-/// of its dust bin on its lid, which empties once the clean ends on its dock. While the
+/// prints it leaves lying over it, and the robot at the end of it in its own
+/// outline, turned the way it is driving, the window of its dust bin on its lid,
+/// which empties once the clean ends on its dock. While the
 /// hint shows, a teal ring pulses around each crumb left, and once no mess is
 /// left the home button glows teal. While the way home is shown, the
 /// button's rings and a teal ring around the dock pulse together. Catching the last mess sweeps sparkles
@@ -100,6 +101,7 @@ enum MapTouch {
 struct MapView: View {
     let world: HomeWorld
     let pause: CleanPause
+    let model: RobotModel
     /// The robot's colour, its shell painted as every picture of it is.
     var colour: RobotColour = .white
     let onPause: () -> Void
@@ -150,6 +152,7 @@ struct MapView: View {
             plan: world.plan,
             robot: world.robotPosition,
             heading: world.heading,
+            shape: model.bodyShape,
             messes: world.restingMesses,
             pickUps: world.pickUpFlights,
             cleaned: world.cleanedRuns,
@@ -354,6 +357,7 @@ private struct MapScene {
     let plan: FloorPlan
     let robot: HomePoint
     let heading: Double
+    let shape: BodyShape
     let messes: [Mess]
     let pickUps: [PickUpFlight]
     let cleaned: [CleanedRun]
@@ -422,8 +426,8 @@ enum MapArt {
         if let destination = scene.destination {
             drawRing(at: destination, in: context)
         }
-        drawRobot(at: scene.robot, heading: scene.heading, colour: scene.colour, binFill: scene.binFill,
-                  in: context)
+        drawRobot(MapRobot(scene.shape, at: scene.robot, heading: scene.heading), colour: scene.colour,
+                  binFill: scene.binFill, in: context)
         DockTopArt.drawTower(in: dock, in: context)
     }
 
@@ -975,7 +979,8 @@ enum MapArt {
         context.stroke(inner, with: .color(.accentTeal), lineWidth: 5)
     }
 
-    /// How far the robot's body is drawn from its centre, in home points.
+    /// How far the round robot's body is drawn from its centre, in home
+    /// points. The other robots are drawn to the same scale.
     static let bodyRadius = 19.0
     /// The size of the dust bin's window on the robot's lid, in home points.
     static let binWindowSize = HomePoint(x: 16, y: 12)
@@ -983,29 +988,20 @@ enum MapArt {
     static let bumperRadius = 13.0
     static let bumperWidth = 4.0
 
-    /// The round robot from above in its colour, its bumper on the side it is
-    /// driving toward. The window of its dust bin sits in the middle of the
-    /// lid and stays upright whichever way the robot faces, so its crumbs
-    /// always lie at the bottom.
-    private static func drawRobot(at position: HomePoint, heading: Double, colour: RobotColour, binFill: Double,
+    /// The robot from above in its colour, with its bumper and the window of
+    /// its dust bin where `robot` puts them.
+    private static func drawRobot(_ robot: MapRobot, colour: RobotColour, binFill: Double,
                                   in context: GraphicsContext) {
-        let centre = point(position)
-        context.fill(circle(CGPoint(x: centre.x, y: centre.y + 4), 20),
-                     with: .color(Color(red: 32 / 255, green: 38 / 255, blue: 46 / 255).opacity(0.25)))
-        let body = circle(centre, bodyRadius)
-        context.fill(body, with: .linearGradient(
+        context.fill(robot.shadow, with: .color(Color(red: 32 / 255, green: 38 / 255, blue: 46 / 255).opacity(0.25)))
+        context.fill(robot.body, with: .linearGradient(
             Gradient(colors: [colour.shell.light, colour.shell.dark]),
-            startPoint: CGPoint(x: centre.x, y: centre.y - bodyRadius),
-            endPoint: CGPoint(x: centre.x, y: centre.y + bodyRadius)
+            startPoint: CGPoint(x: robot.centre.x, y: robot.centre.y - bodyRadius),
+            endPoint: CGPoint(x: robot.centre.x, y: robot.centre.y + bodyRadius)
         ))
-        context.stroke(body, with: .color(Color(hex: CameraScene.fromAboveOutlineHex)), lineWidth: 2.5)
-        var bumper = Path()
-        bumper.addArc(center: centre, radius: bumperRadius,
-                      startAngle: .radians(heading - 0.95), endAngle: .radians(heading + 0.95), clockwise: false)
-        context.stroke(bumper, with: .color(Color(hex: 0x7C8A9C)), style: StrokeStyle(lineWidth: bumperWidth, lineCap: .round))
-        let window = CGRect(x: centre.x - binWindowSize.x / 2, y: centre.y - binWindowSize.y / 2,
-                            width: binWindowSize.x, height: binWindowSize.y)
-        DustBinArt.draw(fill: binFill, in: window, cornerRadius: 3, edgeWidth: 1.5, in: context)
+        context.stroke(robot.body, with: .color(Color(hex: CameraScene.fromAboveOutlineHex)), lineWidth: 2.5)
+        context.stroke(robot.bumper, with: .color(Color(hex: 0x7C8A9C)),
+                       style: StrokeStyle(lineWidth: bumperWidth, lineCap: .round))
+        DustBinArt.draw(fill: binFill, in: robot.binWindow, cornerRadius: 3, edgeWidth: 1.5, in: context)
     }
 
     // MARK: Helpers
@@ -1026,6 +1022,60 @@ enum MapArt {
         .linearGradient(gradient, startPoint: CGPoint(x: frame.midX, y: frame.minY),
                         endPoint: CGPoint(x: frame.midX, y: frame.maxY))
     }
+}
+
+/// Where each part of the robot is on the Map, in home points: its own outline
+/// from above, turned so its front points the way it is driving, with the
+/// bumper on that side. The window of its dust bin sits in the middle and stays
+/// upright whichever way the robot faces, so its crumbs always lie at the
+/// bottom.
+struct MapRobot {
+    let centre: CGPoint
+    let body: Path
+    /// The body's outline again, a little larger and lower.
+    let shadow: Path
+    /// The middle of the bumper's line.
+    let bumper: Path
+    let binWindow: CGRect
+
+    /// How far the round robot's shadow reaches from its own middle, and how
+    /// far below the robot a shadow lies.
+    private static let shadowRadius = 20.0
+    private static let shadowDrop = 4.0
+
+    init(_ shape: BodyShape, at position: HomePoint, heading: Double) {
+        let centre = CGPoint(x: position.x, y: position.y)
+        let window = MapArt.binWindowSize
+        self.centre = centre
+        body = Self.outline(shape, at: centre, heading: heading, roundRadius: MapArt.bodyRadius)
+        shadow = Self.outline(shape, at: CGPoint(x: centre.x, y: centre.y + Self.shadowDrop), heading: heading,
+                              roundRadius: Self.shadowRadius)
+        var arc = Path()
+        arc.addArc(center: centre, radius: MapArt.bumperRadius,
+                   startAngle: .radians(heading - 0.95), endAngle: .radians(heading + 0.95), clockwise: false)
+        bumper = arc
+        binWindow = CGRect(x: centre.x - window.x / 2, y: centre.y - window.y / 2, width: window.x, height: window.y)
+    }
+
+    /// The outline of `shape` around `centre`, at the scale that makes the
+    /// round robot `roundRadius` from its middle to its edge.
+    private static func outline(_ shape: BodyShape, at centre: CGPoint, heading: Double, roundRadius: Double) -> Path {
+        let scale = roundRadius / pictureRoundRadius
+        // The picture's front is at its top, a quarter turn back from a
+        // heading of 0, and its middle is at (150, 150).
+        let placing = CGAffineTransform(translationX: centre.x, y: centre.y)
+            .rotated(by: heading + .pi / 2)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -150, y: -150)
+        return (pictureOutlines[shape] ?? Path()).applying(placing)
+    }
+
+    /// Every shape's outline in its 300-point picture, worked out once: the
+    /// Map redraws on every frame, and some outlines are several paths joined.
+    private static let pictureOutlines: [BodyShape: Path] = Dictionary(
+        uniqueKeysWithValues: BodyShape.allCases.map { ($0, RobotTopArt.outline($0, inset: 0)) }
+    )
+    private static let pictureRoundRadius = RobotTopArt.outline(.round, inset: 0).boundingRect.width / 2
 }
 
 /// How the Map view and the mini map draw the reward parcel waiting beside the
@@ -1143,5 +1193,5 @@ private enum CameraThumbnailArt {
     let world = HomeWorld()
     world.place(at: HomePoint(x: 266, y: 220), heading: -.pi / 2)
     world.go(to: HomePoint(x: 420, y: 100))
-    return MapView(world: world, pause: CleanPause(), onPause: {}, onShowCamera: {})
+    return MapView(world: world, pause: CleanPause(), model: RobotCatalog.round, onPause: {}, onShowCamera: {})
 }
