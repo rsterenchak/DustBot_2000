@@ -951,3 +951,18 @@
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
   <!-- id: 0e65ca91-4feb-49a7-a6c0-768f29393067 -->
+
+- [ ] **[HIGH]** Fix the robot circling by itself after a second finger touches the stick
+  - Type: bug
+  - Description: The steering stick can stay held with no finger on it. A second finger on the stick, or Control Centre pulled down while steering, cancels the drag, and SwiftUI then never calls `onEnded`. Opening the Map with a thumb still on the stick removes the stick in the same way. The robot keeps turning in a small circle, and once everything is clean it never goes home, because `HomeWorld` waits for the stick to be let go before it sends the robot back. Touching the stick again ends it, which a four-year-old won't know. The cause is in `ThumbStickControl` in `CameraControls.swift`: only `onEnded` lets go. The pause button already lets go by itself in `CleanPause.pause`.
+  - Behavior:
+    1. However a touch on the stick ends, lifted, cancelled or because the stick left the screen, the knob springs back and `world.letGo()` is called. Doing both twice does no harm.
+    2. Opening the Map from the mini map lets go of the stick first.
+    3. While one finger stays on the stick, steering is as it is now, also when the finger moves outside the ring.
+    4. A pause while steering works as it does now.
+  - Implementation notes: a `@GestureState` flag set by `.updating` is put back by SwiftUI on a cancel as well as on an end. Watch it with `onChange`, and use `onDisappear` for the stick leaving the screen. Put the hold and release in a small plain type beside `CleanPause`, so they can be tested.
+  - Tests: in `CameraControlsTests.swift`: a hold released without an end leaves `turnAmount` at 0 and `isSteering` false; opening the Map lets go; a robot with everything clean and the stick released this way docks by itself, and does not while the stick is held. Every existing test must pass unchanged. Do not render the app during the run. Say in the PR that the cancel itself can only be seen on a phone: steer, put a second finger on the stick, lift both.
+  - Out of scope: how the stick steers, `HomeWorld.swift`, the Map's own touches, the Build bench, sounds, and anything saved.
+  - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
+  - Unattended: yes
+  <!-- id: 9fb05ec1-8c7e-4061-8fa4-09ae334f86cd -->
