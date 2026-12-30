@@ -984,7 +984,7 @@
   - Completed: 2026-12-30
   <!-- id: b045405e-c88f-493a-98cc-c8dd47575923 -->
 
-- [ ] **[HIGH]** Fix a part hanging in mid-air and the others going dead on the Build bench, hold for review
+- [x] **[HIGH]** Fix a part hanging in mid-air and the others going dead on the Build bench, hold for review
   - Type: bug
   - Description: Hold for review: `BuildBenchView.swift` also makes sound, so leave the PR open whatever the tests say. While he drags a part, a second finger on it, or Control Centre pulled down, cancels the drag, and SwiftUI then never calls `onEnded`. The part stays where it was, perhaps right over its outline but not snapped, no other part can be picked up, and no outline glows. The robot can't be finished until he touches that same part again. The cause is in `dragGesture(for:layout:)` in `BuildBenchView.swift`: `heldID`, and `heldKind` in `BuildBench`, are cleared only in `onEnded`, and every other part checks `heldID` first.
   - Behavior:
@@ -996,6 +996,7 @@
   - Tests: in `BuildBenchTests.swift`, a pick-up followed by a drop away from every outline: another part can be picked up and snapped, the hint returns after 4 seconds, and the tray still holds the first part. The existing tests must pass unchanged. Do not render the app during the run. Say in the PR what to try on a phone: drag a wheel, put a second finger on it, lift both, then drag another part.
   - Out of scope: how near a part has to be to snap, the sounds and the voice, the look of the bench, and anything saved.
   - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
+  - Completed: 2026-12-30
   <!-- id: a020137a-ecb4-4705-bc40-042587e25dd4 -->
 
 - [x] **[MEDIUM]** Keep the screen on while the robot cleans by itself
