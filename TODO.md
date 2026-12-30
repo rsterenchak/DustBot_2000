@@ -905,7 +905,7 @@
   - Completed: 2026-12-29
   <!-- id: cc7d0c7c-e2c2-4a7f-b004-c57bb615ed0f -->
 
-- [ ] **[LOW]** Fix the new robots standing clear of the charging pad in the Dock, Home again and pause pictures
+- [x] **[LOW]** Fix the new robots standing clear of the charging pad in the Dock, Home again and pause pictures — Completed: 2026-12-30
   - Type: bug
   - Description: On the Dock screen, on Home again and on the pause screen's "Back to the dock" button, the round robot's back just overlaps the dock's charging pad, but the sweeper, the slim robot, the scrubber and the drum vac stand in front of it with floor showing between. All three screens put the robot's 300-point picture the same distance from `DockArt`, and `RobotTopArt` draws the new models smaller inside that picture (`homePointScale` from its middle), so their backs stop short of its edge. In the Camera view every robot parks on the same spot (`DockShape.parkedOut`), so only these flat pictures are off. Move each robot's picture toward the dock by as much as its outline's back falls short of the round robot's.
   - Behavior:
