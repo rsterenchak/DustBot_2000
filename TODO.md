@@ -953,7 +953,7 @@
   - Unattended: yes
   <!-- id: 0e65ca91-4feb-49a7-a6c0-768f29393067 -->
 
-- [ ] **[HIGH]** Fix the robot circling by itself after a second finger touches the stick
+- [x] **[HIGH]** Fix the robot circling by itself after a second finger touches the stick
   - Type: bug
   - Description: The steering stick can stay held with no finger on it. A second finger on the stick, or Control Centre pulled down while steering, cancels the drag, and SwiftUI then never calls `onEnded`. Opening the Map with a thumb still on the stick removes the stick in the same way. The robot keeps turning in a small circle, and once everything is clean it never goes home, because `HomeWorld` waits for the stick to be let go before it sends the robot back. Touching the stick again ends it, which a four-year-old won't know. The cause is in `ThumbStickControl` in `CameraControls.swift`: only `onEnded` lets go. The pause button already lets go by itself in `CleanPause.pause`.
   - Behavior:
@@ -966,6 +966,7 @@
   - Out of scope: how the stick steers, `HomeWorld.swift`, the Map's own touches, the Build bench, sounds, and anything saved.
   - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-30
   <!-- id: 9fb05ec1-8c7e-4061-8fa4-09ae334f86cd -->
 
 - [ ] **[MEDIUM]** Bring the motor sound back after the phone was locked or a call was taken
