@@ -2489,6 +2489,161 @@ struct AutoCleanFilmTests {
         #expect(cornerShots >= 2)
     }
 
+    // MARK: - Looking along the route
+
+    /// At the foot of the lane to the right of the car, level with the doorway
+    /// to the storage.
+    private let footOfLane = HomePoint(x: 250, y: 395)
+
+    /// The camera's spot in the top right corner of the car bay, up the lane to
+    /// the right of the car.
+    private var topOfLane: HomePoint {
+        let frame = FloorPlan.garage.rooms[0].frame
+        return HomePoint(x: frame.maxX - CameraScene.cornerInset, y: frame.minY + CameraScene.cornerInset)
+    }
+
+    /// Steps `film` a frame at a time through `plan` from one time up to, and
+    /// with, another, with the robot at `robot` and `route` ahead of it
+    /// throughout.
+    private func run(_ film: inout AutoCleanFilm, from start: TimeInterval, to end: TimeInterval, robot: HomePoint,
+                     route: [HomePoint], in plan: FloorPlan = .garage) {
+        for tick in Int((start * 60).rounded())...Int((end * 60).rounded()) {
+            film.advance(to: Double(tick) / 60, robot: robot, route: route, isOnTripHome: false, elapsed: frame,
+                         reduceMotion: false, in: plan)
+        }
+    }
+
+    @Test func aRouteBehindTheCarGetsNoCutToTheCornerThatLosesTheRobot() {
+        // By where the robot is now, the farthest corner that sees it is the
+        // one up the lane.
+        #expect(CameraScene.farthestCornerSeeing(footOfLane, in: FloorPlan.garage.rooms[0], of: .garage) == topOfLane)
+        let behindCar = HomePoint(x: 150, y: 380)
+        let soon = footOfLane + (behindCar - footOfLane) * 0.8
+        #expect(footOfLane.distance(to: soon) < AutoCleanFilm.lookAhead * HomeWorld.driveSpeed)
+        #expect(!CameraScene.isRobotSeen(at: soon, from: topOfLane, in: .garage))
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 6, robot: footOfLane, route: [behindCar])
+        #expect(film.shot != .corner(room: .carBay, spot: topOfLane))
+        // Another corner sees it all the way there.
+        #expect(kind(film) == "corner")
+    }
+
+    @Test func aRouteThatStaysInSightGetsTheCut() {
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 5.95, robot: footOfLane, route: [HomePoint(x: 250, y: 200)])
+        #expect(film.shot == .follow)
+        run(&film, from: 6, to: 6, robot: footOfLane, route: [HomePoint(x: 250, y: 200)])
+        #expect(film.shot == .corner(room: .carBay, spot: topOfLane))
+    }
+
+    @Test func aCornerThatLosesTheRobotOnlyPartOfTheWayGetsNoCut() throws {
+        // Up the side of the coffee table, in sight of the top left corner at
+        // both ends and hidden from it by the table in between.
+        let room = plan.rooms[0]
+        let start = HomePoint(x: 200, y: 200), end = HomePoint(x: 200, y: 110)
+        let farthest = try #require(CameraScene.farthestCornerSeeing(start, in: room, of: plan))
+        #expect(CameraScene.isRobotSeen(at: end, from: farthest, in: plan))
+        #expect(!CameraScene.isRobotSeen(at: HomePoint(x: 200, y: 155), from: farthest, in: plan))
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 6, robot: start, route: [end], in: plan)
+        #expect(kind(film) == "corner")
+        #expect(film.shot != .corner(room: .livingRoom, spot: farthest))
+    }
+
+    @Test func aRouteEndingTooSoonHoldsTheFollowShotUntilALongerOneComes() {
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 6.95, robot: rightOfCar, route: [HomePoint(x: 250, y: 211)])
+        #expect(film.shot == .follow)
+        // Just long enough, a second later.
+        run(&film, from: 7, to: 7, robot: rightOfCar, route: [HomePoint(x: 250, y: 250), HomePoint(x: 250, y: 210)])
+        let shot = film.shot
+        #expect(shot == .corner(room: .carBay, spot: topOfLane))
+        // It then runs its own full time, whatever the route does.
+        run(&film, from: 7, to: 11.95, robot: rightOfCar, route: [])
+        #expect(film.shot == shot)
+        run(&film, from: 12, to: 12, robot: rightOfCar, route: [])
+        #expect(film.shot == .eye)
+    }
+
+    @Test func afterFourMoreSecondsWithoutACornerTheEyeShotComes() {
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 9.95, robot: rightOfCar, route: [])
+        #expect(film.shot == .follow)
+        run(&film, from: 10, to: 13.95, robot: rightOfCar, route: [])
+        #expect(film.shot == .eye)
+        run(&film, from: 14, to: 14, robot: rightOfCar, route: [])
+        #expect(film.shot == .follow)
+    }
+
+    @Test func aRouteOutOfTheRoomGetsNoCut() {
+        // Through the doorway to the storage.
+        let route = [HomePoint(x: 400, y: 395)]
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 9.95, robot: footOfLane, route: route)
+        #expect(film.shot == .follow)
+        run(&film, from: 10, to: 10, robot: footOfLane, route: route)
+        #expect(film.shot == .eye)
+    }
+
+    @Test func aRobotNoCornerSeesGetsTheEyeShotAtOnceWhateverItsRoute() {
+        let hidden = HomePoint(x: 120, y: 88)
+        let route = [HomePoint(x: 300, y: 88)]
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 5.95, robot: hidden, route: route, in: plan)
+        #expect(film.shot == .follow)
+        run(&film, from: 6, to: 6, robot: hidden, route: route, in: plan)
+        #expect(film.shot == .eye)
+
+        // Lost from sight while the follow shot is held, it gets a whole eye
+        // shot from then on.
+        film = AutoCleanFilm()
+        run(&film, from: 0, to: 7.95, robot: livingRoom, route: [], in: plan)
+        #expect(film.shot == .follow)
+        run(&film, from: 8, to: 11.95, robot: hidden, route: [], in: plan)
+        #expect(film.shot == .eye)
+        run(&film, from: 12, to: 12, robot: hidden, route: [], in: plan)
+        #expect(film.shot == .follow)
+    }
+
+    @Test func inTheAislesTheEyeShotComesAtOnceWhateverTheRoute() {
+        let lane = HomePoint(x: 507, y: 135)
+        var film = AutoCleanFilm()
+        run(&film, from: 0, to: 6, robot: lane, route: [], in: .warehouse)
+        #expect(film.shot == .eye)
+    }
+
+    /// Every corner shot of a whole clean lasts nearly as long as the film
+    /// looks ahead, but for one the robot was sent another way during.
+    @Test(arguments: Place.allCases)
+    func throughAWholeAutoCleanNoCornerShotIsOverAsSoonAsItBegan(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        world.driveOff()
+        world.setAutoCleaning(true)
+        var film = AutoCleanFilm()
+        var cornerShots = 0, frames = 0
+        var routeAtCut: [HomePoint] = []
+        for _ in 0..<(60 * 300) where !world.isDocked {
+            world.tick(dt: frame)
+            let before = film.shot
+            let route = world.plannedRoute
+            film.advance(to: world.timeAutoCleaning, robot: world.robotPosition, route: route,
+                         isOnTripHome: world.isOnTripHome, elapsed: frame, reduceMotion: false, in: world.plan)
+            if film.shot != before {
+                if case .corner = before, routeAtCut.suffix(route.count) == route[...] {
+                    #expect(Double(frames) * frame >= AutoCleanFilm.lookAhead - 0.1)
+                }
+                if case .corner = film.shot {
+                    cornerShots += 1
+                    routeAtCut = route
+                }
+                frames = 0
+            }
+            frames += 1
+        }
+        #expect(world.isDocked)
+        #expect(cornerShots >= 1)
+    }
+
     // MARK: - Glides and cuts
 
     @Test func itStartsWithTheGlideOutToTheFollowCamera() {

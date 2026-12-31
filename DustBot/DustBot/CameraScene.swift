@@ -370,9 +370,13 @@ enum CameraScene {
     }
 
     /// The spot for a camera in the farthest corner of `room` that sees the
-    /// robot at `robot`, or nil when it is hidden from all four.
-    static func farthestCornerSeeing(_ robot: HomePoint, in room: HomeRoom, of plan: FloorPlan) -> HomePoint? {
-        cornersFarthestFirst(of: room, from: robot).first { isRobotSeen(at: robot, from: $0, in: plan) }
+    /// robot at `robot`, and still sees it at each of `points` it goes on to,
+    /// or nil when none of the four does.
+    static func farthestCornerSeeing(_ robot: HomePoint, goingOnTo points: [HomePoint] = [], in room: HomeRoom,
+                                     of plan: FloorPlan) -> HomePoint? {
+        cornersFarthestFirst(of: room, from: robot).first { corner in
+            ([robot] + points).allSatisfy { isRobotSeen(at: $0, from: corner, in: plan) }
+        }
     }
 
     /// The spots for a camera in the four corners of `room`, from the farthest
@@ -2238,6 +2242,11 @@ struct DockFromAbove: Equatable {
 /// eye: it glides back there from the follow camera and cuts from the other
 /// shots.
 ///
+/// Told the robot's planned route, it cuts to a corner only when that will see
+/// the robot for the next `lookAhead` too, so a corner shot is never over as
+/// soon as it began. The follow shot goes on for up to `longestWait` until one
+/// does.
+///
 /// It holds no clock of its own. The time it goes by is how long the robot has
 /// driven on auto clean, which stands still while the clean is paused.
 struct AutoCleanFilm: Equatable {
@@ -2245,7 +2254,7 @@ struct AutoCleanFilm: Equatable {
         /// From behind and above the robot.
         case follow
         /// From high up at `spot`, in the corner of `room` that was the
-        /// farthest from the robot of those that saw it when the shot began.
+        /// farthest from the robot of those fit to film it when the shot began.
         case corner(room: RoomKind, spot: HomePoint)
         /// From the robot's own eye.
         case eye
@@ -2276,6 +2285,17 @@ struct AutoCleanFilm: Equatable {
     /// cuts away.
     static let longestHidden: TimeInterval = 0.5
 
+    /// How much of the robot's way ahead a corner must see before the film
+    /// cuts to it.
+    static let lookAhead: TimeInterval = 1.5
+
+    /// How much longer than its own while a follow shot goes on for want of a
+    /// corner that sees enough of the way ahead.
+    static let longestWait: TimeInterval = 4
+
+    /// The farthest apart two points looked at on the way ahead are.
+    private static let lookSpacing = 8.0
+
     /// Whether a camera in the corner of `room` sees the robot well enough for
     /// a corner shot: everywhere but in the aisles, where the shelf units
     /// would hide it.
@@ -2295,11 +2315,12 @@ struct AutoCleanFilm: Equatable {
     /// Moves the film on to where auto clean has been running for `time`
     /// seconds, or is off when that is nil, with the robot at `robot`.
     /// `elapsed` is how long the last frame showed, for the glide. With
-    /// Reduce Motion on the glide is a cut too.
-    mutating func advance(to time: TimeInterval?, robot: HomePoint, isOnTripHome: Bool, elapsed: TimeInterval,
-                          reduceMotion: Bool, in plan: FloorPlan) {
+    /// Reduce Motion on the glide is a cut too. `route` is the points the robot
+    /// is still to pass, or nil to choose a corner only by where it is now.
+    mutating func advance(to time: TimeInterval?, robot: HomePoint, route: [HomePoint]? = nil, isOnTripHome: Bool,
+                          elapsed: TimeInterval, reduceMotion: Bool, in plan: FloorPlan) {
         let before = shot
-        chooseShot(at: time, robot: robot, isOnTripHome: isOnTripHome, in: plan)
+        chooseShot(at: time, robot: robot, route: route, isOnTripHome: isOnTripHome, in: plan)
         let isFollowing = shot == .follow
         switch (before, shot) {
         case (_, .corner), (_, .eye):
@@ -2312,7 +2333,8 @@ struct AutoCleanFilm: Equatable {
         }
     }
 
-    private mutating func chooseShot(at time: TimeInterval?, robot: HomePoint, isOnTripHome: Bool, in plan: FloorPlan) {
+    private mutating func chooseShot(at time: TimeInterval?, robot: HomePoint, route: [HomePoint]?, isOnTripHome: Bool,
+                                     in plan: FloorPlan) {
         guard let time else {
             shot = nil
             return
@@ -2332,13 +2354,24 @@ struct AutoCleanFilm: Equatable {
             shotStart = time
             return
         }
-        while time - shotStart >= current.duration {
-            shotStart += current.duration
+        round: while time - shotStart >= current.duration {
+            var end = shotStart + current.duration
             switch current {
             case .follow:
+                // Going by the way ahead from here, the next shot begins here.
+                if route != nil { end = time }
                 if let room, Self.hasCornerShot(in: room.kind),
-                   let spot = CameraScene.farthestCornerSeeing(robot, in: room, of: plan) {
-                    current = .corner(room: room.kind, spot: spot)
+                   let farthest = CameraScene.farthestCornerSeeing(robot, in: room, of: plan) {
+                    var spot: HomePoint? = farthest
+                    if let route { spot = Self.corner(toFilm: robot, along: route, in: room, of: plan) }
+                    if let spot {
+                        current = .corner(room: room.kind, spot: spot)
+                    } else if time - shotStart < current.duration + Self.longestWait {
+                        // Looks again on the next frame.
+                        break round
+                    } else {
+                        current = .eye
+                    }
                 } else {
                     // No corner to film from.
                     current = .eye
@@ -2346,8 +2379,42 @@ struct AutoCleanFilm: Equatable {
             case .corner: current = .eye
             case .eye: current = .follow
             }
+            shotStart = end
         }
         shot = current
+    }
+
+    /// The farthest corner of `room` that sees the robot at `robot` and all
+    /// along the next `lookAhead` of its `route`, or nil when none does.
+    private static func corner(toFilm robot: HomePoint, along route: [HomePoint], in room: HomeRoom,
+                               of plan: FloorPlan) -> HomePoint? {
+        guard let ahead = wayAhead(of: robot, along: route, in: room, of: plan) else { return nil }
+        return CameraScene.farthestCornerSeeing(robot, goingOnTo: ahead, in: room, of: plan)
+    }
+
+    /// The points a robot at `robot` passes in the next `lookAhead` along
+    /// `route`, close together and each of the route's own among them, or nil
+    /// when the route is over sooner or leads out of `room`.
+    private static func wayAhead(of robot: HomePoint, along route: [HomePoint], in room: HomeRoom,
+                                 of plan: FloorPlan) -> [HomePoint]? {
+        var points: [HomePoint] = []
+        var from = robot
+        var left = lookAhead * HomeWorld.driveSpeed
+        for stop in route where left > 0 {
+            let leg = stop - from
+            let length = leg.length
+            guard length > 0 else { continue }
+            let driven = min(length, left)
+            let looks = Int((driven / lookSpacing).rounded(.up))
+            for look in 1...looks {
+                let point = from + leg * (driven / length * Double(look) / Double(looks))
+                guard plan.room(containing: point)?.kind == room.kind else { return nil }
+                points.append(point)
+            }
+            left -= driven
+            from = stop
+        }
+        return left > 0 ? nil : points
     }
 
     /// Where the camera is for the shot now showing, with the robot at `robot`
