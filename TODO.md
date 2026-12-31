@@ -1047,7 +1047,7 @@
   - Completed: 2026-12-31
   <!-- id: 026337fe-e5c5-4d7e-bd0b-040e17bc12bb -->
 
-- [ ] **[MEDIUM]** Let home and auto clean work while his thumb is on the stick
+- [x] **[MEDIUM]** Let home and auto clean work while his thumb is on the stick
   - Type: bug
   - Description: In the Camera view, pressing home or auto clean while the other thumb still holds the stick does nothing that lasts: home plays its two notes and auto clean turns teal, but the thumb's next tiny movement calls `StickHold.hold`, which calls `world.turn`, and that ends the trip or auto clean at once. Pause and the mini map already let go of the stick first. These two buttons don't.
   - Behavior:
@@ -1060,6 +1060,7 @@
   - Out of scope: how the stick, the buttons and the Map look, the sounds, and how the robot drives.
   - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-31
   <!-- id: fc0f2831-5a2a-49cf-b450-df1d4fcd9e39 -->
 
 - [ ] **[MEDIUM]** Leave no sticky wheel print hidden under the charging pad

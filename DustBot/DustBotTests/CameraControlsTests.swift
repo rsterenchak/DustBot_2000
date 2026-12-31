@@ -440,6 +440,112 @@ struct StickHoldTests {
         for _ in 0..<(60 * 40) where !world.isDocked { world.tick(dt: frame) }
         #expect(world.isDocked)
     }
+
+    // MARK: - Giving way to a button
+
+    @Test func aThumbLeftOnTheStickDoesNotEndTheTripHome() {
+        let world = cleaning()
+        let stick = StickHold()
+        let pause = CleanPause()
+        stick.hold(at: right, in: world, pause: pause)
+        stick.giveWay(in: world)
+        #expect(!stick.isHeld)
+        #expect(stick.knob == .zero)
+        #expect(!world.isSteering)
+        #expect(world.pressHome())
+
+        // The thumb stirs on every frame of the way.
+        for _ in 0..<(60 * 40) where world.isOnTripHome {
+            stick.hold(at: right, in: world, pause: pause)
+            world.tick(dt: frame)
+        }
+        #expect(world.isParked)
+        #expect(!stick.isHeld)
+        #expect(stick.knob == .zero)
+    }
+
+    @Test func aThumbLeftOnTheStickDoesNotEndAutoCleanUntilItTouchesAnew() {
+        let world = cleaning()
+        let stick = StickHold()
+        let pause = CleanPause()
+        stick.hold(at: right, in: world, pause: pause)
+        stick.giveWay(in: world)
+        world.setAutoCleaning(true)
+        for _ in 0..<60 {
+            stick.hold(at: right, in: world, pause: pause)
+            world.tick(dt: frame)
+        }
+        #expect(world.isAutoCleaning)
+        #expect(!world.isSteering)
+        #expect(!stick.isHeld)
+        #expect(stick.knob == .zero)
+
+        // Lifting the thumb leaves auto clean be; a new touch ends it.
+        stick.endTouch(in: world)
+        #expect(world.isAutoCleaning)
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(!world.isAutoCleaning)
+        #expect(world.isSteering)
+        #expect(stick.isHeld)
+        #expect(stick.knob == right)
+    }
+
+    @Test func aPauseDoesNotGiveTheOldTouchItsSteeringBack() {
+        let world = cleaning()
+        let stick = StickHold()
+        let pause = CleanPause()
+        stick.hold(at: right, in: world, pause: pause)
+        stick.giveWay(in: world)
+        #expect(world.pressHome())
+
+        #expect(pause.pause(world))
+        stick.release(in: world)
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(pause.end())
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(world.isOnTripHome)
+        #expect(!world.isSteering)
+        #expect(!stick.isHeld)
+
+        stick.endTouch(in: world)
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(!world.isOnTripHome)
+        #expect(world.isSteering)
+    }
+
+    /// A thumb that came down during a pause has steered nothing yet, but it is
+    /// on the stick all the same.
+    @Test func aThumbPutDownWhilePausedGivesWayToo() {
+        let world = cleaning()
+        let stick = StickHold()
+        let pause = CleanPause()
+        #expect(pause.pause(world))
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(pause.end())
+        stick.giveWay(in: world)
+        #expect(world.pressHome())
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(world.isOnTripHome)
+        #expect(!world.isSteering)
+    }
+
+    @Test func givingWayWithNoTouchDownChangesNothingForTheNextHold() {
+        let world = cleaning()
+        let stick = StickHold()
+        let pause = CleanPause()
+        stick.giveWay(in: world)
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(stick.isHeld)
+        #expect(world.isSteering)
+
+        // Nor after a touch that has come and gone.
+        stick.endTouch(in: world)
+        stick.giveWay(in: world)
+        stick.hold(at: right, in: world, pause: pause)
+        #expect(stick.isHeld)
+        #expect(stick.knob == right)
+        #expect(world.turnAmount == 1)
+    }
 }
 
 /// The bumper along the bottom of the Camera view and the dust bin's window.

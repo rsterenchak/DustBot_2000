@@ -92,28 +92,56 @@ final class CleanPause {
 /// cancels it, and opening the Map takes the stick away from under it. Each of
 /// those must release the stick, or the robot goes on turning with no finger
 /// there. Releasing twice does no harm, so every one of them simply does it.
+///
+/// The home and auto clean buttons take the robot over from a thumb still on
+/// the stick. That touch has given way: it steers nothing more until it ends,
+/// or its next tiny movement would undo the press.
 @Observable
 final class StickHold {
     /// Where the knob sits from the ring's centre.
     private(set) var knob: CGSize = .zero
     /// Whether a finger is holding the knob.
     private(set) var isHeld = false
+    /// Whether a touch is on the stick, steering or not. It outlasts a pause
+    /// and a release: only the end of the touch clears it.
+    private var isTouchDown = false
+    /// Whether the touch on the stick has given way to a button.
+    private var hasGivenWay = false
 
     /// A finger is at `touch` from the ring's centre: the knob goes toward it
-    /// and the robot turns that way. Does nothing while the clean is paused.
+    /// and the robot turns that way. Does nothing while the clean is paused,
+    /// or once this touch has given way to a button.
     func hold(at touch: CGSize, in world: HomeWorld, pause: CleanPause) {
-        guard !pause.isPaused else { return }
+        isTouchDown = true
+        guard !hasGivenWay, !pause.isPaused else { return }
         isHeld = true
         knob = ThumbStick.knobOffset(for: touch)
         world.turn(ThumbStick.turn(for: knob))
     }
 
-    /// The touch is over, however it ended: the knob goes back to the middle
-    /// and the robot drives straight on.
+    /// Lets go of the stick: the knob goes back to the middle and the robot
+    /// drives straight on. The touch itself may still be down, as in a pause.
     func release(in world: HomeWorld) {
         isHeld = false
         knob = .zero
         world.letGo()
+    }
+
+    /// The touch is over, however it ended: the stick is released, and the
+    /// next touch steers whether or not this one had given way.
+    func endTouch(in world: HomeWorld) {
+        isTouchDown = false
+        hasGivenWay = false
+        release(in: world)
+    }
+
+    /// A button is taking the robot over: a touch on the stick lets go of it
+    /// and steers nothing more until it ends. With no touch there it does
+    /// nothing.
+    func giveWay(in world: HomeWorld) {
+        guard isTouchDown else { return }
+        hasGivenWay = true
+        release(in: world)
     }
 
     /// Opens the Map with `showMap`, letting go of the stick first.
@@ -180,6 +208,8 @@ struct CleanButtonsLayout: Equatable {
 struct CleanButtons<Home: View>: View {
     let world: HomeWorld
     let layout: CleanButtonsLayout
+    /// Called as the auto clean button is pressed, before the press counts.
+    var beforeAutoClean: () -> Void = {}
     let onPause: () -> Void
     @ViewBuilder let home: Home
 
@@ -201,7 +231,7 @@ struct CleanButtons<Home: View>: View {
             if let autoFrame = layout.autoFrame {
                 ZStack {
                     if world.isAutoButtonShowing {
-                        AutoCleanButton(world: world).transition(.opacity)
+                        AutoCleanButton(world: world, beforePress: beforeAutoClean).transition(.opacity)
                     }
                 }
                 .frame(width: autoFrame.width, height: autoFrame.height)
@@ -240,11 +270,13 @@ struct CleanButtons<Home: View>: View {
 /// only.
 private struct AutoCleanButton: View {
     let world: HomeWorld
+    let beforePress: () -> Void
 
     var body: some View {
         let isOn = world.isAutoCleaning
         let diameter = CleanButtonsLayout.autoDiameter
         Button {
+            beforePress()
             world.setAutoCleaning(!isOn)
         } label: {
             Image(systemName: "play.fill")
@@ -387,7 +419,8 @@ struct CameraControls: View {
 
             VStack(alignment: .leading) {
                 HStack(alignment: .top) {
-                    CleanButtons(world: world, layout: .camera, onPause: onPause) { homeButton }
+                    CleanButtons(world: world, layout: .camera, beforeAutoClean: { stick.giveWay(in: world) },
+                                 onPause: onPause) { homeButton }
                     Spacer()
                     MiniMap(world: world) { stick.openMap(in: world, showMap: onShowMap) }
                 }
@@ -401,6 +434,7 @@ struct CameraControls: View {
 
     private var homeButton: some View {
         Button {
+            stick.giveWay(in: world)
             HomeButton.press(in: world)
         } label: {
             Image(systemName: "house")
@@ -533,7 +567,8 @@ enum MessPulse {
 /// knob toward the finger and turns the robot; letting go springs the knob
 /// back and the robot drives straight on, and so does a touch that is cancelled
 /// or a stick that leaves the screen. While the clean is paused the knob rests
-/// in the middle and a thumb still on it steers nothing.
+/// in the middle and a thumb still on it steers nothing, and after a press of
+/// the home or auto clean button it does so until it is lifted.
 private struct ThumbStickControl: View {
     let world: HomeWorld
     let pause: CleanPause
@@ -572,15 +607,15 @@ private struct ThumbStickControl: View {
                     let touch = CGSize(width: drag.location.x - ring / 2, height: drag.location.y - ring / 2)
                     stick.hold(at: touch, in: world, pause: pause)
                 }
-                .onEnded { _ in stick.release(in: world) }
+                .onEnded { _ in stick.endTouch(in: world) }
         )
         .onChange(of: isTouched) { _, touched in
-            if !touched { stick.release(in: world) }
+            if !touched { stick.endTouch(in: world) }
         }
         .onChange(of: pause.isPaused) { _, paused in
             if paused { stick.release(in: world) }
         }
-        .onDisappear { stick.release(in: world) }
+        .onDisappear { stick.endTouch(in: world) }
         .accessibilityElement()
         .accessibilityLabel("Steering stick")
     }
