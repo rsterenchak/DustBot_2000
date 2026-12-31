@@ -937,7 +937,7 @@
   - Completed: 2026-12-30
   <!-- id: 11fb306e-ba78-4b63-8000-69982eb73cf6 -->
 
-- [ ] **[MEDIUM]** Fix the car and the tyre stacks hiding the robot from the corner camera in auto clean
+- [x] **[MEDIUM]** Fix the car and the tyre stacks hiding the robot from the corner camera in auto clean — Completed: 2026-12-30 (PR #81)
   - Type: bug
   - Description: In the garage, auto clean's film loses the robot for a second or two when the car or a stack of tyres stands between it and the camera. The follow camera should not be the cause: `followBack` keeps the whole way from the robot back to it clear of furniture. The corner shot can be: `farthestCorner` picks its spot without looking at what stands between, and a car 110 high hides a robot behind it from a camera 230 up. The aisles already leave the corner shot out for this reason (`hasCornerShot`). Take a corner shot only while the robot can be seen from that corner, and cut to a fresh follow shot when it drives out of sight.
   - Behavior:
