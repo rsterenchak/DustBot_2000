@@ -1030,7 +1030,7 @@
   - Completed: 2026-12-30
   <!-- id: 00ac7a44-0f42-4d21-b8ec-28e8707e47d1 -->
 
-- [ ] **[MEDIUM]** Stop auto clean's film flicking to a corner and straight back
+- [x] **[MEDIUM]** Stop auto clean's film flicking to a corner and straight back
   - Type: bug
   - Description: In a whole auto clean of the garage in the simulator, three of the five corner shots lasted under a second: the robot drove behind furniture or out of the room right after the cut, so the film flicked to the corner and straight back. `AutoCleanFilm` in `CameraScene.swift` looks only at where the robot is when it cuts to a corner. The robot's way is known by then: `HomeWorld.plannedRoute` holds the points it is still to pass, at `HomeWorld.driveSpeed`. So cut to a corner only when it will also see the robot for the next moments.
   - Behavior:
@@ -1044,4 +1044,5 @@
   - Out of scope: the length of the follow, corner and eye shots, how long the robot may be hidden before the film cuts away, where the corners are, the follow camera, the robot's routes, and the mini map.
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-31
   <!-- id: 026337fe-e5c5-4d7e-bd0b-040e17bc12bb -->

@@ -52,6 +52,7 @@ struct CameraView: View {
         let trail = world.trailHome
         let autoCleanTime = world.timeAutoCleaning
         let isOnTripHome = world.isOnTripHome
+        let route = world.plannedRoute
         let still = reduceMotion
 
         // Every frame, so a swing carries on even while the heading holds still.
@@ -68,11 +69,13 @@ struct CameraView: View {
                     content.add(stage.build(plan: world.plan, model: model, colour: colour))
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
                                  wetPatches: wetPatches, parcel: parcel, dockGlow: dockGlow, trail: trail,
-                                 autoCleanTime: autoCleanTime, isOnTripHome: isOnTripHome, reduceMotion: still)
+                                 autoCleanTime: autoCleanTime, isOnTripHome: isOnTripHome, route: route,
+                                 reduceMotion: still)
                 } update: { _ in
                     stage.update(robot: robot, heading: heading, at: time, aspect: aspect, messes: messes, flights: flights,
                                  wetPatches: wetPatches, parcel: parcel, dockGlow: dockGlow, trail: trail,
-                                 autoCleanTime: autoCleanTime, isOnTripHome: isOnTripHome, reduceMotion: still)
+                                 autoCleanTime: autoCleanTime, isOnTripHome: isOnTripHome, route: route,
+                                 reduceMotion: still)
                 }
             }
         }
@@ -188,7 +191,8 @@ private final class CameraStage {
 
     /// Puts the camera where the robot is now, or where the film of auto clean
     /// has it once that has been running for `autoCleanTime`, nil while it is
-    /// off. Turns the view and the robot's body toward the robot's heading and
+    /// off. `route` is the points the robot is still to pass, which the film
+    /// looks along. Turns the view and the robot's body toward the robot's heading and
     /// glides the view for the time since the last frame, puts the robot's body in the picture unless
     /// the view is from its eye or still inside a tall body, sets the width of
     /// view for the screen's shape, lays any of `messes` not on the floor yet, moves
@@ -199,9 +203,10 @@ private final class CameraStage {
     /// a dot on the floor at each point of `trail`.
     func update(robot: HomePoint, heading: Double, at time: Date, aspect: Double, messes: [Mess],
                 flights: [PickUpFlight], wetPatches: [WetPatch], parcel: ParcelShown, dockGlow strength: Double?,
-                trail: [HomePoint], autoCleanTime: TimeInterval?, isOnTripHome: Bool, reduceMotion: Bool) {
+                trail: [HomePoint], autoCleanTime: TimeInterval?, isOnTripHome: Bool, route: [HomePoint],
+                reduceMotion: Bool) {
         let elapsed = lastFrame.map { time.timeIntervalSince($0) } ?? 0
-        film.advance(to: autoCleanTime, robot: robot, isOnTripHome: isOnTripHome, elapsed: elapsed,
+        film.advance(to: autoCleanTime, robot: robot, route: route, isOnTripHome: isOnTripHome, elapsed: elapsed,
                      reduceMotion: reduceMotion, in: plan)
         var motion = self.motion ?? EasedMotion(heading: heading)
         motion.advance(robot: robot, heading: heading, isAutoCleaning: autoCleanTime != nil,
