@@ -1453,11 +1453,12 @@ enum CameraScene {
     /// floor or a mess.
     static let trailDotStrength = 0.35
 
-    /// The dot of the trail home at `point`: a flat teal disc lying on the
-    /// floor, just above the dock's glow so the two never fight.
+    /// The dot of the trail home at `point`: a flat teal disc lying just over
+    /// the floor, above the dock's glow, the living room's rug and a wet patch
+    /// on that rug, so it never fights with any of them.
     static func trailDot(at point: HomePoint) -> SceneSolid {
         solid(.trailDot, .cylinder, point, width: trailDotDiameter, depth: trailDotDiameter,
-              from: 0.4, to: 0.6, Colours.glow)
+              from: 0.97, to: 1, Colours.glow)
     }
 
     /// The middle of the wall behind the dock, which every size in `DockShape`

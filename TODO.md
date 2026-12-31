@@ -1078,7 +1078,7 @@
   - Completed: 2026-12-31
   <!-- id: 54493800-ea9c-46ca-a124-8cc55e2b7e96 -->
 
-- [ ] **[LOW]** Show the trail home's dots on the living room rug
+- [x] **[LOW]** Show the trail home's dots on the living room rug
   - Type: bug
   - Description: The teal dots that lead home lie from 0.4 to 0.6 above the floor, and the top of the living room's rug is at exactly 0.6. So where the trail crosses the rug, its dots share the rug's surface and flicker or can't be seen. `trailDot(at:)` in `CameraScene.swift` was measured against the dock's glow only. The wet shine already allows for the rug.
   - Behavior:
@@ -1089,4 +1089,5 @@
   - Out of scope: where the trail goes and when it shows, the rug, the wet shine and the dock's glow.
   - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-31
   <!-- id: e8c293dc-39b1-417a-8b89-b0595cdf825d -->
