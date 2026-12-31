@@ -1010,6 +1010,21 @@ struct WaitingParcelSceneTests {
         #expect(dot.colour == SceneColour(hex: Palette.accentTealHex))
         #expect(CameraScene.trailDotStrength == 0.35)
     }
+
+    @Test func aTrailDotShowsOnTopOfTheRugAndOfAWetPatchOnIt() throws {
+        let plan = FloorPlan.standard
+        let rug = try #require(CameraScene.solids(for: plan).first { $0.kind == .rug })
+        let spot = rug.centre.onMap
+        let dot = CameraScene.trailDot(at: spot)
+        #expect(dot.bottom > rug.top)
+        #expect(dot.bottom >= 0.8)
+        // Neighbouring wet patches lie at two heights, and the dot clears both.
+        let patches = (0...1).map { WetPatch(id: $0, position: spot, heading: 0.4) }
+        for shine in CameraScene.wetShines(for: patches, in: plan) {
+            #expect(shine.bottom > rug.top)
+            #expect(dot.bottom > shine.top)
+        }
+    }
 }
 
 /// The robot's own body, seen from behind while auto clean drives.
