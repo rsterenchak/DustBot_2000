@@ -2292,8 +2292,11 @@ final class HomeWorld {
     }
 
     /// Leaves a wheel print at `position`, facing as the robot does, unless
-    /// the spill it comes from has given all it can.
+    /// the spill it comes from has given all it can. None is laid where the
+    /// parked robot stands: it would lie hidden under the charging pad and
+    /// behind the robot as it drives off, and the clean could not be finished.
     private func layPrint(at position: HomePoint, from spillID: Int) {
+        guard position.distance(to: plan.dockPosition) > Self.robotRadius else { return }
         let count = printCounts[spillID, default: 0]
         guard count < Self.maxPrintsPerSpill else { return }
         printCounts[spillID] = count + 1
