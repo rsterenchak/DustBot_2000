@@ -2323,6 +2323,79 @@ struct CarBayTests {
         }
     }
 
+    /// Whether `spot` is where the parked robot stands, under the charging pad.
+    private func isUnderThePad(_ spot: HomePoint) -> Bool {
+        spot.distance(to: plan.dockPosition) <= HomeWorld.robotRadius
+    }
+
+    private func printSpots(in world: HomeWorld) -> [HomePoint] {
+        world.messes.compactMap { if case .wheelPrint = $0.kind { $0.position } else { nil } }
+    }
+
+    /// Drives a robot with no mop across the oil's lower edge, the way
+    /// `heading` points, and presses home `wait` frames after it has left the
+    /// oil. Returns the world with the robot parked, and every spot on the way
+    /// where its sticky wheels were due to lay a print.
+    private func tripHomeFromTheOil(heading: Double, wait: Int) -> (world: HomeWorld, due: [HomePoint]) {
+        let world = HomeWorld(plan: plan, mops: false)
+        world.place(at: oil.centre + HomePoint(angle: heading) * -40 + HomePoint(x: 0, y: 22), heading: heading)
+        var due: [HomePoint] = []
+        // How far the robot has driven since it was last in the oil.
+        var travelled: Double?
+        func tick() {
+            let before = world.robotPosition
+            world.tick(dt: frame)
+            if world.messes.contains(where: { $0.kind == .spill(radius: oil.radius) }),
+               world.robotPosition.distance(to: oil.centre) <= oil.radius {
+                travelled = 0
+            } else if let start = travelled {
+                let moved = world.robotPosition.distance(to: before)
+                let next = ((start / HomeWorld.printSpacing).rounded(.down) + 1) * HomeWorld.printSpacing
+                if next <= start + moved, next <= HomeWorld.stickyDistance {
+                    due.append(before + (world.robotPosition - before) * ((next - start) / moved))
+                }
+                travelled = start + moved
+            }
+        }
+        for _ in 0..<600 where travelled == nil || travelled == 0 { tick() }
+        for _ in 0..<wait { tick() }
+        world.pressHome()
+        for _ in 0..<(60 * 60) where !world.isDocked { tick() }
+        return (world, due)
+    }
+
+    @Test func aTripHomeStraightFromTheOilLeavesNoPrintUnderThePad() {
+        for heading in [0, Double.pi] {
+            var dueUnderThePad = 0
+            // Up to a second and a half after leaving the oil.
+            for wait in stride(from: 0, through: 90, by: 3) {
+                let (world, due) = tripHomeFromTheOil(heading: heading, wait: wait)
+                #expect(world.isParked)
+                #expect(!printSpots(in: world).contains(where: isUnderThePad), "a print under the pad after \(wait) frames")
+                // Every print due anywhere else was laid, and only those count.
+                #expect(world.printsLaidCount == due.filter { !isUnderThePad($0) }.count, "after \(wait) frames")
+                dueUnderThePad += due.filter(isUnderThePad).count
+            }
+            #expect(dueUnderThePad > 0, "no trip had a print due under the pad")
+        }
+    }
+
+    @Test func aCleanCanBeFinishedAfterATripHomeWithAPrintDueUnderThePad() {
+        let (world, due) = tripHomeFromTheOil(heading: .pi, wait: 0)
+        #expect(due.contains(where: isUnderThePad))
+        #expect(world.isParked)
+        world.driveOff()
+        // To everything the player can see, one after the other.
+        for _ in 0..<60 {
+            guard let mess = world.messes.first(where: { !isUnderThePad($0.position) }) else { break }
+            #expect(world.go(to: mess.position))
+            for _ in 0..<(60 * 60) where world.messes.contains(mess) { world.tick(dt: frame) }
+        }
+        #expect(world.isAllClean, "\(world.messes.count) left")
+        runUntilDocked(world)
+        #expect(world.isDocked && !world.isParked)
+    }
+
     @Test func everyScatterKeepsTenCrumbsInTheCarBayWhereTheRobotCanGetThem() {
         let world = HomeWorld(plan: plan)
         for seed in UInt64(0)..<50 {

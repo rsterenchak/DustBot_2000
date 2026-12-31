@@ -1063,7 +1063,7 @@
   - Completed: 2026-12-31
   <!-- id: fc0f2831-5a2a-49cf-b450-df1d4fcd9e39 -->
 
-- [ ] **[MEDIUM]** Leave no sticky wheel print hidden under the charging pad
+- [x] **[MEDIUM]** Leave no sticky wheel print hidden under the charging pad
   - Type: bug
   - Description: A robot with no mop that is sent home right after driving through the garage's oil still has sticky wheels as it backs onto its dock, and can lay its last print there. The print lies under the charging pad, in the Camera view and on both maps, and behind the robot as it drives off, so nothing picks it up. The room then looks spotless but the clean is not over: no tune, no trip home, and the home button doesn't glow. In a copy of the driving rules, 212 of 600 such trips left one. `layPrint` in `HomeWorld.swift` puts a print wherever the robot is.
   - Behavior:
@@ -1075,6 +1075,7 @@
   - Out of scope: how long wheels stay sticky, how many prints a spill gives, how the robot parks, and how the pad and the prints look.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Unattended: yes
+  - Completed: 2026-12-31
   <!-- id: 54493800-ea9c-46ca-a124-8cc55e2b7e96 -->
 
 - [ ] **[LOW]** Show the trail home's dots on the living room rug
