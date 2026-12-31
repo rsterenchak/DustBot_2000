@@ -1046,3 +1046,18 @@
   - Unattended: yes
   - Completed: 2026-12-31
   <!-- id: 026337fe-e5c5-4d7e-bd0b-040e17bc12bb -->
+
+- [ ] **[MEDIUM]** Let home and auto clean work while his thumb is on the stick
+  - Type: bug
+  - Description: In the Camera view, pressing home or auto clean while the other thumb still holds the stick does nothing that lasts: home plays its two notes and auto clean turns teal, but the thumb's next tiny movement calls `StickHold.hold`, which calls `world.turn`, and that ends the trip or auto clean at once. Pause and the mini map already let go of the stick first. These two buttons don't.
+  - Behavior:
+    1. When home or auto clean is pressed with a thumb on the stick, the knob goes back to the middle, the press does what it says, and that same touch steers nothing more.
+    2. The stick steers again as soon as the thumb is lifted and touches it anew, which then ends the trip or auto clean as it does today.
+    3. Pausing and carrying on in between doesn't give the old touch its steering back.
+    4. With no thumb on the stick both buttons work as now, and so do pause, the mini map, and catching the last mess while steering, where the thumb keeps the stick.
+  - Implementation notes: in `CameraControls.swift`, `StickHold` remembers that a touch is down from the first `hold`, also while paused, until the touch ends. A new `giveWay(in:)` releases the stick and makes `hold` do nothing until then. Split the end of the touch (`onEnded`, the `isTouched` reset, `onDisappear`) from the release that pause causes, so only the first clears it. Call `giveWay` before `HomeButton.press` and before `setAutoCleaning`, the second through a new `CleanButtons` argument that does nothing by default, so `MapView.swift` needs no change. Do not decide it from `world.isSteering`, which catching the last mess also clears.
+  - Tests: in `CameraControlsTests.swift`: hold, give way, press home, hold again, and the robot is still on its trip; the same for auto clean; after the touch ends a hold steers again and ends auto clean; a pause and carry on in between keeps the old touch out; giving way with no touch down changes nothing for the next hold. The existing `StickHoldTests` pass unchanged. Do not render the app during the run. Say in the PR what to try on a phone: hold the stick with one thumb, press home and then auto clean with the other hand, and keep the thumb down.
+  - Out of scope: how the stick, the buttons and the Map look, the sounds, and how the robot drives.
+  - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
+  - Unattended: yes
+  <!-- id: fc0f2831-5a2a-49cf-b450-df1d4fcd9e39 -->
