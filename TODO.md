@@ -1029,3 +1029,19 @@
   - Unattended: yes
   - Completed: 2026-12-30
   <!-- id: 00ac7a44-0f42-4d21-b8ec-28e8707e47d1 -->
+
+- [ ] **[MEDIUM]** Stop auto clean's film flicking to a corner and straight back
+  - Type: bug
+  - Description: In a whole auto clean of the garage in the simulator, three of the five corner shots lasted under a second: the robot drove behind furniture or out of the room right after the cut, so the film flicked to the corner and straight back. `AutoCleanFilm` in `CameraScene.swift` looks only at where the robot is when it cuts to a corner. The robot's way is known by then: `HomeWorld.plannedRoute` holds the points it is still to pass, at `HomeWorld.driveSpeed`. So cut to a corner only when it will also see the robot for the next moments.
+  - Behavior:
+    1. `AutoCleanFilm.advance` takes the robot's planned route as a new argument with a default of nil, and `CameraView.swift` passes `world.plannedRoute`. With nil, everything works as it does today.
+    2. With a route, the film cuts to a corner only if, from that corner, the robot is in sight now and at every point it will pass in the next 1.5 seconds along the route, and all of those points are in the same room. Of the corners that pass, it takes the farthest from the robot. A route with less than 1.5 seconds of driving left counts as not passing, because where the robot goes after it is not known yet.
+    3. When no corner passes at the end of a follow shot, but one sees the robot where it is, the follow shot goes on and the film looks again each frame, for up to 4 more seconds. It cuts as soon as a corner passes. After those 4 seconds it goes on to the eye shot.
+    4. When no corner sees the robot at all, and in the aisles, it goes on to the eye shot at once, as today.
+    5. What ends a corner shot stays as it is: its 5 seconds, the robot out of sight for half a second, the robot leaving the room, the trip home, and auto clean ending.
+  - Implementation notes: give the 1.5 and the 4 seconds each one named constant in `AutoCleanFilm`. Work the route's points out in steps of no more than 8 points of floor, starting from the robot. Keep it cheap: nothing is looked ahead outside the end of a follow shot. `HomeWorld.swift` needs no change.
+  - Tests: in `CameraSceneTests.swift`: a robot in sight whose route leads behind the car within 1.5 seconds gets no cut to that corner; one whose route keeps it in sight does; a route that ends within 1.5 seconds makes the follow shot go on, and a longer one a second later brings the cut; after 4 more seconds without a corner the eye shot comes; a route out of the room gets no cut. In a whole auto clean of each place, with the route passed on each frame, every corner shot lasts at least 1.4 seconds, but for one whose route changed after the cut, which the test may skip. If a place then gets no corner shot at all, shorten the look ahead for every place, in steps, to no less than 1 second, and make the whole-clean test 0.1 seconds less than that; if a place still gets none, leave it so and say it in the pull request. Every existing test passes unchanged, because none of them passes a route. In the pull request, give a table of how many corner shots a whole clean of each place gets and how long each lasts, with the route and without it. Do not render the app during the run.
+  - Out of scope: the length of the follow, corner and eye shots, how long the robot may be hidden before the film cuts away, where the corners are, the follow camera, the robot's routes, and the mini map.
+  - File: `DustBot/DustBot/CameraScene.swift`, `DustBot/DustBot/CameraView.swift`, `DustBot/DustBotTests/CameraSceneTests.swift`
+  - Unattended: yes
+  <!-- id: 026337fe-e5c5-4d7e-bd0b-040e17bc12bb -->
