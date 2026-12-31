@@ -1061,3 +1061,17 @@
   - File: `DustBot/DustBot/CameraControls.swift`, `DustBot/DustBotTests/CameraControlsTests.swift`
   - Unattended: yes
   <!-- id: fc0f2831-5a2a-49cf-b450-df1d4fcd9e39 -->
+
+- [ ] **[MEDIUM]** Leave no sticky wheel print hidden under the charging pad
+  - Type: bug
+  - Description: A robot with no mop that is sent home right after driving through the garage's oil still has sticky wheels as it backs onto its dock, and can lay its last print there. The print lies under the charging pad, in the Camera view and on both maps, and behind the robot as it drives off, so nothing picks it up. The room then looks spotless but the clean is not over: no tune, no trip home, and the home button doesn't glow. In a copy of the driving rules, 212 of 600 such trips left one. `layPrint` in `HomeWorld.swift` puts a print wherever the robot is.
+  - Behavior:
+    1. No print is laid with its middle within `robotRadius` of the dock, where the parked robot stands. A print left out there doesn't count toward what a spill can give.
+    2. Every other print is laid as now, in the same places.
+    3. After such a trip home, driving off and catching everything else ends the clean.
+  - Implementation notes: one guard at the start of `layPrint`, before anything is counted. A print farther out than that is caught by the mouth as the robot backs in.
+  - Tests: in `HomeWorldTests.swift`, in the garage with its car bay and with `mops: false`: cross the oil, press home after waits from 0 to 1.5 seconds in small steps, run until parked, and find no wheel print within `robotRadius` of the dock; for one such trip that would have left a print, the clean can then be finished. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: how long wheels stay sticky, how many prints a spill gives, how the robot parks, and how the pad and the prints look.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Unattended: yes
+  <!-- id: 54493800-ea9c-46ca-a124-8cc55e2b7e96 -->
