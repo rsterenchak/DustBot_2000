@@ -253,13 +253,15 @@ struct BuildBenchView: View {
             .shadow(color: .black.opacity(isHeld ? 0.3 : 0), radius: 8, y: 12)
             .offset(isHeld ? dragOffset : .zero)
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isHeld)
-            .modifier(PartDrag(
-                space: Self.space,
-                onMove: { drag(part, by: $0) },
-                onLetGo: { letGo(of: part, at: $0, layout: layout) }
-            ))
         }
         .frame(width: width, height: height)
+        // The whole tile takes the touch, and only the drawing on it moves.
+        .contentShape(Rectangle())
+        .modifier(PartDrag(
+            space: Self.space,
+            onMove: { drag(part, by: $0) },
+            onLetGo: { letGo(of: part, middle: $0, finger: $1, layout: layout) }
+        ))
         .accessibilityElement()
         .accessibilityLabel(part.kind.spokenName)
     }
@@ -275,12 +277,12 @@ struct BuildBenchView: View {
         dragOffset = translation
     }
 
-    /// The drag on `part` is over, with the finger last at `location` on screen.
-    /// Does nothing unless that part is the one held, so a part already let go
-    /// of is never dropped twice.
-    private func letGo(of part: BuildBench.LoosePart, at location: CGPoint, layout: BenchLayout) {
+    /// The drag on `part` is over, with the part's middle last at `middle` on
+    /// screen and the finger at `finger`. Does nothing unless that part is the
+    /// one held, so a part already let go of is never dropped twice.
+    private func letGo(of part: BuildBench.LoosePart, middle: CGPoint, finger: CGPoint, layout: BenchLayout) {
         guard heldID == part.id else { return }
-        switch bench.drop(part.id, at: layout.benchPoint(location)) {
+        switch bench.drop(part.id, middle: layout.benchPoint(middle), finger: layout.benchPoint(finger)) {
         case .snapped:
             audio.partSnapped(part.kind)
             heldID = nil
@@ -295,38 +297,53 @@ struct BuildBenchView: View {
     }
 }
 
-/// The drag on one tray part, which ends in `onLetGo` however the touch ends:
-/// lifted, or cancelled by a second finger or by the system.
+/// The drag on one tray part's tile, which ends in `onLetGo` however the touch
+/// ends: lifted, or cancelled by a second finger or by the system.
 ///
 /// Every part has its own, so a finger leaving one part says nothing about
 /// another that is held.
 private struct PartDrag: ViewModifier {
     let space: String
-    /// How far the finger has moved since it touched the part.
+    /// How far the finger has moved since it touched the tile.
     let onMove: (CGSize) -> Void
-    /// Where the finger last was. A lift can call this twice.
-    let onLetGo: (CGPoint) -> Void
+    /// Where the part's middle and the finger last were. A lift can call this
+    /// twice.
+    let onLetGo: (_ middle: CGPoint, _ finger: CGPoint) -> Void
 
-    /// Whether a touch is on the part. SwiftUI puts this back when the touch is
+    /// Whether a touch is on the tile. SwiftUI puts this back when the touch is
     /// cancelled as well as when it is lifted; `onEnded` is only called for a
     /// lift.
     @GestureState private var isTouched = false
     @State private var lastLocation: CGPoint = .zero
+    @State private var lastTranslation: CGSize = .zero
+    /// The middle of the tile, where the part's middle is until it is moved.
+    @State private var tileMiddle: CGPoint = .zero
 
     func body(content: Content) -> some View {
         content
+            .onGeometryChange(for: CGPoint.self) { [space] tile in
+                let frame = tile.frame(in: .named(space))
+                return CGPoint(x: frame.midX, y: frame.midY)
+            } action: { middle in
+                tileMiddle = middle
+            }
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
                     .updating($isTouched) { _, touched, _ in touched = true }
                     .onChanged { value in
                         lastLocation = value.location
+                        lastTranslation = value.translation
                         onMove(value.translation)
                     }
-                    .onEnded { value in onLetGo(value.location) }
+                    .onEnded { value in letGo(at: value.location, movedBy: value.translation) }
             )
             .onChange(of: isTouched) { _, touched in
-                if !touched { onLetGo(lastLocation) }
+                if !touched { letGo(at: lastLocation, movedBy: lastTranslation) }
             }
+    }
+
+    private func letGo(at finger: CGPoint, movedBy translation: CGSize) {
+        onLetGo(CGPoint(x: tileMiddle.x + translation.width, y: tileMiddle.y + translation.height), finger)
     }
 }
 
