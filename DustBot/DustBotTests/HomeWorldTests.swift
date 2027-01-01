@@ -922,6 +922,54 @@ struct HomeWorldTests {
         #expect(world.speed == 0)
     }
 
+    // MARK: - The last leg of a route
+
+    /// Spots just past the corner of a piece of furniture, with every room
+    /// open, each touched with the robot in front of its dock.
+    @Test(arguments: [
+        (Place.warehouse, HomePoint(x: 26, y: 182)),
+        (.warehouse, HomePoint(x: 284, y: 386)),
+        (.garage, HomePoint(x: 80, y: 122)),
+        (.garage, HomePoint(x: 308, y: 416)),
+    ])
+    func aTouchJustPastAFurnitureCornerIsReachedWithoutShakingThere(place: Place, spot: HomePoint) {
+        let world = HomeWorld(plan: place.plan)
+        world.place(at: world.plan.dockApproach, heading: 0)
+        #expect(MapTouch.send(world, to: spot) == spot)
+
+        for _ in 0..<(60 * 30) where world.driving != .free { world.tick(dt: frame) }
+
+        #expect(world.driving == .free, "still on its way after 30 seconds")
+        #expect(world.robotPosition.distance(to: spot) <= HomeWorld.driveSpeed * frame + 0.01)
+    }
+
+    @Test(arguments: Place.allCases)
+    func theLastLegOfARouteCrossesNoFurniture(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        let start = world.plan.dockApproach
+        var checked = 0
+        for x in stride(from: 40.0, to: world.plan.size.x, by: 40) {
+            for y in stride(from: 24.0, to: world.plan.size.y, by: 24) {
+                let spot = HomePoint(x: x, y: y)
+                world.place(at: start, heading: 0)
+                guard !world.isBlocked(at: spot), world.go(to: spot) else { continue }
+                let stops = [start] + world.plannedRoute
+                #expect(isClearPath(world, from: stops[stops.count - 2], to: stops[stops.count - 1]),
+                        "the last leg to \(x), \(y) clips something")
+                checked += 1
+            }
+        }
+        #expect(checked > 50)
+    }
+
+    @Test(arguments: Place.allCases)
+    func aSpotInPlainSightIsDrivenToInOneStraightLine(place: Place) {
+        let world = HomeWorld(plan: place.plan)
+        world.place(at: world.plan.dockApproach, heading: 0)
+        let spot = world.plan.dockApproach + HomePoint(x: 3, y: 2)
+        #expect(world.route(to: spot) == [spot])
+    }
+
     // MARK: - The floor behind the kitchen table
 
     @Test func noGapAroundTheKitchenTableIsASqueezeForTheRobot() throws {

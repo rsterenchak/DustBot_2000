@@ -1108,7 +1108,7 @@
   - Unattended: yes
   <!-- id: 5b1823b1-26b5-4171-81a9-a0d51c3b6766 -->
 
-- [ ] **[MEDIUM]** Stop the robot shaking at a furniture corner for good
+- [x] **[MEDIUM]** Stop the robot shaking at a furniture corner for good
   - Type: bug
   - Description: Now and then the robot stops at the corner of a crate or a table and twitches about a point back and forth until someone touches a control, in auto clean too, where the clean then never ends. It is rare, about one auto clean in 2,000 in the warehouse, but repeatable for four places on the Map. `route(to:)` in `HomeWorld.swift` checks that the line to the last square of the floor grid is open, then swaps that square for the exact spot and never checks the new line. When it clips a corner, the robot bumps, turns away, plans the same line and bumps again.
   - Behavior:
@@ -1120,4 +1120,5 @@
   - Out of scope: how the robot chooses the next mess, its speed and turns, and touches on furniture.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Unattended: yes
+  - Completed: 2027-01-01
   <!-- id: 224866dd-c441-42cd-9f7e-133d411482bc -->
