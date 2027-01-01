@@ -1092,7 +1092,7 @@
   - Completed: 2026-12-31
   <!-- id: e8c293dc-39b1-417a-8b89-b0595cdf825d -->
 
-- [ ] **[HIGH]** Let him pick a part up anywhere on its tile, and let it snap where the part is
+- [x] **[HIGH]** Let him pick a part up anywhere on its tile, and let it snap where the part is
   - Type: bug
   - Description: On the Build bench only the drawing of a part can be dragged, not the grey tile around it. For long flat parts that is a thin strip: the nozzle's is about 91 by 21 points in a tile of 103 by 88, and 18 points high on a small iPhone. A finger just above or below it does nothing. And a drop is measured from the finger (`letGo` in `BuildBenchView.swift`), while the part hangs beside it by as much as he grabbed it off its middle. A wide part picked up by its end and laid exactly on its outline can be up to 57 bench units off by that measure, over the limit of 55, and floats back to the tray. In `docs/mockups/build-bench.html` the whole tile is the button.
   - Behavior:
@@ -1106,6 +1106,7 @@
   - PR: the view also makes sound, which the gate holds, so leave the pull request open. Say that it was not tried on a phone.
   - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/BuildBench.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
   - Unattended: yes
+  - Completed: 2027-01-01
   <!-- id: 5b1823b1-26b5-4171-81a9-a0d51c3b6766 -->
 
 - [x] **[MEDIUM]** Stop the robot shaking at a furniture corner for good
