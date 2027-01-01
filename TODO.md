@@ -1091,3 +1091,19 @@
   - Unattended: yes
   - Completed: 2026-12-31
   <!-- id: e8c293dc-39b1-417a-8b89-b0595cdf825d -->
+
+- [ ] **[HIGH]** Let him pick a part up anywhere on its tile, and let it snap where the part is
+  - Type: bug
+  - Description: On the Build bench only the drawing of a part can be dragged, not the grey tile around it. For long flat parts that is a thin strip: the nozzle's is about 91 by 21 points in a tile of 103 by 88, and 18 points high on a small iPhone. A finger just above or below it does nothing. And a drop is measured from the finger (`letGo` in `BuildBenchView.swift`), while the part hangs beside it by as much as he grabbed it off its middle. A wide part picked up by its end and laid exactly on its outline can be up to 57 bench units off by that measure, over the limit of 55, and floats back to the tray. In `docs/mockups/build-bench.html` the whole tile is the button.
+  - Behavior:
+    1. A touch anywhere on a part's tile picks it up. The tile stays in the tray and only the drawing moves, as now.
+    2. A part snaps when its own middle is within the limit of its outline's middle, wherever on the tile he took hold of it.
+    3. A drop that snaps today still does: when the part's middle fits no outline, the finger's place counts as before. For two outlines of one kind, the one nearest the part's middle is filled first.
+    4. A cancelled touch ends the same way as a lift, from where the part last was. Two fingers on two parts work as now.
+  - Implementation notes: put `PartDrag` on the whole cell with a rectangular content shape and keep the offset on the drawing. The part's middle is the cell's middle plus the finger's movement, both in `Self.space`. Put the choice between the two places in `BuildBench`, as a second `drop` that takes both, so it can be tested without a view. The gap between tiles stays dead.
+  - Tests: in `BuildBenchTests.swift`: a part taken by each corner of its tile and laid exactly on its outline snaps, for every part of all seven robots; a finger on the outline with the part beside it still snaps; both far off goes back; of two wheels the nearer outline is filled. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: the limit of 55, the size and place of the tiles and the mat, the hint, and the sounds.
+  - PR: the view also makes sound, which the gate holds, so leave the pull request open. Say that it was not tried on a phone.
+  - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/BuildBench.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
+  - Unattended: yes
+  <!-- id: 5b1823b1-26b5-4171-81a9-a0d51c3b6766 -->
