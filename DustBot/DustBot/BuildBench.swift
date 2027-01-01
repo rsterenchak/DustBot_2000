@@ -75,18 +75,31 @@ final class BuildBench {
         lastActivity = now
     }
 
-    /// The player has let go of a part at `point` on the bench.
-    ///
-    /// The part fits the nearest empty outline of the same kind within
-    /// `snapRadius`, so either wheel fits either wheel outline. Anywhere else,
-    /// including on an outline of another kind, it goes back to the tray.
+    /// The player has let go of a part at `point` on the bench, held by its
+    /// middle.
     @discardableResult
     func drop(_ partID: LoosePart.ID, at point: CGPoint, now: Date = .now) -> DropOutcome {
+        drop(partID, middle: point, finger: point, now: now)
+    }
+
+    /// The player has let go of a part whose middle is at `middle` on the
+    /// bench, with the finger that held it at `finger`.
+    ///
+    /// The part fits an empty outline of the same kind within `snapRadius` of
+    /// its middle, so either wheel fits either wheel outline. When there is
+    /// none, one within `snapRadius` of the finger will do. Of several, the
+    /// nearest to the part's middle is filled. Anywhere else, including on an
+    /// outline of another kind, the part goes back to the tray.
+    @discardableResult
+    func drop(_ partID: LoosePart.ID, middle: CGPoint, finger: CGPoint, now: Date = .now) -> DropOutcome {
         heldKind = nil
         hasStarted = true
         lastActivity = now
-        guard let index = tray.firstIndex(where: { $0.id == partID }),
-              let slot = nearestEmptySlot(of: tray[index].kind, to: point) else {
+        guard let index = tray.firstIndex(where: { $0.id == partID }) else { return .returned }
+        let kind = tray[index].kind
+        let underPart = emptySlots(of: kind, near: middle)
+        let inReach = underPart.isEmpty ? emptySlots(of: kind, near: finger) : underPart
+        guard let slot = inReach.min(by: { distance(from: $0, to: middle) < distance(from: $1, to: middle) }) else {
             return .returned
         }
         tray.remove(at: index)
@@ -106,17 +119,19 @@ final class BuildBench {
         return model.parts.indices.first { !filledSlots.contains($0) }
     }
 
-    private func nearestEmptySlot(of kind: PartKind, to point: CGPoint) -> Int? {
-        model.parts.indices
-            .filter { !filledSlots.contains($0) && model.parts[$0].kind == kind }
-            .map { (slot: $0, distance: distance(model.parts[$0].outlinePosition, point)) }
-            .filter { $0.distance <= Self.snapRadius }
-            .min { $0.distance < $1.distance }?
-            .slot
+    /// The empty outlines of this kind with their middle within `snapRadius` of
+    /// `point`.
+    private func emptySlots(of kind: PartKind, near point: CGPoint) -> [Int] {
+        model.parts.indices.filter {
+            !filledSlots.contains($0) && model.parts[$0].kind == kind
+                && distance(from: $0, to: point) <= Self.snapRadius
+        }
     }
 
-    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
-        hypot(a.x - b.x, a.y - b.y)
+    /// How far `point` is from the middle of the outline at `slot`.
+    private func distance(from slot: Int, to point: CGPoint) -> CGFloat {
+        let outline = model.parts[slot].outlinePosition
+        return hypot(outline.x - point.x, outline.y - point.y)
     }
 }
 

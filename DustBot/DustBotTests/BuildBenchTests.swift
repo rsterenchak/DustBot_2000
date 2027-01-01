@@ -185,6 +185,85 @@ struct BuildBenchTests {
         #expect(bench.hintSlot(at: start + 12) == 0)
     }
 
+    // MARK: Where the part is and where the finger is
+
+    /// A part taken by a corner of its tile hangs beside the finger by half the
+    /// tile, which on its own is too far off for the finger to fit the outline.
+    @Test(arguments: RobotCatalog.models, BenchLayoutTests.screens)
+    func aPartTakenByAnyCornerOfItsTileSnapsWhenItIsLaidOnItsOutline(model: RobotModel, size: CGSize) {
+        let layout = BenchLayout(size: size, choiceCount: 0)
+        // Two tiles to a row, 12 apart and 16 in from the edge of the tray.
+        let rows = CGFloat((model.parts.count + 1) / 2)
+        let tile = CGSize(width: (layout.trayFrame.width - 44) / 2,
+                          height: min(120, (layout.trayFrame.height - 32 - (rows - 1) * 12) / rows))
+
+        for (slot, part) in model.parts.enumerated() {
+            let middle = layout.screenPoint(part.outlinePosition)
+            for x: CGFloat in [-1, 1] {
+                for y: CGFloat in [-1, 1] {
+                    let finger = CGPoint(x: middle.x + x * tile.width / 2, y: middle.y + y * tile.height / 2)
+                    let bench = BuildBench(model: model, now: start)
+                    bench.pickUp(slot, at: start)
+                    #expect(bench.drop(slot, middle: layout.benchPoint(middle), finger: layout.benchPoint(finger))
+                            == .snapped(slot: slot), "\(model.bodyShape) \(part.kind) taken at \(x), \(y) on \(size)")
+                    #expect(bench.heldKind == nil)
+                    #expect(bench.filledSlots == [slot])
+                }
+            }
+        }
+    }
+
+    @Test func aFingerOnTheOutlineSnapsThePartHangingBesideIt() {
+        let model = RobotCatalog.drumVac
+        let nozzle = outline(0, of: model)
+        let bench = BuildBench(model: model, now: start)
+        let beside = CGPoint(x: nozzle.x + BuildBench.snapRadius + 20, y: nozzle.y)
+        #expect(bench.drop(loose(.nozzle, in: bench), middle: beside, finger: nozzle) == .snapped(slot: 0))
+    }
+
+    @Test func aPartGoesBackWhenItAndTheFingerAreBothFarOff() {
+        let model = RobotCatalog.drumVac
+        let nozzle = outline(0, of: model)
+        let bench = BuildBench(model: model, now: start)
+        let part = loose(.nozzle, in: bench)
+        let away = BuildBench.snapRadius + 1
+
+        bench.pickUp(part, at: start)
+        #expect(bench.drop(part, middle: CGPoint(x: nozzle.x - away, y: nozzle.y),
+                           finger: CGPoint(x: nozzle.x + away, y: nozzle.y)) == .returned)
+        #expect(bench.heldKind == nil)
+        #expect(bench.filledSlots.isEmpty)
+        #expect(bench.tray.count == model.parts.count)
+    }
+
+    @Test func theWheelOutlineNearerThePartIsFilledWhereverTheFingerIs() {
+        let model = RobotCatalog.round
+        let wheels = model.parts.indices.filter { model.parts[$0].kind == .wheel }
+        for (near, far) in [(wheels[0], wheels[1]), (wheels[1], wheels[0])] {
+            let bench = BuildBench(model: model, now: start)
+            let middle = CGPoint(x: outline(near, of: model).x, y: outline(near, of: model).y + 40)
+            #expect(bench.drop(loose(.wheel, in: bench), middle: middle, finger: outline(far, of: model))
+                    == .snapped(slot: near))
+        }
+    }
+
+    /// The square front robot's two roller brushes are close enough together for
+    /// one place to be in reach of both.
+    @Test func ofTwoOutlinesInReachTheOneNearerThePartIsFilled() {
+        let model = RobotCatalog.squareFront
+        let rollers = model.parts.indices.filter { model.parts[$0].kind == .rollerBrush }
+        let front = outline(rollers[0], of: model), back = outline(rollers[1], of: model)
+
+        // In reach of the part itself, and then of the finger alone.
+        for aside: CGFloat in [0, BuildBench.snapRadius + 5] {
+            let bench = BuildBench(model: model, now: start)
+            let middle = CGPoint(x: back.x - aside, y: back.y - 10)
+            let finger = CGPoint(x: front.x, y: front.y + 10)
+            #expect(bench.drop(loose(.rollerBrush, in: bench), middle: middle, finger: finger)
+                    == .snapped(slot: rollers[1]))
+        }
+    }
+
     @Test func theBodyCanBeChangedOnANewBench() {
         #expect(BuildBench(model: RobotCatalog.round, now: start).canChangeBody)
     }
