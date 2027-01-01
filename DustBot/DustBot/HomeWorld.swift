@@ -2492,7 +2492,12 @@ final class HomeWorld {
         // the corner of the parcel the robot stands beside.
         if points.count > 1, isOpenRun(from: robotPosition, to: points[1]) { points.removeFirst() }
         if !isBlocked(at: target) {
-            if points.last.map({ $0.distance(to: target) < Self.cellSize }) ?? false {
+            // Within a cell of the exact spot, the goal cell's centre is only
+            // a detour. It stays when going straight to the spot would clip
+            // something, such as the corner of a crate.
+            let before = points.dropLast().last ?? robotPosition
+            if let last = points.last, last.distance(to: target) < Self.cellSize,
+               isOpenRun(from: before, to: target) {
                 points.removeLast()
             }
             points.append(target)
