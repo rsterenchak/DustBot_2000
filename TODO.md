@@ -1107,3 +1107,16 @@
   - File: `DustBot/DustBot/BuildBenchView.swift`, `DustBot/DustBot/BuildBench.swift`, `DustBot/DustBotTests/BuildBenchTests.swift`
   - Unattended: yes
   <!-- id: 5b1823b1-26b5-4171-81a9-a0d51c3b6766 -->
+
+- [ ] **[MEDIUM]** Stop the robot shaking at a furniture corner for good
+  - Type: bug
+  - Description: Now and then the robot stops at the corner of a crate or a table and twitches about a point back and forth until someone touches a control, in auto clean too, where the clean then never ends. It is rare, about one auto clean in 2,000 in the warehouse, but repeatable for four places on the Map. `route(to:)` in `HomeWorld.swift` checks that the line to the last square of the floor grid is open, then swaps that square for the exact spot and never checks the new line. When it clips a corner, the robot bumps, turns away, plans the same line and bumps again.
+  - Behavior:
+    1. The robot reaches every spot it can sit on, from the Map and in auto clean, without shaking at a corner.
+    2. The last square is left out only when the line from the point before it, or from the robot when there is none, to the exact spot is open. Otherwise it drives by the square and then to the spot.
+    3. Where today's line is open, the route is the same as now.
+  - Tests: in `HomeWorldTests.swift`, with every room open and the robot in front of the dock: a touch on the Map at (26, 182) and at (284, 386) in the warehouse, and at (80, 122) and (308, 416) in the garage, gets there within a fair time. They fail today. And over a coarse grid of each scene, the last leg of a route crosses no furniture. The existing tests pass unchanged.
+  - Out of scope: how the robot chooses the next mess, its speed and turns, and touches on furniture.
+  - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
+  - Unattended: yes
+  <!-- id: 224866dd-c441-42cd-9f7e-133d411482bc -->
