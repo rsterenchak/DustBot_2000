@@ -1116,6 +1116,7 @@
     2. The last square is left out only when the line from the point before it, or from the robot when there is none, to the exact spot is open. Otherwise it drives by the square and then to the spot.
     3. Where today's line is open, the route is the same as now.
   - Tests: in `HomeWorldTests.swift`, with every room open and the robot in front of the dock: a touch on the Map at (26, 182) and at (284, 386) in the warehouse, and at (80, 122) and (308, 416) in the garage, gets there within a fair time. They fail today. And over a coarse grid of each scene, the last leg of a route crosses no furniture. The existing tests pass unchanged.
+  - From the first run, which reached the one-hour limit before the tests ended: keep the last square unless `isOpenRun(from: before, to: target)` holds as well as today's distance check, where `before` is the point ahead of it, or `robotPosition` when there is none. That was checked at length outside Xcode, so do not simulate again: make the change, add the tests, and start the full suite within the first ten minutes. For the last-leg test, a grid at x multiples of 40 and y multiples of 24 catches today's fault in all three scenes.
   - Out of scope: how the robot chooses the next mess, its speed and turns, and touches on furniture.
   - File: `DustBot/DustBot/HomeWorld.swift`, `DustBot/DustBotTests/HomeWorldTests.swift`
   - Unattended: yes
