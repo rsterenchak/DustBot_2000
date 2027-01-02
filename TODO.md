@@ -1123,3 +1123,19 @@
   - Unattended: yes
   - Completed: 2027-01-01
   <!-- id: 224866dd-c441-42cd-9f7e-133d411482bc -->
+
+- [ ] **[MEDIUM]** Bring the motor's hum back after headphones, a call or an alarm stop the sound
+  - Type: bug
+  - Description: Start a clean and connect or take off headphones, decline a call, let an alarm ring, or ask Siri something. The motor's hum is gone for the rest of the clean, though the other sounds come back. iOS stops the sound engine at each of these, `startEngine` in `GameAudio.swift` starts it again only for the next short sound, and nothing plays the hum again. Coming back from the background does restart it (`comeBack` in `ContentView.swift`), but only once the camera or Map shows, so a phone locked in the second after Start leaves that clean without a hum too.
+  - Behavior:
+    1. Whenever the motor should be running and iOS has stopped the engine or the session, the hum comes back by itself once the sound can play again, without the rev-up when the robot is already cleaning.
+    2. This holds after headphones are connected or taken off, after a call, an alarm or Siri, and after a lock right after Start.
+    3. A paused clean, a docked or parked robot and every other screen stay silent, and a clean that ends while the sound is stopped doesn't start humming afterwards.
+    4. The hum never plays twice over itself, and nothing starts while the app is in the background.
+    5. Without any of these, the sounds are as now.
+  - Implementation notes: `motorState` already knows whether the motor should be running. Listen once to `AVAudioEngineConfigurationChange` of the engine and to `AVAudioSession.interruptionNotification`; when an interruption ends, make the session active again first. Both can arrive off the main thread, so go to the main actor before touching the players. Also check when the scene becomes active, since iOS doesn't always say that an interruption ended. Keep the decision of whether to play again in `MotorState`, so that it can be tested without sound. Change no plist.
+  - Tests: in `GameAudioTests.swift`, on `MotorState`: it asks for the hum again only while running, not when silent or winding down, nor after stop or dock in between. In `GameFlowTests.swift`, the rules for coming back from the background still hold. The existing tests pass unchanged. Do not render the app during the run.
+  - Out of scope: new sounds, their loudness, playing in the background, and the silent switch.
+  - File: `DustBot/DustBot/GameAudio.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBotTests/GameAudioTests.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
+  - Unattended: yes
+  <!-- id: 820fd101-fd9a-4f77-81d0-7174fcc9bbff -->
