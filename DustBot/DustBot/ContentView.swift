@@ -43,7 +43,7 @@ import UIKit
 /// cleaned gives a pick-up sound over it, the last one the tune as well,
 /// docking winds it down, a chime follows as the robot connects, then a rush of air as the bin empties, and pausing
 /// silences it at once until the player carries on, when it revs up again. A parked robot's motor is silent
-/// until it drives off. Coming back to a clean from the background revs the motor up again, because iOS
+/// until it drives off. Coming back to a clean from the background brings the hum back, because iOS
 /// silenced it. The phone is kept from locking while auto clean runs, and
 /// from any finished clean's docking until Home again shows. Driving into a sticky spill
 /// squelches, and each print the wheels then lay ticks. Pick-ups, the last mess, fresh
@@ -243,16 +243,15 @@ struct ContentView: View {
         if !world.isParked { GameAudio.shared.startMotor() }
     }
 
-    /// The app is in front again: a clean that lost its motor in the
-    /// background gets it back. The motor still counts as running by then, so
-    /// it is stopped first or starting it would do nothing.
+    /// The app is in front again: a clean that lost its hum in the background
+    /// gets it back. Every other return is looked at too, for a motor just
+    /// started on the Dock when the phone was locked, and because iOS does not
+    /// always say that a call, an alarm or Siri is over.
     private func comeBack() {
-        let restarts = flow.restartsMotor(wasInBackground: wasInBackground,
-                                          isPaused: pause.isPaused, isDocked: world.isDocked)
+        let lostHum = flow.restartsMotor(wasInBackground: wasInBackground,
+                                         isPaused: pause.isPaused, isDocked: world.isDocked)
         wasInBackground = false
-        guard restarts else { return }
-        GameAudio.shared.stopMotor()
-        GameAudio.shared.startMotor()
+        GameAudio.shared.restoreMotor(soundWasLost: lostHum)
     }
 
     /// Back to the Dock: the clean is thrown away with nothing earned. The

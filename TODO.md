@@ -1124,7 +1124,7 @@
   - Completed: 2027-01-01
   <!-- id: 224866dd-c441-42cd-9f7e-133d411482bc -->
 
-- [ ] **[MEDIUM]** Bring the motor's hum back after headphones, a call or an alarm stop the sound
+- [x] **[MEDIUM]** Bring the motor's hum back after headphones, a call or an alarm stop the sound
   - Type: bug
   - Description: Start a clean and connect or take off headphones, decline a call, let an alarm ring, or ask Siri something. The motor's hum is gone for the rest of the clean, though the other sounds come back. iOS stops the sound engine at each of these, `startEngine` in `GameAudio.swift` starts it again only for the next short sound, and nothing plays the hum again. Coming back from the background does restart it (`comeBack` in `ContentView.swift`), but only once the camera or Map shows, so a phone locked in the second after Start leaves that clean without a hum too.
   - Behavior:
@@ -1138,4 +1138,5 @@
   - Out of scope: new sounds, their loudness, playing in the background, and the silent switch.
   - File: `DustBot/DustBot/GameAudio.swift`, `DustBot/DustBot/ContentView.swift`, `DustBot/DustBot/GameFlow.swift`, `DustBot/DustBotTests/GameAudioTests.swift`, `DustBot/DustBotTests/GameFlowTests.swift`
   - Unattended: yes
+  - Completed: 2027-01-02
   <!-- id: 820fd101-fd9a-4f77-81d0-7174fcc9bbff -->

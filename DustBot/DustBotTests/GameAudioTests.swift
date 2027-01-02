@@ -402,4 +402,95 @@ struct MotorStateTests {
         #expect(started)
         #expect(motor.phase == .running)
     }
+
+    // MARK: - Losing the sound
+
+    @Test
+    func aRunningMotorThatLostItsSoundWantsTheHumBack() {
+        var motor = MotorState()
+        motor.start()
+        motor.loseSound()
+        #expect(motor.wantsHumBack(isInBackground: false))
+        #expect(motor.phase == .running)
+    }
+
+    @Test
+    func aRunningMotorStillHeardWantsNoSecondHum() {
+        var motor = MotorState()
+        motor.start()
+        #expect(!motor.wantsHumBack(isInBackground: false))
+    }
+
+    /// Two notices of one loss, such as a call that also changes the
+    /// headphones, bring the hum back once.
+    @Test
+    func theHumIsWantedOnlyUntilItPlaysAgain() {
+        var motor = MotorState()
+        motor.start()
+        motor.loseSound()
+        motor.loseSound()
+        motor.regainSound()
+        #expect(!motor.wantsHumBack(isInBackground: false))
+        motor.loseSound()
+        #expect(motor.wantsHumBack(isInBackground: false))
+    }
+
+    @Test
+    func theHumWaitsForTheAppToLeaveTheBackground() {
+        var motor = MotorState()
+        motor.start()
+        motor.loseSound()
+        #expect(!motor.wantsHumBack(isInBackground: true))
+        #expect(motor.wantsHumBack(isInBackground: false))
+    }
+
+    @Test
+    func aSilentMotorNeverWantsTheHum() {
+        var motor = MotorState()
+        motor.loseSound()
+        #expect(!motor.wantsHumBack(isInBackground: false))
+        motor.start()
+        motor.stop()
+        motor.loseSound()
+        #expect(!motor.wantsHumBack(isInBackground: false))
+    }
+
+    @Test
+    func aMotorWindingDownNeverWantsTheHum() {
+        var motor = MotorState()
+        motor.start()
+        motor.dock()
+        motor.loseSound()
+        #expect(!motor.wantsHumBack(isInBackground: false))
+        #expect(motor.phase == .windingDown)
+    }
+
+    @Test
+    func stoppingOrDockingWhileTheSoundIsLostEndsTheWish() {
+        var stopped = MotorState()
+        stopped.start()
+        stopped.loseSound()
+        let cutOff = stopped.stop()
+        #expect(cutOff)
+        #expect(!stopped.wantsHumBack(isInBackground: false))
+
+        var docked = MotorState()
+        docked.start()
+        docked.loseSound()
+        let windsDown = docked.dock()
+        #expect(windsDown)
+        #expect(!docked.wantsHumBack(isInBackground: false))
+    }
+
+    /// The next start plays its own rev-up and hum, so a loss from before it
+    /// must not ask for another.
+    @Test
+    func aFreshStartForgetsAnEarlierLoss() {
+        var motor = MotorState()
+        motor.start()
+        motor.loseSound()
+        motor.stop()
+        motor.start()
+        #expect(!motor.wantsHumBack(isInBackground: false))
+    }
 }
