@@ -4,6 +4,7 @@
 //
 
 import AVFoundation
+import UIKit
 
 /// The path every game sound takes to the speaker.
 ///
@@ -20,6 +21,12 @@ import AVFoundation
 /// notes, heading home and connecting to its dock, the dock emptying its bin,
 /// and the squelch and ticks of sticky wheels, so they never cut a pick-up or
 /// the tune short.
+///
+/// iOS stops the engine when headphones come or go, for a call, an alarm or
+/// Siri, and in the background. A short sound simply starts it again, but the
+/// hum has to be played again too, so every way back goes through
+/// `restoreMotor` or `startEngine`, and `MotorState` says whether the hum is
+/// wanted.
 ///
 /// Sound is never allowed to stop play: if the session or the engine cannot be
 /// set up, the game carries on in silence.
@@ -52,6 +59,23 @@ final class GameAudio {
     private let windDown = GameAudio.makeWindDown()
     private var motorState = MotorState()
     private var isWired = false
+
+    /// Listens, for as long as the app runs, for iOS stopping the engine and
+    /// for the end of an interruption. Both can arrive off the main thread,
+    /// and the engine must not be touched from inside its own notification,
+    /// so each only sends word to the main actor.
+    private init() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { @Sendable _ in
+            Task { @MainActor in GameAudio.shared.restoreMotor() }
+        }
+        center.addObserver(forName: AVAudioSession.interruptionNotification,
+                           object: AVAudioSession.sharedInstance(), queue: nil) { @Sendable notification in
+            guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  type == AVAudioSession.InterruptionType.ended.rawValue else { return }
+            Task { @MainActor in GameAudio.shared.restoreMotor(soundWasLost: true) }
+        }
+    }
 
     /// Puts the shared audio session in the `.playback` category and
     /// activates it. Returns whether that worked; a failure leaves the app
@@ -508,10 +532,26 @@ final class GameAudio {
     /// after it, queued together so there is no gap. Does nothing if audio is
     /// unavailable.
     func startMotor() {
-        guard let revUp, let running, motorState.start(), startEngine(format: revUp.format) else { return }
+        guard let revUp, let running, motorState.start(), wakeEngine(format: revUp.format) else { return }
         motor.scheduleBuffer(revUp, at: nil, options: .interrupts)
         motor.scheduleBuffer(running, at: nil, options: .loops)
         if !motor.isPlaying { motor.play() }
+        motorState.regainSound()
+    }
+
+    /// Brings the hum back, without the rev-up, if the motor should be running
+    /// and iOS has stopped its sound. Pass true for `soundWasLost` when the
+    /// sound is known to have been cut off, whatever the engine says. While
+    /// sound still cannot play, as during a call, the hum stays wanted and the
+    /// next time this is called tries again.
+    func restoreMotor(soundWasLost: Bool = false) {
+        if soundWasLost || !engine.isRunning { motorState.loseSound() }
+        guard let running, motorState.wantsHumBack(isInBackground: isInBackground) else { return }
+        // An interruption leaves the session inactive. If this fails, the
+        // engine fails to start as well.
+        try? AVAudioSession.sharedInstance().setActive(true)
+        guard wakeEngine(format: running.format) else { return }
+        playHum(running)
     }
 
     /// Winds the motor down because the robot is back on its dock. The
@@ -540,9 +580,33 @@ final class GameAudio {
         if !player.isPlaying { player.play() }
     }
 
-    /// Wires the players in on first use and (re)starts the engine, which
-    /// the system stops after an interruption or a route change.
+    /// Plays the running hum on loop from its start, in place of anything the
+    /// motor player still held, so it never sounds twice over itself.
+    private func playHum(_ running: AVAudioPCMBuffer) {
+        motor.stop()
+        motor.scheduleBuffer(running, at: nil, options: .loops)
+        motor.play()
+        motorState.regainSound()
+    }
+
+    private var isInBackground: Bool {
+        UIApplication.shared.applicationState == .background
+    }
+
+    /// Gets the engine going for a short sound. If iOS had stopped it under a
+    /// running motor, the hum comes back along with that sound.
     private func startEngine(format: AVAudioFormat) -> Bool {
+        guard wakeEngine(format: format) else { return false }
+        if let running, motorState.wantsHumBack(isInBackground: isInBackground) { playHum(running) }
+        return true
+    }
+
+    /// Wires the players in on first use and (re)starts the engine, which
+    /// the system stops after an interruption or a route change. A stopped
+    /// engine is left alone in the background. Starting it again drops what
+    /// the motor player still held, so an old hum or wind-down never carries
+    /// on by itself.
+    private func wakeEngine(format: AVAudioFormat) -> Bool {
         if !isWired {
             for player in [effects, motor, signals] {
                 engine.attach(player)
@@ -551,6 +615,9 @@ final class GameAudio {
             isWired = true
         }
         if engine.isRunning { return true }
+        motorState.loseSound()
+        motor.stop()
+        guard !isInBackground else { return false }
         do {
             try engine.start()
             return true
@@ -563,7 +630,8 @@ final class GameAudio {
 /// Where the motor sound is in a clean: silent, running (the rev-up and the
 /// hum), or winding down at the dock. It decides which requests reach the
 /// player, so a wind-down is never cut short and a stopped motor never winds
-/// down.
+/// down. It also remembers when iOS has cut off a running motor's sound, and
+/// so whether the hum must be played again.
 struct MotorState: Equatable {
     enum Phase: Equatable {
         case silent
@@ -572,6 +640,8 @@ struct MotorState: Equatable {
     }
 
     private(set) var phase: Phase = .silent
+    /// Whether the motor is running but its sound has been cut off.
+    private(set) var hasLostSound = false
 
     /// The start button was pressed. Returns whether the motor should start:
     /// false while it is already running.
@@ -579,6 +649,7 @@ struct MotorState: Equatable {
     mutating func start() -> Bool {
         guard phase != .running else { return false }
         phase = .running
+        hasLostSound = false
         return true
     }
 
@@ -588,6 +659,7 @@ struct MotorState: Equatable {
     mutating func dock() -> Bool {
         guard phase == .running else { return false }
         phase = .windingDown
+        hasLostSound = false
         return true
     }
 
@@ -597,6 +669,24 @@ struct MotorState: Equatable {
     mutating func stop() -> Bool {
         guard phase == .running else { return false }
         phase = .silent
+        hasLostSound = false
         return true
+    }
+
+    /// iOS stopped the sound. Only a running motor has a hum to miss.
+    mutating func loseSound() {
+        guard phase == .running else { return }
+        hasLostSound = true
+    }
+
+    /// The motor can be heard again.
+    mutating func regainSound() {
+        hasLostSound = false
+    }
+
+    /// Whether the hum must be played again now: the motor is still running,
+    /// its sound was cut off, and the app is not in the background.
+    func wantsHumBack(isInBackground: Bool) -> Bool {
+        phase == .running && hasLostSound && !isInBackground
     }
 }
