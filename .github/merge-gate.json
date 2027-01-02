@@ -33,6 +33,10 @@
         "import CoreHaptics",
         "FeedbackGenerator"
       ],
+      "except": [
+        "DustBot/DustBot/GameAudio.swift",
+        "DustBot/DustBot/GameHaptics.swift"
+      ],
       "reason": "makes something you hear or feel"
     },
     {

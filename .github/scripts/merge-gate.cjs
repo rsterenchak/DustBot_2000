@@ -32,6 +32,13 @@
 //   - `content_holds`: text that holds a changed source file wherever it stands,
 //     before or after the change (a view's `import SwiftUI`, a stored type's
 //     `@Model`), so a file with an unlisted name is still caught.
+//     `content_holds_skip` names the files that are not read for it: ones the
+//     owner has opened although they already hold such text (a widget's
+//     intents, which call the store and the server on every tap). Every other
+//     rule still applies to them. A single hold can have its own `except`
+//     list instead: files that one hold does not stop, while the other holds
+//     still read them (the file that makes the game's sounds may hold an audio
+//     engine, and is still held if it starts to store something).
 //   - `allowed_files`: single files outside the allowed folders that a run may
 //     edit when the entry's File line names them (CLAUDE.md, for an entry that
 //     asks for a line there to change). Such a file is not counted with the
@@ -130,9 +137,11 @@ function normalizeRules(raw) {
             const hold = h && typeof h === 'object' ? h : {};
             return {
                 contains: list(hold.contains),
+                except: list(hold.except),
                 reason: typeof hold.reason === 'string' && hold.reason ? hold.reason : 'holds something the rules file keeps for a person',
             };
         }).filter(function (h) { return h.contains.length > 0; }),
+        contentHoldsSkip: list(r.content_holds_skip),
         waitMinutes: typeof checks.wait_minutes === 'number' && checks.wait_minutes > 0 ? checks.wait_minutes : 20,
         afterMerge: list(r.after_merge_workflows),
     };
@@ -317,8 +326,11 @@ function judgeChange(entryBlock, files, rawRules) {
 }
 
 // Why a source file's text holds the pull request, or '' when it does not.
-function contentProblem(text, rules) {
+// `path` is the file's name, for a hold that makes an exception of some files;
+// without it no exception applies.
+function contentProblem(text, rules, path) {
     const found = rules.contentHolds.filter(function (h) {
+        if (path && matchesAny(path, h.except)) return false;
         return h.contains.some(function (c) { return String(text || '').indexOf(c) !== -1; });
     })[0];
     return found ? found.reason : '';
@@ -520,11 +532,13 @@ async function contentReasons(deps, repo, sha, files, rules) {
         const f = files[i] || {};
         const path = String(f.filename || '');
         if (!path || f.status === 'removed' || fileKind(path, rules) !== 'source') continue;
+        // Held already, whatever is in it.
+        if (matchesAny(path, rules.never) || (rules.holdVisualFiles && matchesAny(path, rules.visualFiles))) continue;
         // Not app code: an allowed file is words about the app, and may name
         // the very things a hold looks for.
         if (isAllowedFile(path, rules)) continue;
-        // Held already, whatever is in it.
-        if (matchesAny(path, rules.never) || (rules.holdVisualFiles && matchesAny(path, rules.visualFiles))) continue;
+        // Opened by the rules file, whatever is in it.
+        if (matchesAny(path, rules.contentHoldsSkip)) continue;
         let before = '';
         if (f.status !== 'added') {
             try { before = deps.readFile(path); } catch (_) { before = null; }
@@ -536,7 +550,7 @@ async function contentReasons(deps, repo, sha, files, rules) {
             out.push('`' + path + '` could not be read to check what is in it');
             continue;
         }
-        const problem = contentProblem(before, rules) || contentProblem(after, rules);
+        const problem = contentProblem(before, rules, path) || contentProblem(after, rules, path);
         if (problem) out.push('`' + path + '` ' + problem);
     }
     return out;
@@ -797,9 +811,9 @@ module.exports = {
     entryFiles,
     hasVerifyLine,
     isVisualEntry,
-    isAllowedFile,
     backlogChangeProblem,
     fileKind,
+    isAllowedFile,
     judgeChange,
     contentProblem,
     checksState,
